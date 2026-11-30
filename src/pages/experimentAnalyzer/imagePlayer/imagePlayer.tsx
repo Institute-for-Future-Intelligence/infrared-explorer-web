@@ -1105,12 +1105,17 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
 
   // Every cached picture is of the other kind now (processed ⇄ as made): start over from the frame on
   // screen. The picture up stays until its replacement lands, as on a view switch.
+  // (The frame on screen is wantedFrameIdxRef's, not currFrameIdxRef's: playback leaves that one on the
+  // frame its next tick will show, so after a pause it is the frame AFTER the picture.)
   const restartPictures = () => {
     pictureEpochRef.current += 1;
     cacheImageRef.current = { ir: [], visible: [], blended: [] };
     paintedKeptRef.current = [];
-    updateFrame(currFrameIdxRef.current);
-    preloadFrame(placeOfFrame(currFrameIdxRef.current) + 1);
+    const index = wantedFrameIdxRef.current;
+    loadImage(index, () => showFrame(index)).catch(() => {
+      // The frame has no picture; the one up stays.
+    });
+    preloadFrame(placeOfFrame(index) + 1);
   };
 
   // The Process panel changed what the view on screen is drawn with (a slider moved, an effect):
@@ -1118,13 +1123,17 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // as made (held: fetchMade). One at a time, the latest settings winning — a drag asks faster than a
   // frame is made, and each picture that is made is shown, so the frame follows the pointer. The frames
   // after it wait until the settings have rested.
+  // The frame on screen is the one the playhead last asked for (wantedFrameIdxRef) — NOT currFrameIdxRef,
+  // which playback leaves one frame on (its next tick's): made from that, a recording that had been played
+  // and paused got the frame after the picture made again, which showFrame rightly would not put up, and
+  // the sliders moved nothing (user, 2026-11-30).
   const remakeRef = useRef({ running: false, again: false });
   const processSettledRef = useRef<number | null>(null);
   const remakeShown = () => {
     if (processSettledRef.current != null) window.clearTimeout(processSettledRef.current);
     processSettledRef.current = window.setTimeout(() => {
       processSettledRef.current = null;
-      preloadFrame(placeOfFrame(currFrameIdxRef.current) + 1);
+      preloadFrame(placeOfFrame(wantedFrameIdxRef.current) + 1);
     }, PROCESS_SETTLED_MS);
     const state = remakeRef.current;
     if (state.running) {
@@ -1138,7 +1147,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
         pictureEpochRef.current += 1;
         cacheImageRef.current[viewModeRef.current] = [];
         if (viewModeRef.current === 'ir') paintedKeptRef.current = [];
-        const index = currFrameIdxRef.current;
+        const index = wantedFrameIdxRef.current;
         try {
           await loadImage(index, () => showFrame(index));
         } catch {
@@ -2045,12 +2054,12 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             onChange={(next) => editProcess(viewMode, processSlot, next)}
             onPeek={peekProcess}
             onAuto={() =>
-              fetchMade(isPhotoSet ? processSlot : currFrameIdxRef.current, viewMode)
+              fetchMade(isPhotoSet ? processSlot : imgFrameIdxRef.current, viewMode)
                 .then((picture) => autoFor(picture.blob))
                 .catch(() => null)
             }
             onEffectPreviews={(sliders) =>
-              fetchMade(isPhotoSet ? processSlot : currFrameIdxRef.current, viewMode)
+              fetchMade(isPhotoSet ? processSlot : imgFrameIdxRef.current, viewMode)
                 .then((picture) => effectPreviews(picture.blob, sliders))
                 .catch(() => null)
             }
