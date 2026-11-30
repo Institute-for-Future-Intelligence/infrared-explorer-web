@@ -19,7 +19,17 @@ import { CHART_MARGIN, Y_AXIS_WIDTH } from '../../../utils/constants';
 import { displayTemp, niceTemperatureAxis, temperatureSymbol } from '../../../utils/helpers';
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
 import { getDecodedFrame } from '../../../utils/thermalFrame';
-import { sampleLineProfile, profileColor, linearFit, linePixelLength, LinearFit } from '../../../utils/lineProfile';
+import {
+  arcOf,
+  lineKind,
+  lineLabel,
+  sampleLineProfile,
+  profileColor,
+  linearFit,
+  linePixelLength,
+  LinearFit,
+} from '../../../utils/lineProfile';
+import { arcAxisMaxDeg, arcPoint } from '../../../measure/core/probeShapes';
 import ChartMenu, { ChartPlaceholder } from './chartMenu';
 import { useEmphasizedProfileLines } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
@@ -58,12 +68,23 @@ const clampPos = (raw: unknown): number | null => {
   return Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : null;
 };
 
+// T(θ)'s X ticks: every 30° of the axis, every 45° once it runs past a half turn.
+const angleTicks = (max: number): number[] => {
+  const step = max > 180 ? 45 : 30;
+  return Array.from({ length: Math.floor(max / step + 1e-6) + 1 }, (_, i) => i * step);
+};
+
 // Every transect is sampled at this many evenly-spaced positions so all series share one X-row set
 // (position 0→1), regardless of each line's on-image length.
 const SAMPLES = 120;
 
 interface Props {
   expId: string;
+  // Which lines it plots, and against what: 'ruler' (the default) is T(r), the straight thermorulers
+  // against the position along them; 'arc' is T(θ), the thermoprotractors against the angle along their
+  // arc from end A. The same chart otherwise — colours, emphasis, Traces, the menu — except the gradient
+  // tool, which is a slope along a length and stays with T(r).
+  kind?: 'ruler' | 'arc';
   // The displayed frame's decoded-thermal buffer (the players pass the current frame; undefined until it
   // lands for a recording). The profiles are resampled from this each render, so the curves track playback.
   buffer: ArrayBuffer | undefined;
@@ -79,21 +100,56 @@ const seriesKey = (line: ProfileLine) => `t_${line.id}`;
 // Column of one sampled frame's curve for a line (the Traces), beside the current frame's seriesKey column.
 const traceKey = (frame: number, line: ProfileLine) => `tr_${frame}_${line.id}`;
 
-// Sample every line at the shared SAMPLES positions and zip into rows { pos, t_<id>: temp, ... }.
+/**
+ * One line's readings for a decoded frame at the chart's SAMPLES shared X positions, in the display unit.
+ * A thermoruler's are evenly spaced from A to B. A thermoprotractor's X is the angle from its end A, on an
+ * axis that runs to `axisMax` degrees (the widest arc drawn, rounded up): a narrower arc has readings up
+ * to its own sweep and NaN beyond, so its curve simply ends there.
+ */
+const sampleSeries = (
+  frame: { temps: Float32Array; width: number; height: number },
+  line: ProfileLine,
+  unit: Parameters<typeof displayTemp>[1],
+  axisMax: number,
+): number[] => {
+  const arc = arcOf(line);
+  if (!arc) {
+    return sampleLineProfile(frame.temps, frame.width, frame.height, line, SAMPLES).map((s) =>
+      displayTemp(s.tempC, unit),
+    );
+  }
+  const out: number[] = new Array(SAMPLES);
+  for (let i = 0; i < SAMPLES; i++) {
+    const angle = (axisMax * i) / (SAMPLES - 1);
+    if (angle > arc.sweep + 1e-6) {
+      out[i] = NaN;
+      continue;
+    }
+    const p = arcPoint(arc, arc.start + angle);
+    const px = Math.min(frame.width - 1, Math.max(0, Math.floor(p.fx * frame.width)));
+    const py = Math.min(frame.height - 1, Math.max(0, Math.floor(p.fy * frame.height)));
+    out[i] = displayTemp(frame.temps[py * frame.width + px], unit);
+  }
+  return out;
+};
+
+// Sample every line at the shared SAMPLES positions and zip into rows { pos, t_<id>: temp, ... }. `xMax`
+// is the far end of the X axis: 1 for T(r) (a position), the axis's degrees for T(θ). A reading that isn't
+// there (past a protractor's own sweep) is left out of its row, which breaks the curve rather than
+// dropping it to nothing.
 const buildRows = (
   buffer: ArrayBuffer,
   lines: ProfileLine[],
   unit: Parameters<typeof displayTemp>[1],
+  xMax: number,
 ): Record<string, number>[] => {
   const frame = getDecodedFrame(buffer);
-  const perLine = lines.map((line) =>
-    sampleLineProfile(frame.temps, frame.width, frame.height, line, SAMPLES).map((s) => displayTemp(s.tempC, unit)),
-  );
+  const perLine = lines.map((line) => sampleSeries(frame, line, unit, xMax));
   const rows: Record<string, number>[] = [];
   for (let i = 0; i < SAMPLES; i++) {
-    const row: Record<string, number> = { pos: i / (SAMPLES - 1) };
+    const row: Record<string, number> = { pos: (xMax * i) / (SAMPLES - 1) };
     lines.forEach((line, j) => {
-      row[seriesKey(line)] = perLine[j][i];
+      if (Number.isFinite(perLine[j][i])) row[seriesKey(line)] = perLine[j][i];
     });
     rows.push(row);
   }
@@ -105,11 +161,14 @@ const ProfileTooltip = ({
   payload,
   label,
   unit,
+  angle,
 }: {
   active?: boolean;
   payload?: { name: string; value: number; color: string; type?: string }[];
   label?: number;
   unit: string;
+  // The X axis is an angle in degrees (T(θ)), not a position 0→1.
+  angle: boolean;
 }) => {
   // The Traces' curves are marked tooltipType="none", but recharts hands a custom tooltip every series
   // regardless (only its default tooltip drops them) — so they're dropped here, else each sampled frame of
@@ -126,7 +185,9 @@ const ProfileTooltip = ({
         lineHeight: 1.5,
       }}
     >
-      <div style={{ fontWeight: 600, marginBottom: 2 }}>{`Position: ${(label ?? 0).toFixed(3)}`}</div>
+      <div style={{ fontWeight: 600, marginBottom: 2 }}>
+        {angle ? `Angle: ${(label ?? 0).toFixed(1)}°` : `Position: ${(label ?? 0).toFixed(3)}`}
+      </div>
       {shown.map((p) => (
         <div key={p.name} style={{ color: p.color }}>{`${p.name}: ${p.value?.toFixed(2)}${unit}`}</div>
       ))}
@@ -139,10 +200,22 @@ const ProfileTooltip = ({
  * one coloured series per line, X = position 0(A)→1(B), Y = temperature. Live-coupled to the player: the
  * buffer prop swaps each frame so the curves animate during playback. Add/delete lines from the manager row
  * above the charts (ProfileLineManager). CSV / PNG export via the shared ChartMenu.
+ *
+ * With kind 'arc' it is T(θ): the thermoprotractors instead, X = the angle along the arc from end A in
+ * degrees (see Props.kind).
  */
-const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
+const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false }: Props) => {
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
-  const lines = useCommonStore((state) => state.experimentMap.get(expId)?.profileLines) ?? [];
+  const allLines = useCommonStore((state) => state.experimentMap.get(expId)?.profileLines) ?? [];
+  const angle = kind === 'arc';
+  const option = angle ? ExperimentGraphOption.angleProfile : ExperimentGraphOption.lineProfile;
+  // This chart's lines; a heat flow arrow's lattice is not a profile and is on neither chart. A line keeps
+  // the colour and the number of its place among ALL the lines, as on the frame.
+  const lines = allLines.filter((l) => lineKind(l) === kind);
+  const colorOf = (line: ProfileLine) => profileColor(allLines.indexOf(line));
+  // The far end of the X axis: a position runs 0→1; an angle to the widest sweep drawn, rounded up to a
+  // quarter turn (the app's axis).
+  const xMax = angle ? arcAxisMaxDeg(lines.map((l) => ({ arc: arcOf(l) ?? undefined }))) : 1;
   // The transects selected on the frame (and the one hovered on the image) stand out and the rest dim,
   // like the T(t) chart; the selection keeps the highlight until it's cleared.
   const emphasis = useEmphasizedProfileLines();
@@ -154,19 +227,20 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
   } = useCommonStore(
     (state) => state.experimentMap.get(expId)?.chartSettings?.profile ?? DEFAULT_PROFILE_CHART_SETTINGS,
   );
-  const setHoveredProfilePos = useCommonStore((state) => state.setHoveredProfilePos);
+  const storeHoveredProfilePos = useCommonStore((state) => state.setHoveredProfilePos);
+  // The dot a hover puts on the frame is a position along a straight thermoruler: T(θ) leaves it alone.
+  const setHoveredProfilePos = useMemo(
+    () => (angle ? (_pos: number | null) => undefined : storeHoveredProfilePos),
+    [angle, storeHoveredProfilePos],
+  );
   // Drop the probe marker if this chart unmounts (e.g. a tab switch) while the pointer is still over it,
   // so it doesn't linger on the image.
   useEffect(() => () => setHoveredProfilePos(null), [setHoveredProfilePos]);
   const setProfile = useCommonStore((state) => state.setProfileChartSetting);
   const patch = (p: Partial<ProfileChartSettings>) => setProfile(expId, p);
-  const overlay = useChartOverlay(expId, ExperimentGraphOption.lineProfile);
-  const { maximized, toggle: toggleMaximize } = useChartMaximize(
-    ExperimentGraphOption.lineProfile,
-    overlay.active,
-    alone,
-  );
-  const close = useChartClose(expId, ExperimentGraphOption.lineProfile);
+  const overlay = useChartOverlay(expId, option);
+  const { maximized, toggle: toggleMaximize } = useChartMaximize(option, overlay.active, alone);
+  const close = useChartClose(expId, option);
   const chrome = chartChrome(overlay.active);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -174,10 +248,11 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
   // are transient store state (cleared on leave); the calibrated length lives on the line. Arming it just
   // draws the fitted lines, wherever the chart is; the readout strip needs room, so it shows only on the
   // maximized chart or the grid's only chart — never in a shared grid cell or on the player.
-  const gradientMode = useCommonStore((state) => state.profileGradientMode);
+  const gradientMode = useCommonStore((state) => state.profileGradientMode) && !angle;
   const showGradientDetails = !overlay.active && (maximized || alone);
   const setGradientMode = useCommonStore((state) => state.setProfileGradientMode);
-  const gradientRange = useCommonStore((state) => state.profileGradientRange);
+  const storeGradientRange = useCommonStore((state) => state.profileGradientRange);
+  const gradientRange = angle ? null : storeGradientRange;
   const setGradientRange = useCommonStore((state) => state.setProfileGradientRange);
   const updateProfileLine = useCommonStore((state) => state.updateProfileLine);
   // Position where the current drag-select started (null when not dragging); a ref so a drag doesn't re-render.
@@ -185,15 +260,21 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
 
   const unit = temperatureSymbol(temperatureUnit);
   // Keyed on geometry + id + order so the memos recompute on a drag / add / delete but not on playback alone.
-  const linesKey = lines.map((l) => `${l.id}:${l.x1},${l.y1},${l.x2},${l.y2}`).join('|');
-  // Series label: the user-given name, else the positional default "L1", "L2", … (matches the overlay).
-  const nameFor = (line: ProfileLine) => line.name?.trim() || `L${lines.indexOf(line) + 1}`;
+  const linesKey = lines
+    .map((l) => {
+      const arc = arcOf(l);
+      const shape = arc ? `,${arc.cx},${arc.cy},${arc.rx},${arc.ry},${arc.start},${arc.sweep}` : '';
+      return `${l.id}:${allLines.indexOf(l)}:${l.x1},${l.y1},${l.x2},${l.y2}${shape}`;
+    })
+    .join('|');
+  // Series label: the user-given name, else the positional default "L1" / "P2", … (matches the overlay).
+  const nameFor = (line: ProfileLine) => lineLabel(line, allLines.indexOf(line));
 
   // Current-frame curves (one row set, one column per line).
   const data = useMemo(() => {
     if (!buffer || lines.length === 0) return [];
     try {
-      return buildRows(buffer, lines, temperatureUnit);
+      return buildRows(buffer, lines, temperatureUnit, xMax);
     } catch (e) {
       console.error('failed to sample line profiles', e);
       return [];
@@ -244,8 +325,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
         const frame = getDecodedFrame(buf);
         frames.push(
           lines.map((line) =>
-            sampleLineProfile(frame.temps, frame.width, frame.height, line, SAMPLES).map((s) => {
-              const t = displayTemp(s.tempC, temperatureUnit);
+            sampleSeries(frame, line, temperatureUnit, xMax).map((t) => {
               if (t < min) min = t;
               if (t > max) max = t;
               return t;
@@ -269,7 +349,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
       const row: Record<string, number> = { ...r };
       sampled.frames.forEach((perLine, k) => {
         lines.forEach((line, j) => {
-          row[traceKey(k, line)] = perLine[j][i];
+          if (Number.isFinite(perLine[j][i])) row[traceKey(k, line)] = perLine[j][i];
         });
       });
       return row;
@@ -283,7 +363,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
   // Lines exist but the current frame's thermal data hasn't landed yet (recording still fetching the .dat).
   if (!noLines && data.length === 0) {
     return (
-      <ChartPlaceholder expId={expId} option={ExperimentGraphOption.lineProfile} kind="loading">
+      <ChartPlaceholder expId={expId} option={option} kind="loading">
         loading plot…
       </ChartPlaceholder>
     );
@@ -296,9 +376,9 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
 
   const exportCSV = () =>
     downloadCSV(
-      timestampedName('temperature-thermoruler', 'csv'),
+      timestampedName(angle ? 'temperature-thermoprotractor' : 'temperature-thermoruler', 'csv'),
       data.map((r) => {
-        const row: Record<string, number> = { position: r.pos };
+        const row: Record<string, number> = angle ? { 'angle (deg)': r.pos } : { position: r.pos };
         lines.forEach((line) => {
           row[`${nameFor(line)} (${unit})`] = r[seriesKey(line)];
         });
@@ -348,7 +428,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
         </div>
         {fits && (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 24, rowGap: 3 }}>
-            {lines.map((line, i) => {
+            {lines.map((line) => {
               const fit = fits.perLine.get(line.id) ?? null;
               const g = gradientReadout(line, fit);
               // ΔT = temperature change across the selection (slope × span) — needs no calibration.
@@ -366,7 +446,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
                   }}
                 >
                   <span
-                    style={{ width: 9, height: 9, borderRadius: '50%', background: profileColor(i), flex: '0 0 auto' }}
+                    style={{ width: 9, height: 9, borderRadius: '50%', background: colorOf(line), flex: '0 0 auto' }}
                   />
                   <span style={{ fontWeight: 600 }}>{nameFor(line)}</span>
                   <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
@@ -422,13 +502,14 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
           noLines
             ? undefined
             : () =>
-                containerRef.current && exportElementToPNG(containerRef.current, timestampedName('lineprofile', 'png'))
+                containerRef.current &&
+                exportElementToPNG(containerRef.current, timestampedName(angle ? 'angleprofile' : 'lineprofile', 'png'))
         }
         onExportCSV={noLines ? undefined : exportCSV}
         maximized={maximized}
         onToggleMaximize={toggleMaximize}
         gradientActive={gradientMode}
-        onToggleGradient={noLines ? undefined : () => setGradientMode(!gradientMode)}
+        onToggleGradient={noLines || angle ? undefined : () => setGradientMode(!gradientMode)}
         tracesActive={traces}
         onToggleTraces={noLines ? undefined : () => patch({ traces: !traces })}
         overlay={overlay}
@@ -442,7 +523,13 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
           onVerticalGrid: (v: boolean) => patch({ verticalGrid: v }),
         }}
       />
-      {noLines && <ChartEmptyHint>Add a thermoruler from the toolbar to plot temperature along it.</ChartEmptyHint>}
+      {noLines && (
+        <ChartEmptyHint>
+          {angle
+            ? 'Add a thermoprotractor from the toolbar to plot temperature along its arc.'
+            : 'Add a thermoruler from the toolbar to plot temperature along it.'}
+        </ChartEmptyHint>
+      )}
 
       <div style={{ flex: '1 1 auto', minHeight: 0, position: 'relative' }}>
         <ResponsiveContainer width="100%" height={'100%'}>
@@ -505,12 +592,19 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
             <XAxis
               dataKey="pos"
               type="number"
-              domain={[0, 1]}
+              domain={[0, xMax]}
               allowDataOverflow
-              tickFormatter={(v: number) => v.toFixed(1)}
+              // An angle is read in whole steps of 30° (45° once the axis passes a half turn), as on the app.
+              ticks={angle ? angleTicks(xMax) : undefined}
+              tickFormatter={(v: number) => (angle ? `${Math.round(v)}°` : v.toFixed(1))}
               {...chrome.axis}
             >
-              <Label value="Position along thermoruler (A→B)" offset={-5} position="bottom" {...chrome.text} />
+              <Label
+                value={angle ? 'Angle along thermoprotractor (A→B)' : 'Position along thermoruler (A→B)'}
+                offset={-5}
+                position="bottom"
+                {...chrome.text}
+              />
             </XAxis>
             <YAxis
               type="number"
@@ -523,19 +617,19 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
             >
               <Label content={renderYAxisTitle(`T (${unit})`, chrome.text)} />
             </YAxis>
-            <Tooltip content={<ProfileTooltip unit={unit} />} />
+            <Tooltip content={<ProfileTooltip unit={unit} angle={angle} />} />
             {lines.length > 1 && <Legend verticalAlign="top" height={24} />}
             {/* Traces: every sampled frame's curve, faint, behind the current frame's (the app's playback
                 Traces). Inert for the legend, the tooltip and hover; they fade with their line's emphasis. */}
             {traces &&
               sampled &&
               Array.from(sampled.frames.keys(), (k) =>
-                lines.map((line, i) => (
+                lines.map((line) => (
                   <Line
                     key={traceKey(k, line)}
                     type="monotone"
                     dataKey={traceKey(k, line)}
-                    stroke={profileColor(i)}
+                    stroke={colorOf(line)}
                     strokeWidth={1}
                     strokeOpacity={emphasis != null && !emphasis.has(line.id) ? 0.06 : 0.3}
                     dot={false}
@@ -546,7 +640,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
                   />
                 )),
               )}
-            {lines.map((line, i) => {
+            {lines.map((line) => {
               const emphasized = emphasis?.has(line.id) ?? false;
               const opacity = emphasis != null && !emphasized ? 0.2 : 1;
               return (
@@ -555,7 +649,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
                   type="monotone"
                   dataKey={seriesKey(line)}
                   name={nameFor(line)}
-                  stroke={profileColor(i)}
+                  stroke={colorOf(line)}
                   strokeWidth={emphasized ? lineWidth + 1 : lineWidth}
                   strokeOpacity={opacity}
                   dot={false}
@@ -565,7 +659,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
             })}
             {/* Fitted regression line per transect over the selected interval, drawn on top of the curves. */}
             {fits &&
-              lines.map((line, i) => {
+              lines.map((line) => {
                 const fit = fits.perLine.get(line.id);
                 if (!fit) return null;
                 // Track the data curves: emphasize the selected / hovered transects' fits, fade the rest.
@@ -574,7 +668,7 @@ const ProfilePlot = ({ expId, buffer, thermalData, alone = false }: Props) => {
                 return (
                   <ReferenceLine
                     key={`fit-${line.id}`}
-                    stroke={profileColor(i)}
+                    stroke={colorOf(line)}
                     strokeWidth={emphasized ? 3.25 : 2.5}
                     strokeOpacity={faded ? 0.15 : 1}
                     strokeDasharray="7 4"

@@ -2,8 +2,10 @@ import type { MenuProps } from 'antd';
 import { Input, Modal } from 'antd';
 import { ExperimentGraphOption, MeasuringAreaType, ProfileLine, Thermometer } from '../../../types';
 import useCommonStore from '../../../stores/common';
-import { measuringAreaSubmenuItem } from './measuringAreaMenu';
+import { flowSubmenuItems, measuringAreaSubmenuItem } from './measuringAreaMenu';
 import { MENU_ICONS } from '../../../components/menuIcons';
+import { LINE_NOUN, flowOf, lineKind, lineLabel } from '../../../utils/lineProfile';
+import { setFlowOption } from '../profileLine/addShapedLine';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
 // the keyboard-delete shortcut both go through these so deleting always asks first. Only one confirm
@@ -30,12 +32,26 @@ export const confirmDeleteThermometer = (expId: string, id: string) =>
 export const confirmDeleteAllThermometers = (expId: string) =>
   confirmDelete('Delete all thermometers?', () => useCommonStore.getState().removeAllThermometers(expId));
 
-// Same confirm flow for the T(r) profile lines (used by the menu AND the overlay's Delete shortcut).
-export const confirmDeleteProfileLine = (expId: string, id: string) =>
-  confirmDelete('Delete this thermoruler?', () => useCommonStore.getState().removeProfileLine(expId, id));
+// Same confirm flow for the lines — thermorulers, thermoprotractors and heat flow arrows (used by the menu
+// AND the overlay's Delete shortcut). The question names what the line is.
+export const confirmDeleteProfileLine = (expId: string, id: string) => {
+  const line = useCommonStore
+    .getState()
+    .experimentMap.get(expId)
+    ?.profileLines?.find((l) => l.id === id);
+  confirmDelete(`Delete this ${LINE_NOUN[line ? lineKind(line) : 'ruler']}?`, () =>
+    useCommonStore.getState().removeProfileLine(expId, id),
+  );
+};
+
+// What "all the lines" are called, by what is among them.
+const allLinesNoun = (lines: ProfileLine[] | undefined) =>
+  (lines ?? []).every((l) => lineKind(l) === 'ruler') ? 'thermorulers' : 'thermorulers, protractors and arrows';
 
 export const confirmDeleteAllProfileLines = (expId: string) =>
-  confirmDelete('Delete all thermorulers?', () => useCommonStore.getState().removeAllProfileLines(expId));
+  confirmDelete(`Delete all ${allLinesNoun(useCommonStore.getState().experimentMap.get(expId)?.profileLines)}?`, () =>
+    useCommonStore.getState().removeAllProfileLines(expId),
+  );
 
 /**
  * Make a thermometer the T(t) chart's reference — the probe every other one is plotted against
@@ -56,11 +72,11 @@ export const setTimeReference = (expId: string, id: string | null) => {
 export const deleteSelectedLabel = (count: number) => `Delete ${count} selected items`;
 
 // Prompt for a new thermoruler name (prefilled). Empty clears it back to the positional default ("L1", "L2", …).
-const promptRenameProfileLine = (current: string, onOk: (name: string) => void) => {
+const promptRenameProfileLine = (current: string, noun: string, onOk: (name: string) => void) => {
   let value = current;
   const submit = () => onOk(value.trim());
   const modal = Modal.confirm({
-    title: 'Rename thermoruler',
+    title: `Rename ${noun}`,
     icon: null,
     okText: 'Rename',
     content: (
@@ -68,7 +84,7 @@ const promptRenameProfileLine = (current: string, onOk: (name: string) => void) 
         autoFocus
         defaultValue={current}
         maxLength={40}
-        placeholder="Thermoruler name"
+        placeholder={`${noun.charAt(0).toUpperCase()}${noun.slice(1)} name`}
         onChange={(e) => {
           value = e.target.value;
         }}
@@ -151,6 +167,9 @@ interface MenuArgs {
   selectedProfileLine?: ProfileLine;
   profileLines?: ProfileLine[];
   onAddProfileLine?: () => void;
+  // Add a thermoprotractor / a heat flow arrow where the menu was opened. Absent → not offered.
+  onAddProtractor?: () => void;
+  onAddHeatFlow?: () => void;
   // Whether to offer the "Add annotation" entry (the analyzer is a local sandbox, so always on).
   canAddAnnotation: boolean;
   onAdd: () => void;
@@ -195,6 +214,8 @@ export const buildPlayerContextMenu = ({
   selectedProfileLine,
   profileLines,
   onAddProfileLine,
+  onAddProtractor,
+  onAddHeatFlow,
   canAddAnnotation,
   onAdd,
   onAddAnnotation,
@@ -277,17 +298,20 @@ export const buildPlayerContextMenu = ({
   // A selected T(r) line: rename it or delete it (parity with the thermometer menu).
   if (selectedProfileLine) {
     const index = (profileLines ?? []).findIndex((l) => l.id === selectedProfileLine.id);
-    const currentLabel = selectedProfileLine.name?.trim() || `L${index + 1}`;
+    const currentLabel = lineLabel(selectedProfileLine, index);
+    const flow = flowOf(selectedProfileLine);
     return [
       {
         key: 'renameLine',
         label: 'Rename',
         icon: MENU_ICONS.rename,
         onClick: () =>
-          promptRenameProfileLine(currentLabel, (name) =>
+          promptRenameProfileLine(currentLabel, LINE_NOUN[lineKind(selectedProfileLine)], (name) =>
             useCommonStore.getState().renameProfileLine(expId, selectedProfileLine.id, name || undefined),
           ),
       },
+      // A heat flow arrow's own submenus: its region's outline, and its arrows' style, density and size.
+      ...(flow ? flowSubmenuItems(flow, (patch) => setFlowOption(expId, selectedProfileLine.id, patch)) : []),
       {
         key: 'deleteLine',
         label: 'Delete',
@@ -313,6 +337,22 @@ export const buildPlayerContextMenu = ({
   }
   if (onAddProfileLine) {
     items.push({ key: 'addLine', label: 'Add a thermoruler', icon: MENU_ICONS.line, onClick: onAddProfileLine });
+  }
+  if (onAddProtractor) {
+    items.push({
+      key: 'addProtractor',
+      label: 'Add a thermoprotractor',
+      icon: MENU_ICONS.protractor,
+      onClick: onAddProtractor,
+    });
+  }
+  if (onAddHeatFlow) {
+    items.push({
+      key: 'addHeatFlow',
+      label: 'Add a heat flow arrow',
+      icon: MENU_ICONS.heatFlow,
+      onClick: onAddHeatFlow,
+    });
   }
   if (onSetDiffReference) {
     items.push({
@@ -341,7 +381,7 @@ export const buildPlayerContextMenu = ({
   if ((profileLines?.length ?? 0) > 0) {
     items.push({
       key: 'deleteAllLines',
-      label: 'Delete all thermorulers',
+      label: `Delete all ${allLinesNoun(profileLines)}`,
       icon: MENU_ICONS.delete,
       onClick: () => confirmDeleteAllProfileLines(expId),
     });

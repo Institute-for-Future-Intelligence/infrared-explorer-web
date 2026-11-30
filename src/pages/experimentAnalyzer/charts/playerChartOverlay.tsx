@@ -5,6 +5,7 @@ import LinePlot from './linePlot';
 import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
+import ColorTempPlot from './colorTempPlot';
 import { ChartPlaceholder } from './chartMenu';
 import type { ChartManagerProps } from './chartManager';
 
@@ -34,6 +35,7 @@ const PlayerChartOverlay = ({
   updateFrame,
   buffer,
   hideTime = false,
+  visibleFrame,
   belowScaleBar = false,
 }: Props) => {
   // The list is part of the experiment's chart setup (saved with it, so it's back after a reload).
@@ -74,6 +76,17 @@ const PlayerChartOverlay = ({
         return <ProfilePlot expId={expId} buffer={buffer} thermalData={thermalData} />;
       case ExperimentGraphOption.histogram:
         return <TempHistogram expId={expId} buffer={buffer} thermalData={thermalData} />;
+      case ExperimentGraphOption.angleProfile:
+        return <ProfilePlot kind="arc" expId={expId} buffer={buffer} thermalData={thermalData} />;
+      case ExperimentGraphOption.colorTemp:
+        return (
+          <ColorTempPlot
+            expId={expId}
+            thermometersId={thermometersId}
+            currFrameIndex={currFrameIndex}
+            visibleFrame={visibleFrame}
+          />
+        );
       default:
         return null;
     }

@@ -22,7 +22,8 @@ import {
   currentModelKey,
 } from '../types';
 
-import { makeProfileLine, makeProfileLineAt, MAX_PROFILE_LINES } from '../utils/lineProfile';
+import { makeProfileLine, makeProfileLineAt, makeShapedLine, MAX_PROFILE_LINES } from '../utils/lineProfile';
+import type { RulerGeometry } from '../measure/core/probeShapes';
 import { readViewerPref, writeViewerPref } from '../utils/viewerPrefs';
 import { TransportClock } from '../utils/frameTime';
 
@@ -124,7 +125,9 @@ export const CHART_GRAPH_OPTIONS: ExperimentGraphOption[] = [
   ExperimentGraphOption.spaceX,
   ExperimentGraphOption.spaceY,
   ExperimentGraphOption.lineProfile,
+  ExperimentGraphOption.angleProfile,
   ExperimentGraphOption.histogram,
+  ExperimentGraphOption.colorTemp,
 ];
 // How many charts can be moved out of the Charts grid and laid over the player at once (stacked top to
 // bottom, each taking half the frame — a third would leave them too short to read).
@@ -232,7 +235,18 @@ export function analyzerSnapshotSig(snap: AnalysisEditSnapshot): string {
     x.measuringAreaWidth ?? null,
     x.measuringAreaHeight ?? null,
   ]);
-  const p = snap.profileLines.map((l) => [l.id, l.name ?? null, l.x1, l.y1, l.x2, l.y2, l.lengthCm ?? null]);
+  // (A thermoprotractor's arc / heat flow arrow's region rides along: the ends alone don't say its shape.)
+  const p = snap.profileLines.map((l) => [
+    l.id,
+    l.name ?? null,
+    l.x1,
+    l.y1,
+    l.x2,
+    l.y2,
+    l.lengthCm ?? null,
+    l.arc ?? null,
+    l.flow ?? null,
+  ]);
   const a = snap.annotations.map((x) => [
     x.id,
     x.x,
@@ -589,6 +603,9 @@ interface CommonStoreState {
   // Append a line (capped at MAX_PROFILE_LINES). Pass endpoints (fractional [0,1]) for a hand-drawn line;
   // omit them to drop the default staggered horizontal line.
   addProfileLine: (expId: string, endpoints?: { x1: number; y1: number; x2: number; y2: number }) => void;
+  // Append a thermoprotractor or a heat flow arrow — a line with its measure points on an arc / in a
+  // region (the app's newArcAt / newFlowAt result). Same cap, and selected like a new line.
+  addShapedProfileLine: (expId: string, geo: RulerGeometry) => void;
   updateProfileLine: (expId: string, line: ProfileLine) => void; // replace one line, matched by id
   renameProfileLine: (expId: string, id: string, name: string | undefined) => void; // undefined clears the name
   removeProfileLine: (expId: string, id: string) => void;
@@ -1254,6 +1271,19 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         state.experimentMap.set(expId, { ...exp, profileLines: [...lines, line] });
         // Select the new line so it's highlighted on the image — the visible feedback for the add, now
         // that adding a line no longer opens the Charts panel.
+        const sel = emptyFrameSelection();
+        sel.profileLines = [line.id];
+        state.frameSelection = sel;
+      });
+    },
+    addShapedProfileLine(expId, geo) {
+      immerSet((state) => {
+        const exp = state.experimentMap.get(expId);
+        if (!exp) return;
+        const lines = exp.profileLines ?? [];
+        if (lines.length >= MAX_PROFILE_LINES) return;
+        const line = makeShapedLine(geo);
+        state.experimentMap.set(expId, { ...exp, profileLines: [...lines, line] });
         const sel = emptyFrameSelection();
         sel.profileLines = [line.id];
         state.frameSelection = sel;

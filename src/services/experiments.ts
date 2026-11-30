@@ -37,6 +37,7 @@ import {
   Visibility,
 } from '../types';
 import useCommonStore from '../stores/common';
+import { cleanFlow } from '../measure/core/probeShapes';
 import { AdjustedExperiment, PhotoPictureAdjustDoc, PictureAdjustDoc, adjustFieldsOf } from '../pictureAdjust/doc';
 
 /** Move an experiment to / out of the trash (owner-only; trash is a flag, not a separate collection). */
@@ -343,6 +344,14 @@ const serializeProfileLines = (lines: ProfileLine[]) =>
     // Calibrated real length for the gradient tool; null (not undefined) when uncalibrated. Reads treat
     // null the same as absent (the tool falls back to °/pixel). See ProfileLine.lengthCm.
     lengthCm: l.lengthCm ?? null,
+    // A thermoprotractor's arc / a heat flow arrow's region, rebuilt field by field so nothing else rides
+    // along. Left OFF a straight thermoruler altogether: its document is what it always was.
+    ...(l.arc
+      ? { arc: { cx: l.arc.cx, cy: l.arc.cy, rx: l.arc.rx, ry: l.arc.ry, start: l.arc.start, sweep: l.arc.sweep } }
+      : {}),
+    // (The app's cleanFlow: the region, its outline and how its arrows are drawn, where those are not the
+    // defaults; nothing at all for a region that is not whole.)
+    ...(cleanFlow(l.flow) ? { flow: cleanFlow(l.flow) } : {}),
   }));
 
 /**

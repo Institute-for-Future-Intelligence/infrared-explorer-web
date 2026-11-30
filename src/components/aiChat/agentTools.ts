@@ -17,7 +17,7 @@ import useCommonStore, {
 import { Experiment, ExperimentDoc, ExperimentGraphOption, ExperimentType, KeyMoment, ProfileLine } from '../../types';
 import { isStaff } from '../../utils/staff';
 import { isTimelapse } from '../../utils/frameTime';
-import { MAX_PROFILE_LINES, MIN_PROFILE_LENGTH } from '../../utils/lineProfile';
+import { MAX_PROFILE_LINES, MIN_PROFILE_LENGTH, lineKind } from '../../utils/lineProfile';
 import { playerRegistry } from './playerRegistry';
 import { annotationRegistry } from './annotationRegistry';
 
@@ -228,18 +228,25 @@ const ctxKeyMoments = (id: string, exp: Experiment): CtxKeyMoment[] =>
     text: m.text?.trim() || null,
   }));
 
+// Straight thermorulers only: these tools speak of a line as two endpoints, which is not what a
+// thermoprotractor or a heat flow arrow is (their ends only follow their shape), so the assistant is not
+// shown those and cannot move them. A thermoruler keeps the number of its place among ALL the lines, as on
+// the frame.
 const ctxProfileLines = (exp: Experiment): CtxProfileLine[] => {
   const selected = useCommonStore.getState().frameSelection.profileLines;
-  return (exp.profileLines ?? []).map((l, i) => ({
-    label: `L${i + 1}`,
-    name: l.name?.trim() || null,
-    x1: round3(l.x1),
-    y1: round3(l.y1),
-    x2: round3(l.x2),
-    y2: round3(l.y2),
-    lengthCm: typeof l.lengthCm === 'number' && Number.isFinite(l.lengthCm) ? l.lengthCm : null,
-    ...(selected.includes(l.id) ? { selected: true } : {}),
-  }));
+  return (exp.profileLines ?? [])
+    .map((l, i) => ({ l, i }))
+    .filter(({ l }) => lineKind(l) === 'ruler')
+    .map(({ l, i }) => ({
+      label: `L${i + 1}`,
+      name: l.name?.trim() || null,
+      x1: round3(l.x1),
+      y1: round3(l.y1),
+      x2: round3(l.x2),
+      y2: round3(l.y2),
+      lengthCm: typeof l.lengthCm === 'number' && Number.isFinite(l.lengthCm) ? l.lengthCm : null,
+      ...(selected.includes(l.id) ? { selected: true } : {}),
+    }));
 };
 
 const ctxPlayhead = (exp: Experiment): AgentContext['playhead'] => {
@@ -444,14 +451,16 @@ function resolveProfileLine(identifier: string): { line: ProfileLine; label: str
   const lines = open?.exp.profileLines ?? [];
   const raw = identifier.trim();
   const norm = raw.toLowerCase();
+  // (Never a thermoprotractor or a heat flow arrow: see ctxProfileLines.)
+  const straight = (i: number) => i >= 0 && i < lines.length && lineKind(lines[i]) === 'ruler';
   const labelMatch = norm.match(/^l\s*(\d+)$/);
   if (labelMatch) {
     const i = parseInt(labelMatch[1], 10) - 1;
-    if (i >= 0 && i < lines.length) return { line: lines[i], label: `L${i + 1}` };
+    if (straight(i)) return { line: lines[i], label: `L${i + 1}` };
   }
   let idx = lines.findIndex((l) => l.id === raw);
   if (idx < 0) idx = lines.findIndex((l) => l.name?.trim().toLowerCase() === norm);
-  if (idx >= 0) return { line: lines[idx], label: `L${idx + 1}` };
+  if (straight(idx)) return { line: lines[idx], label: `L${idx + 1}` };
   return null;
 }
 const profileLabelForId = (id: string): string => {

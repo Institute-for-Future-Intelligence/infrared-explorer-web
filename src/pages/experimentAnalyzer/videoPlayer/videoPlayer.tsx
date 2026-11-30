@@ -32,6 +32,7 @@ import ScaleBar from '../scaleBar/scaleBar';
 import DiffView from '../diffView/diffView';
 import Spotmeter from '../spotmeter/spotmeter';
 import ProfileLineOverlay from '../profileLine/profileLine';
+import { addShapedLine } from '../profileLine/addShapedLine';
 import ThermalSurface3D, { SURFACE3D_INLINE_SELECTOR } from '../surface3d/thermalSurface3D';
 import { useSurface3DState } from '../surface3d/useSurface3DState';
 import useCommonStore, {
@@ -316,6 +317,9 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
   // "Add a line" from the right-click menu — same as the toolbar button: drop a transect on the frame and
   // nothing else. The overlay is independent of the T(r) chart, so this works even when the grid is full.
   const onAddProfileLineFromMenu = () => useCommonStore.getState().addProfileLine(experiment.id);
+  // A thermoprotractor / a heat flow arrow, where the menu was opened.
+  const onAddProtractorFromMenu = () => addShapedLine(experiment.id, 'arc', lastContextPos.current);
+  const onAddHeatFlowFromMenu = () => addShapedLine(experiment.id, 'flow', lastContextPos.current);
 
   // The thermometer the T(t) chart plots the others against (chartSettings.line.referenceId), null while
   // none is chosen.
@@ -337,6 +341,8 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
     selectedProfileLine: menuProfileLine,
     profileLines: experiment.profileLines,
     onAddProfileLine: onAddProfileLineFromMenu,
+    onAddProtractor: onAddProtractorFromMenu,
+    onAddHeatFlow: onAddHeatFlowFromMenu,
     canAddAnnotation: canAnnotate,
     onAdd: onAddThermometerFromMenu,
     onAddAnnotation: onAddAnnotationFromMenu,

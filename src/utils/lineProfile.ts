@@ -1,5 +1,17 @@
 import { ProfileLine } from '../types';
 import { PRESET_COLORS } from './constants';
+import {
+  ArcShape,
+  FlowArrow,
+  FlowShape,
+  HeatFlow,
+  RulerGeometry,
+  arcPoint,
+  flowPoints,
+  flowRegion,
+  heatFlow,
+  heatFlowArrows,
+} from '../measure/core/probeShapes';
 
 // Cap on transects per experiment — one per PRESET_COLORS entry so every line gets a distinct colour.
 export const MAX_PROFILE_LINES = 8;
@@ -20,6 +32,54 @@ export const makeProfileLine = (index: number): ProfileLine => {
   const y = 0.15 + (index % MAX_PROFILE_LINES) * 0.1;
   return { id: newLineId(), x1: 0.2, y1: y, x2: 0.8, y2: y };
 };
+
+// ---- The three kinds of line ---------------------------------------------------------------------------
+// A profile line is a thermoruler (the segment A→B), a thermoprotractor (its points on `arc`) or a heat
+// flow arrow (a lattice of points inside `flow`) — the app's three line probes, kept the same way
+// (types.ts ProfileLine; the geometry is the app's own, measure/core/probeShapes.ts).
+export type LineKind = 'ruler' | 'arc' | 'flow';
+
+const finite = (...values: unknown[]) => values.every((v) => typeof v === 'number' && Number.isFinite(v));
+
+// A line's arc / region, when the document carries a whole one. Anything less (a field missing, a size of
+// zero — a document is not validated on the way in) reads as no shape, and the line as a thermoruler.
+export const arcOf = (line: Pick<ProfileLine, 'arc'>): ArcShape | null => {
+  const a = line.arc;
+  return a && finite(a.cx, a.cy, a.rx, a.ry, a.start, a.sweep) && a.rx > 0 && a.ry > 0 && a.sweep > 0 ? a : null;
+};
+export const flowOf = (line: Pick<ProfileLine, 'arc' | 'flow'>): FlowShape | null => {
+  const r = line.flow;
+  return !arcOf(line) && r && finite(r.cx, r.cy, r.rx, r.ry) && r.rx > 0 && r.ry > 0 ? r : null;
+};
+export const lineKind = (line: Pick<ProfileLine, 'arc' | 'flow'>): LineKind =>
+  arcOf(line) ? 'arc' : flowOf(line) ? 'flow' : 'ruler';
+
+// The default label: L = thermoruler, P = thermoprotractor, H = heat flow arrow, numbered by the line's
+// place among ALL the lines, as the app numbers its line probes (its rulerDefaultLabel) — so the number
+// also says which colour the line has.
+const LABEL_PREFIX: Record<LineKind, string> = { ruler: 'L', arc: 'P', flow: 'H' };
+export const lineDefaultLabel = (line: Pick<ProfileLine, 'arc' | 'flow'>, index: number) =>
+  `${LABEL_PREFIX[lineKind(line)]}${index + 1}`;
+export const lineLabel = (line: ProfileLine, index: number) => line.name?.trim() || lineDefaultLabel(line, index);
+
+// What a line is called in a sentence ("Delete this …?").
+export const LINE_NOUN: Record<LineKind, string> = {
+  ruler: 'thermoruler',
+  arc: 'thermoprotractor',
+  flow: 'heat flow arrow',
+};
+
+// A new thermoprotractor / heat flow arrow from the app's own newArcAt / newFlowAt result. Name is omitted
+// so the label falls back to P{n} / H{n}.
+export const makeShapedLine = (geo: RulerGeometry): ProfileLine => ({
+  id: newLineId(),
+  x1: geo.x1,
+  y1: geo.y1,
+  x2: geo.x2,
+  y2: geo.y2,
+  ...(geo.arc ? { arc: geo.arc } : {}),
+  ...(geo.flow ? { flow: geo.flow } : {}),
+});
 
 // A transect from hand-drawn endpoints (fractional [0,1], A = press point, B = release point). Name is
 // omitted so the overlay falls back to L{n}. Endpoints are taken as given — the caller clamps to the frame
@@ -99,6 +159,73 @@ export const linearFit = (pts: { x: number; y: number }[]): LinearFit | null => 
   const r2 = denomY > 1e-12 ? Math.min(1, Math.max(0, (cov * cov) / (denomX * denomY))) : 1;
   return { slope, intercept, r2, n };
 };
+
+// One pixel of a decoded frame at a fractional position (nearest, clamped into the frame — as below).
+const pixelAt = (temps: Float32Array, width: number, height: number, fx: number, fy: number) => {
+  const px = Math.min(width - 1, Math.max(0, Math.floor(fx * width)));
+  const py = Math.min(height - 1, Math.max(0, Math.floor(fy * height)));
+  return temps[py * width + px];
+};
+
+/**
+ * A thermoprotractor's profile for one frame: `samples` nearest-pixel readings evenly spaced in ANGLE from
+ * end A (pos 0) round to end B (pos 1) — the reading at pos p is at the angle p·sweep along the arc.
+ */
+export const sampleArcProfile = (
+  temps: Float32Array,
+  width: number,
+  height: number,
+  arc: ArcShape,
+  samples: number,
+): ProfileSample[] => {
+  const n = Math.max(1, samples);
+  const out: ProfileSample[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0 : i / (n - 1);
+    const p = arcPoint(arc, arc.start + arc.sweep * t);
+    out[i] = { pos: t, tempC: pixelAt(temps, width, height, p.fx, p.fy) };
+  }
+  return out;
+};
+
+// The temperatures at a heat flow arrow's measure points (the app's flowPoints: its outline's lattice at
+// its density, in the app's order) for one frame. Off-image / truncated pixels (the format's -273.15
+// sentinel) are NaN: no reading.
+const flowValues = (temps: Float32Array, width: number, height: number, flow: FlowShape) =>
+  flowPoints(flow).map((p) => {
+    const t = pixelAt(temps, width, height, flow.cx + p.u * flow.rx, flow.cy + p.v * flow.ry);
+    return Number.isFinite(t) && t > -273 ? t : NaN;
+  });
+
+/**
+ * What a heat flow arrow reads in one frame as ONE number: the plane fitted through all its measure
+ * points (the app's heatFlow) — the label's "how far the temperature falls across the region".
+ * `viewWidth` / `viewHeight` are the frame's size ON SCREEN, in any one unit — the direction of the flow
+ * is a direction on the picture, and the region's two half extents are stored as fractions of two
+ * different lengths. Null when too few points have a reading.
+ */
+export const sampleHeatFlow = (
+  temps: Float32Array,
+  width: number,
+  height: number,
+  flow: FlowShape,
+  viewWidth: number,
+  viewHeight: number,
+): HeatFlow | null => heatFlow(flowValues(temps, width, height, flow), flowRegion(flow, viewWidth, viewHeight));
+
+/**
+ * And what it DRAWS: a small arrow on every measure point, each the flow at that point — its direction
+ * and its length from the readings beside it (the app's heatFlowArrows). In the view's units, each from
+ * the region's centre.
+ */
+export const sampleHeatFlowArrows = (
+  temps: Float32Array,
+  width: number,
+  height: number,
+  flow: FlowShape,
+  viewWidth: number,
+  viewHeight: number,
+): FlowArrow[] => heatFlowArrows(flowValues(temps, width, height, flow), flowRegion(flow, viewWidth, viewHeight));
 
 export const sampleLineProfile = (
   temps: Float32Array,

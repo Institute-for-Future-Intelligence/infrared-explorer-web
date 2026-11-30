@@ -1,5 +1,6 @@
 import type { GeoPoint, Timestamp } from 'firebase/firestore';
 import type { PhotoPictureAdjustDoc, PictureAdjustDoc } from './pictureAdjust/doc';
+import type { ArcShape, FlowShape } from './measure/core/probeShapes';
 
 export interface User {
   displayName: string | null;
@@ -182,6 +183,15 @@ export interface ProfileLine {
   // law); without it the tool falls back to °/pixel. Absent/undefined = uncalibrated. Serialized as null
   // (never undefined) for Firestore, like `name`.
   lengthCm?: number;
+  // A thermoprotractor: the line's measure points lie on this arc, not on the segment A→B (the T(θ) chart
+  // plots temperature against the angle along it). And a heat flow arrow: they are a lattice inside this
+  // ellipse or rectangle, and the plane fitted through their temperatures gives the arrow drawn through
+  // it. The same two fields the app keeps on its thermoruler (its ThermorulerProbe.arc / .flow; the
+  // geometry is the app's own file, src/measure/core/probeShapes.ts). At most one is set; absent / null =
+  // a straight thermoruler. x1,y1 / x2,y2 are kept in step with the shape (an arc's ends A and B; a
+  // region's centre and resize handle), so a reader that knows neither still has a line to draw.
+  arc?: ArcShape | null;
+  flow?: FlowShape | null;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1036,6 +1046,13 @@ export enum ExperimentGraphOption {
   // plays in seconds while the frames are minutes or hours apart, so the pill says when each frame was
   // really taken: startedAt + the frame's recording time (docs/time-lapse-experiments.md).
   captureTime = 11,
+  // T(θ): temperature against the angle along each thermoprotractor (a profile line with an `arc`), from
+  // its end A. A Charts-panel chip like T(r), which keeps to the straight thermorulers. The app's 'a'.
+  angleProfile = 12,
+  // Colour against temperature: one dot per thermometer — its reading against the lightness of the
+  // frame's visible-light picture under it, the dot filled with that colour. A Charts-panel chip; it needs
+  // a capture that kept its visible-light pictures (vis_N.jpg). The app's 'color'.
+  colorTemp = 13,
 }
 
 export interface ShowcasePreset {

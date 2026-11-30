@@ -1,0 +1,9 @@
+<?xml version="1.0" standalone="no"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg class="icon" viewBox="1 -2 36 36" height="64" width="64">
+  <line x1="5" y1="2" x2="5" y2="28" style="stroke-width:1" />
+  <line x1="5" y1="28" x2="35" y2="28" style="stroke-width:1" />
+  <line x1="8" y1="8" x2="33" y2="23" style="stroke-width:1;stroke-dasharray:2.5 2" />
+  <circle cx="11" cy="9" r="3" stroke="none" />
+  <circle cx="20" cy="17" r="3" style="stroke-width:1.2;fill-opacity:0.45" />
+  <circle cx="29" cy="21" r="3" style="stroke-width:1.2;fill:none" />
+</svg>

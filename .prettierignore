@@ -8,3 +8,5 @@ src/labProjects/core/
 functions/src/labCore/
 # The Process recipe, copied from the app the same way (src/pictureAdjust/core/).
 src/pictureAdjust/core/
+# The measuring geometry (thermoprotractor, heat flow arrow, colour against temperature), the same way.
+src/measure/core/

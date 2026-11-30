@@ -8,6 +8,7 @@ import FahrenheitSVG from '../../assets/fahrenheit.svg?react';
 import RewordAnnotationSVG from '../../assets/rewordAnnotation.svg?react';
 import { Tooltip } from 'antd';
 import { DND_ADD_THERMOMETER } from './thermometers/thermometers';
+import { addShapedLine } from './profileLine/addShapedLine';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import useCommonStore from '../../stores/common';
 import { ExperimentGraphOption, TemperatureUnit, ToolPage, ViewMode } from '../../types';
@@ -106,6 +107,32 @@ const AddLineSVG: IconSVG = (props) => (
       <circle cx="13.9" cy="12" r="0.95" stroke="none" />
       <circle cx="17.7" cy="12" r="0.95" stroke="none" />
     </g>
+  </svg>
+);
+
+// The thermoprotractor's glyph: the marker it adds — a half ring with ticks along it and the arms down to
+// its centre.
+const ProtractorSVG: IconSVG = (props) => (
+  <svg viewBox="0 0 24 24" {...props}>
+    <path d="M2.5 17a9.5 9.5 0 0 1 19 0" fill="none" strokeWidth="1.6" strokeLinecap="round" />
+    <path d="M7 17a5 5 0 0 1 10 0" fill="none" strokeWidth="1.6" strokeLinecap="round" />
+    <path d="M2.5 17h4.5M17 17h4.5" fill="none" strokeWidth="1.6" strokeLinecap="round" />
+    <path
+      d="M12 7.5v2.2M5.3 10.3l1.6 1.6M18.7 10.3l-1.6 1.6M8.1 8.2l.9 1.9M15.9 8.2l-.9 1.9"
+      fill="none"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+    />
+    <circle cx="12" cy="17" r="1.1" stroke="none" />
+  </svg>
+);
+
+// The heat flow arrow's glyph: the region it reads, and the arrow through it from the hot side to the cold.
+const HeatFlowSVG: IconSVG = (props) => (
+  <svg viewBox="0 0 24 24" {...props}>
+    <circle cx="12" cy="12" r="9" fill="none" strokeWidth="1.5" strokeDasharray="2.6 2.4" />
+    <path d="M7 17 L15.5 8.5" fill="none" strokeWidth="2" strokeLinecap="round" />
+    <path d="M17.5 6.5 L16.6 11.6 L12.4 7.4 Z" strokeWidth="1" strokeLinejoin="round" />
   </svg>
 );
 
@@ -438,6 +465,26 @@ const ToolBar = ({
             active={profileLineDrawMode}
             disabled={in3D}
             onClick={onAddLine}
+          />
+
+          {/* The thermoruler's two relatives: dropped at the centre of the frame, then dragged into place. */}
+          <ToolBarIcon
+            Img={ProtractorSVG}
+            name="Protractor"
+            hint={
+              in3D ? tip3D : 'Add a thermoprotractor: temperature along an arc, read against its angle — T(θ) plots it'
+            }
+            disabled={in3D}
+            onClick={() => addShapedLine(expId, 'arc')}
+          />
+          <ToolBarIcon
+            Img={HeatFlowSVG}
+            name="Heat flow"
+            hint={
+              in3D ? tip3D : 'Add a heat flow arrow: it points from hot to cold across its area, and reads the drop'
+            }
+            disabled={in3D}
+            onClick={() => addShapedLine(expId, 'flow')}
           />
 
           {onAddAnnotation && (

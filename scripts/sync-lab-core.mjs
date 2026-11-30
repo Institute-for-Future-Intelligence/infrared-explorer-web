@@ -30,6 +30,12 @@
  * (CanvasKit), as the app's tests do, so a recording processed on the phone
  * looks processed here by the same source (src/pictureAdjust/).
  *
+ * A fourth group is the measuring geometry: where the measure points of a
+ * thermoprotractor and a heat flow arrow are, what the arrow makes of their
+ * temperatures, and the colour-against-temperature chart's arithmetic — from
+ * the app repository's src/lib/ into src/measure/core/, so a protractor drawn
+ * on the phone and one drawn here are the same shape read the same way.
+ *
  * No dependencies; Node 18+. docs: infrared-explorer-app/docs/proposals/
  * ai-projects-web.md §3.1 ("A-class" code).
  */
@@ -49,6 +55,7 @@ const serverSrcDir = join(appRoot, 'functions', 'src');
 const serverOutDir = join(webRoot, 'functions', 'src', 'labCore');
 const pictureSrcDir = join(appRoot, 'src', 'lib');
 const pictureOutDir = join(webRoot, 'src', 'pictureAdjust', 'core');
+const measureOutDir = join(webRoot, 'src', 'measure', 'core');
 
 /**
  * The server files copied as they are (functions/src/labCore/): what the
@@ -63,6 +70,14 @@ const SERVER_FILES = ['prompt.ts', 'toolSchemas.ts', 'llm.ts', 'partialJson.ts',
  * import only each other.
  */
 const PICTURE_FILES = ['pictureAdjustParams.ts', 'pictureEffectParams.ts', 'adjustCompose.ts'];
+
+/**
+ * The measuring geometry (src/measure/core/), copied as it is from the app's
+ * src/lib/: the shaped line probes (probeShapes.ts imports nothing), and the
+ * colour-against-temperature arithmetic with the region mean it averages a
+ * patch by (colorTemp.ts imports regionSample.ts, which imports nothing).
+ */
+const MEASURE_FILES = ['probeShapes.ts', 'regionSample.ts', 'colorTemp.ts'];
 
 /** The files copied as they are (all pure TypeScript: no React Native import). */
 const FILES = [
@@ -305,3 +320,53 @@ settings an upload carries (the app's \`experimentDoc.ts\` \`PictureAdjustDoc\`)
 `,
 );
 console.log(`wrote pictureAdjust/core/SOURCE.md (${commit.slice(0, 7)})`);
+
+// ---- the measuring geometry: src/measure/core/
+
+mkdirSync(measureOutDir, { recursive: true });
+for (const name of MEASURE_FILES) {
+  const from = join(pictureSrcDir, name);
+  if (!existsSync(from)) {
+    console.error(`sync-lab-core: src/lib/${name} is missing from ${pictureSrcDir}`);
+    process.exit(1);
+  }
+  const text = readFileSync(from, 'utf8');
+  const bad = text.match(FORBIDDEN_IMPORT);
+  if (bad) {
+    console.error(`sync-lab-core: src/lib/${name} imports ${bad[1]}; it is not pure and cannot be copied`);
+    process.exit(1);
+  }
+  // What it imports must come along, and nothing from outside the group (the app's types, its theme).
+  for (const m of text.matchAll(/from\s+['"]([^'"]+)['"]/g)) {
+    if (!m[1].startsWith('./') || !MEASURE_FILES.includes(`${m[1].slice(2)}.ts`)) {
+      console.error(`sync-lab-core: src/lib/${name} imports ${m[1]}, which is not copied with it`);
+      process.exit(1);
+    }
+  }
+  copyFileSync(from, join(measureOutDir, name));
+  console.log(`copied measure/core/${name}`);
+}
+writeFileSync(
+  join(measureOutDir, 'SOURCE.md'),
+  `# Synced copies — do not edit here
+
+The TypeScript files in this folder are **verbatim copies** of files in the app repository,
+\`infrared-explorer-app/src/lib/\`: where the measure points of a thermoprotractor and a heat flow arrow
+are and what the arrow makes of their temperatures (\`probeShapes.ts\`), and the colour-against-temperature
+chart's arithmetic (\`colorTemp.ts\`, over the region mean in \`regionSample.ts\`). Edit them there, then
+run \`npm run sync:lab-core\` here. A change made here is lost on the next sync.
+
+- Source commit: \`${commit}\`
+- Source commit date: ${commitDate}
+- Synced on: ${new Date().toISOString()}
+
+Files copied:
+
+${MEASURE_FILES.map((f) => `- \`${f}\``).join('\n')}
+
+Website-side files that use them (not synced): \`src/utils/lineProfile.ts\` (a profile line's kind, label
+and samples), \`src/pages/experimentAnalyzer/profileLine/\` (the markers on the frame) and
+\`src/pages/experimentAnalyzer/charts/colorTempPlot.tsx\`.
+`,
+);
+console.log(`wrote measure/core/SOURCE.md (${commit.slice(0, 7)})`);

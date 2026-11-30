@@ -3,6 +3,8 @@ import XGraphSVG from '../../../assets/x_graph.svg?react';
 import YGraphSVG from '../../../assets/y_graph.svg?react';
 import RGraphSVG from '../../../assets/r_graph.svg?react';
 import HistGraphSVG from '../../../assets/hist_graph.svg?react';
+import AGraphSVG from '../../../assets/a_graph.svg?react';
+import ColorGraphSVG from '../../../assets/color_graph.svg?react';
 import useCommonStore, { MAX_VISIBLE_CHARTS, chartsOnPlayer } from '../../../stores/common';
 import { ExperimentGraphOption } from '../../../types';
 
@@ -22,7 +24,9 @@ const CHIPS = [
   { option: ExperimentGraphOption.spaceX, Img: XGraphSVG, label: 'T(x)', sub: 'across width' },
   { option: ExperimentGraphOption.spaceY, Img: YGraphSVG, label: 'T(y)', sub: 'across height' },
   { option: ExperimentGraphOption.lineProfile, Img: RGraphSVG, label: 'T(r)', sub: 'along a thermoruler' },
+  { option: ExperimentGraphOption.angleProfile, Img: AGraphSVG, label: 'T(θ)', sub: 'along a thermoprotractor' },
   { option: ExperimentGraphOption.histogram, Img: HistGraphSVG, label: 'N(T)', sub: 'distribution' },
+  { option: ExperimentGraphOption.colorTemp, Img: ColorGraphSVG, label: 'Colour', sub: 'vs temperature' },
 ] as const;
 
 // A chip row pinned above the charts: pick which of T(t)/T(x)/T(y) to plot. Toggling writes to the

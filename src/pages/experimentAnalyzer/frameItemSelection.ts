@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import useCommonStore, { FrameSelection, frameSelectionSize } from '../../stores/common';
 import { confirmDelete } from './thermometers/playerContextMenu';
+import { LINE_NOUN, lineKind } from '../../utils/lineProfile';
 
 // Presses that leave the frame selection as it is: on a selectable item (a thermometer, a T(r) line's
 // hit shapes, an annotation callout — the annotation wrapper itself never takes a press), in the menus
@@ -22,11 +23,28 @@ export const isToggleClick = (e: { shiftKey: boolean; ctrlKey: boolean; metaKey:
 
 const counted = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
+// What a selected line is: a thermoruler, a thermoprotractor or a heat flow arrow (the open experiment's).
+const kindOfLine = (id: string) => {
+  const state = useCommonStore.getState();
+  for (const exp of state.experimentMap.values()) {
+    const line = exp.profileLines?.find((l) => l.id === id);
+    if (line) return lineKind(line);
+  }
+  return 'ruler' as const;
+};
+// "2 thermorulers" when they are all of a kind, each kind counted when they are not.
+const linesCounted = (ids: string[]) =>
+  (['ruler', 'arc', 'flow'] as const)
+    .map((kind) => [kind, ids.filter((id) => kindOfLine(id) === kind).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([kind, n]) => counted(n, LINE_NOUN[kind]))
+    .join(', ');
+
 // What a multi-item delete takes, for its confirm: "2 thermometers, 1 thermoruler and 1 annotation".
 const describeSelection = (sel: FrameSelection) => {
   const parts: string[] = [];
   if (sel.thermometers.length) parts.push(counted(sel.thermometers.length, 'thermometer'));
-  if (sel.profileLines.length) parts.push(counted(sel.profileLines.length, 'thermoruler'));
+  if (sel.profileLines.length) parts.push(linesCounted(sel.profileLines));
   if (sel.annotations.length) parts.push(counted(sel.annotations.length, 'annotation'));
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
 };
@@ -50,7 +68,7 @@ export const confirmDeleteFrameItems = (
       : sel.thermometers.length
         ? 'Delete this thermometer?'
         : sel.profileLines.length
-          ? 'Delete this thermoruler?'
+          ? `Delete this ${LINE_NOUN[kindOfLine(sel.profileLines[0])]}?`
           : 'Delete this annotation?';
   confirmDelete(
     title,

@@ -5,6 +5,8 @@ import LinePlot from './linePlot';
 import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
+import ColorTempPlot from './colorTempPlot';
+import type { VisibleFrameFetcher } from './useVisibleGrid';
 import ChartToggles from './chartToggles';
 import ChartColorKey from './chartColorKey';
 import { ChartPlaceholder } from './chartMenu';
@@ -24,6 +26,9 @@ export interface ChartManagerProps {
   // shots — so "temperature over time" would plot unrelated instants 0.2 s apart. The per-frame
   // charts (T(x) / T(y) / T(r) / N(T)) stay. A saved `time` option is ignored, not cleared.
   hideTime?: boolean;
+  // A frame's visible-light picture, for the colour–temperature chart (see useVisibleGrid). Absent on a
+  // capture that kept none; the chart then says so.
+  visibleFrame?: VisibleFrameFetcher;
 }
 
 // The Charts tab body: a chip row to pick which graphs to plot, then the plots themselves. Always
@@ -39,6 +44,7 @@ const ChartManager = ({
   updateFrame,
   buffer,
   hideTime = false,
+  visibleFrame,
 }: ChartManagerProps) => {
   const maximizedChart = useCommonStore((state) => state.maximizedChart);
   const savedOnPlayer = useCommonStore((state) => state.experimentMap.get(expId)?.chartSettings?.onPlayer);
@@ -60,10 +66,13 @@ const ChartManager = ({
   const hasY = options.includes(ExperimentGraphOption.spaceY);
   const wantsProfile = options.includes(ExperimentGraphOption.lineProfile);
   const wantsHistogram = options.includes(ExperimentGraphOption.histogram);
-  const anyChart = wantsTime || hasX || hasY || wantsProfile || wantsHistogram;
+  const wantsAngle = options.includes(ExperimentGraphOption.angleProfile);
+  const wantsColor = options.includes(ExperimentGraphOption.colorTemp);
+  const wanted = [wantsTime, hasX, hasY, wantsProfile, wantsAngle, wantsHistogram, wantsColor];
+  const anyChart = wanted.some(Boolean);
   // Alone in the grid, a chart has the panel to itself: the fit / gradient tools show their readouts there,
   // and there's nothing to maximize it over, so it drops the maximize button.
-  const alone = [wantsTime, hasX, hasY, wantsProfile, wantsHistogram].filter(Boolean).length === 1;
+  const alone = wanted.filter(Boolean).length === 1;
 
   // Keys are stable per graph type (not positional) so that reordering the slots — e.g. when both scatters
   // turn on and T(x)/T(y) move to the trailing pair — moves the mounted charts instead of remounting them.
@@ -103,6 +112,21 @@ const ChartManager = ({
   const profileChart = wantsProfile ? (
     <ProfilePlot key="line" expId={expId} buffer={buffer} thermalData={thermalData} alone={alone} />
   ) : null;
+  // T(θ): the same chart over the thermoprotractors, against the angle along their arc.
+  const angleChart = wantsAngle ? (
+    <ProfilePlot key="angle" kind="arc" expId={expId} buffer={buffer} thermalData={thermalData} alone={alone} />
+  ) : null;
+  // Colour against temperature; it renders its own empty states (no visible-light picture, no thermometer).
+  const colorChart = wantsColor ? (
+    <ColorTempPlot
+      key="color"
+      expId={expId}
+      thermometersId={thermometersId}
+      currFrameIndex={currFrameIndex}
+      visibleFrame={visibleFrame}
+      alone={alone}
+    />
+  ) : null;
   // Mounted whenever N(T) is on; TempHistogram renders its own loading state (undefined buffer) so the slot
   // stays put and the manager row above it is reachable even before the frame's thermal data lands.
   const histogramChart = wantsHistogram ? (
@@ -117,6 +141,8 @@ const ChartManager = ({
     (maximizedChart === ExperimentGraphOption.spaceY && yChart) ||
     (maximizedChart === ExperimentGraphOption.lineProfile && profileChart) ||
     (maximizedChart === ExperimentGraphOption.histogram && histogramChart) ||
+    (maximizedChart === ExperimentGraphOption.angleProfile && angleChart) ||
+    (maximizedChart === ExperimentGraphOption.colorTemp && colorChart) ||
     null;
 
   // Ordered chart slots. Product rule: when both spatial scatters are on, T(x) and T(y) must share a row —
@@ -133,8 +159,8 @@ const ChartManager = ({
   const timeSlot = wantsTime ? (timeChart ?? loadingPlot()) : null;
   const orderedSlots = (
     hasX && hasY
-      ? [timeSlot, profileChart, histogramChart, xChart, yChart]
-      : [timeSlot, xChart, yChart, profileChart, histogramChart]
+      ? [timeSlot, profileChart, angleChart, histogramChart, colorChart, xChart, yChart]
+      : [timeSlot, xChart, yChart, profileChart, angleChart, histogramChart, colorChart]
   ).filter(Boolean);
   const slotCount = orderedSlots.length;
 

@@ -548,7 +548,10 @@ async function readSensors(expId: string, d: ExperimentDoc): Promise<CloudSensor
   } catch {
     // no sensors, then: the overview says none
   }
+  // Straight thermorulers only, as on the phone (the app's phoneTools / runCode): a thermoprotractor or a
+  // heat flow arrow is not the segment between its ends, which is all a 'line' sensor says here.
   (Array.isArray(d.profileLines) ? d.profileLines : []).forEach((l, i) => {
+    if (l.arc || l.flow) return;
     if ([l.x1, l.y1, l.x2, l.y2].every((v) => typeof v === 'number' && Number.isFinite(v))) {
       out.push({ label: l.name?.trim() || `L${i + 1}`, kind: 'line', x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2 });
     }

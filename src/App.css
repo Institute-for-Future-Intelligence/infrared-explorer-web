@@ -3148,8 +3148,13 @@ body {
   /* Claim the gesture so dragging a thermometer with a finger moves it instead of scrolling/zooming
      the page (react-draggable handles the touch drag itself). */
   touch-action: none;
+  /* Above the line markers' layer (ProfileLineOverlay, a later sibling with no z-index of its own): a heat
+     flow arrow's region is one large grab area, and a thermometer standing inside it must still be the
+     one a press on it reaches. (position: relative with no offsets doesn't move it.) */
+  position: relative;
+  z-index: 1;
 }
-/* The selected probe draws above its neighbours (position: relative with no offsets doesn't move it). */
+/* The selected probe draws above its neighbours. */
 .draggable-div--selected {
   position: relative;
   z-index: 2;

@@ -1,66 +1,61 @@
 import { CSSProperties, PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useState } from 'react';
+import {
+  BAND_FILL,
+  BLOCK_CLEARANCE,
+  EDGE_STROKE,
+  END_HANDLE_R,
+  HALF_WIDTH,
+  HOLE_FILL,
+  HOLE_R,
+  HOLE_STROKE,
+  HOVERED,
+  LABEL_BG,
+  LABEL_FONT,
+  LABEL_FONT_CSS,
+  LINE_H,
+  MAJOR_TICK,
+  MEASURE_SPACING,
+  MINOR_TICK,
+  PILL_H,
+  PILL_PAD_X,
+  PILL_R,
+  ARC_MIN_RADIUS,
+  FLOW_MIN_HALF,
+  SELECTED,
+  SHADOW,
+  STATS_GAP,
+  STATS_PAD,
+  clamp,
+  endLetterStyle,
+  f,
+  labelTextStyle,
+  statsTextStyle,
+  textWidth,
+} from './rulerStyle';
 import useCommonStore from '../../../stores/common';
-import { MIN_PROFILE_LENGTH, profileColor, sampleLineProfile } from '../../../utils/lineProfile';
+import {
+  MIN_PROFILE_LENGTH,
+  arcOf,
+  flowOf,
+  lineLabel,
+  profileColor,
+  sampleLineProfile,
+} from '../../../utils/lineProfile';
+import { dragArcEnd, moveArc, moveFlow, resizeFlow, withArc, withFlow } from '../../../measure/core/probeShapes';
+import { ArcMarker, FlowMarker } from './shapedLine';
 import { getDecodedFrame, DecodedFrame } from '../../../utils/thermalFrame';
 import { displayTemp, temperatureSymbol } from '../../../utils/helpers';
 import { isToggleClick } from '../frameItemSelection';
 import { ProfileLine as ProfileLineType } from '../../../types';
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-// Path coordinates rounded to 1/100 px so the tick/hole strings stay short.
-const f = (v: number) => Math.round(v * 100) / 100;
-
 // A pointer must travel at least this far (fractional) before a press counts as a drag — below it the
 // gesture is a click and persists nothing (see startDrag).
 const MOVE_THRESHOLD = 0.002;
 
-type DragMode = 'A' | 'B' | 'line';
-
-// ---- The app's thermoruler, in CSS px -----------------------------------------------------------------
-// The marker is the app's thermoruler (ProbeOverlay.tsx, itself a port of the Android Thermoruler): a
-// translucent white band with a drop shadow, a white edge, inward ticks on both edges (a long one every
-// fifth), a row of dark "holes" down the centreline, and the L# label + the live min-max ø mean floating
-// beside the line, rotated to its angle. The app draws it in reference px scaled to the phone's width
-// (px(v) = v·W/1080); on a 360-dp phone that is v/3, which also sits right beside the web's fixed-size
-// thermometer glyph, so the same 1/3 is used here as a fixed CSS-px scale (the sizes keep the app's names).
-const REF = 1 / 3;
-const HALF_WIDTH = 25 * REF; // rulerHalfWidth
-const EDGE_STROKE = 4 * REF; // rulerEdgeStroke
-const HOLE_R = 3 * REF; // rulerHoleRadius
-const HOLE_STROKE = 2 * REF; // rulerHoleStroke
-const MINOR_TICK = 5 * REF; // rulerMinorTick
-const MAJOR_TICK = 10 * REF; // rulerMajorTick, every fifth measure point
-const MEASURE_SPACING = 20 * REF; // rulerMeasureSpacing: one tick pair + hole per measure point
-const LABEL_FONT = 36 * REF; // textNormal
-const LINE_H = Math.round(LABEL_FONT * 1.17); // the font's ascent + descent
-const PILL_PAD_X = 20 * REF; // label pill: drawRoundRect(tx-20, ty-100, tx+lx+20, ty-40, 10)
-const PILL_H = 60 * REF;
-const PILL_R = 10 * REF;
-const STATS_PAD = 2 * REF; // stats box: 2 ref-px of padding around the text
-const STATS_GAP = 8 * REF; // stats baseline = label baseline + line height + 8 ref-px
-// The app floats the label 70 ref-px off the centreline, which lets the stats line run into the band; here
-// the block is pushed up until the stats box clears the band's edge by this much.
-const BLOCK_CLEARANCE = 2;
-const SHADOW = { dx: 5 * REF, dy: 5 * REF, sigma: 10 * REF * 0.5774 }; // rulerPaint.setShadowLayer(10, 5, 5, BLACK)
-const BAND_FILL = 'rgba(255,255,255,0.333)'; // colors.rulerBand (0x55FFFFFF)
-const HOLE_FILL = '#444444'; // colors.canvasDkGray
-const LABEL_BG = 'rgba(0,0,0,0.667)'; // colors.labelBackground (0xAA000000)
-const FONT_FAMILY = 'Helvetica, Arial, sans-serif'; // the app's Helvetica / sans-serif
-const LABEL_FONT_CSS = `${LABEL_FONT}px ${FONT_FAMILY}`;
-// State accents shared with the thermometer marker: amber while selected, teal while hovered.
-const SELECTED = '#ffc53d';
-const HOVERED = '#1fb6a6';
-const END_HANDLE_R = 5.5; // endpoint grab handle, shown while the line is selected or hovered
-
-// Synchronous text measurement for the label pills (the app measures with the Skia font the same way), on
-// one shared off-screen 2D context.
-let measureCtx: CanvasRenderingContext2D | null | undefined;
-const textWidth = (text: string, font: string) => {
-  if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d');
-  if (!measureCtx) return text.length * LABEL_FONT * 0.6;
-  measureCtx.font = font;
-  return measureCtx.measureText(text).width;
-};
+// What of a line a press grabbed: an end ('A' / 'B' — a thermoruler's, a thermoprotractor's), its body
+// ('line'), or one of a heat flow arrow's eight resize handles ('h0'…'h7', the app's FLOW_HANDLES order:
+// the four corners, then the four sides).
+type DragMode = 'A' | 'B' | 'line' | 'h0' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'h7';
 
 // The band polygon, the tick marks and the centreline holes of a ruler between two px points, as SVG path
 // data (one path per kind: a long ruler has dozens of measure points). Mirrors the app's buildGeometry.
@@ -168,13 +163,6 @@ const lineStyle: CSSProperties = {
   overflow: 'visible',
 };
 
-// Label text: font inline (not via a stylesheet) so a screenshot's SVG rasterization sees the same face.
-const labelTextStyle: CSSProperties = { userSelect: 'none', pointerEvents: 'none', fontFamily: FONT_FAMILY };
-// The readout line: tabular digits so the numbers don't jitter from frame to frame.
-const statsTextStyle: CSSProperties = { ...labelTextStyle, fontVariantNumeric: 'tabular-nums' };
-// The A/B endpoint letters: white with a dark halo (paint the stroke under the fill).
-const endLetterStyle: CSSProperties = { ...labelTextStyle, paintOrder: 'stroke' };
-
 interface Props {
   expId: string;
   // The displayed frame's decoded-thermal buffer, so the ruler can show its live readout. Passed per frame
@@ -188,9 +176,16 @@ interface Props {
  * selected by clicking (Shift / Ctrl / ⌘-click to select several, thermometers and notes included),
  * renamed / deleted from the right-click menu, deleted with Delete/Backspace (useFrameSelectionControls).
  * Each ruler's label is coloured to match its chart series and carries the live min-max ø mean along the
- * line. Anyone can drag one by its band or, while it is selected or hovered, by an endpoint handle — the
- * owner's placements auto-save, a viewer's stay in their session. Fractional [0,1] endpoints. Captured in
+ * line. Anyone can drag one by its band or — while it is SELECTED, the thermometer's rule: a line's
+ * handles show and are live only then — by an endpoint handle; the owner's placements auto-save, a
+ * viewer's stay in their session. Fractional [0,1] endpoints. Captured in
  * screenshots.
+ *
+ * A line with an `arc` is a thermoprotractor and one with a `flow` a heat flow arrow (shapedLine.tsx draws
+ * them): the same list, selection, menu and drags, with the geometry of a drag worked out by the app's own
+ * probeShapes — a protractor's ends each set that end's angle and the radius, each of an arrow's
+ * handles stretches its region from the opposite corner or side, and either is moved by its body. Both
+ * are selected as a thermometer is, and show their handles only while selected.
  */
 const ProfileLineOverlay = ({ expId, buffer }: Props) => {
   const lines = useCommonStore((s) => s.experimentMap.get(expId)?.profileLines);
@@ -304,8 +299,38 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
       };
     };
     const startPtr = toFrac(e.clientX, e.clientY);
+    const arc = arcOf(start);
+    const flow = flowOf(start);
+    // Where the press landed in the layer, in px: a shaped line's geometry is worked out in px (its shape
+    // is a circle on screen, not in fractions), and a move carries the shape by the pointer's travel.
+    const startRect = svg.getBoundingClientRect();
+    const startPx = { x: e.clientX - startRect.left, y: e.clientY - startRect.top };
 
     const compute = (clientX: number, clientY: number): ProfileLineType => {
+      if (arc || flow) {
+        const rect = svg.getBoundingClientRect();
+        const w = rect.width;
+        const h = rect.height;
+        const x = clientX - rect.left;
+        const y = clientY - rect.top;
+        const dx = x - startPx.x;
+        const dy = y - startPx.y;
+        if (arc) {
+          const next =
+            mode === 'line'
+              ? moveArc(arc, arc.cx * w + dx, arc.cy * h + dy, w, h)
+              : dragArcEnd(arc, mode === 'A' ? 1 : 2, clamp(x, 0, w), clamp(y, 0, h), w, h, ARC_MIN_RADIUS);
+          return { ...start, ...withArc(next) };
+        }
+        if (flow) {
+          const next =
+            mode === 'line'
+              ? moveFlow(flow, flow.cx * w + dx, flow.cy * h + dy, w, h)
+              : // A handle stretches the region from the OPPOSITE corner or side of its box, which stays put.
+                resizeFlow(flow, Number(mode.slice(1)), clamp(x, 0, w), clamp(y, 0, h), w, h, FLOW_MIN_HALF);
+          return { ...start, ...withFlow(next) };
+        }
+      }
       const { fx, fy } = toFrac(clientX, clientY);
       if (mode === 'A') return enforceMinLength({ ...start, x1: fx, y1: fy }, 'A');
       if (mode === 'B') return enforceMinLength({ ...start, x2: fx, y2: fy }, 'B');
@@ -390,6 +415,29 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
           const color = profileColor(i);
           const selected = selectedIds.includes(line.id);
           const hovered = hoveredId === line.id;
+          const arc = arcOf(line);
+          const flow = flowOf(line);
+          if (arc || flow) {
+            const marker = {
+              name: lineLabel(line, i),
+              color,
+              selected,
+              hovered,
+              w,
+              h,
+              frame,
+              unit,
+              onGrab: (e: ReactPointerEvent, mode: DragMode) => startDrag(e, line, mode),
+              onMenu: () => selectFrameItem('profileLines', line.id, 'ensure'),
+              onEnter: () => hoverProfileLine(line.id),
+              onLeave: () => hoverProfileLine(null),
+            };
+            return arc ? (
+              <ArcMarker key={line.id} arc={arc} {...marker} />
+            ) : (
+              <FlowMarker key={line.id} flow={flow!} {...marker} />
+            );
+          }
           const x1 = line.x1 * w;
           const y1 = line.y1 * h;
           const x2 = line.x2 * w;
@@ -404,7 +452,7 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
           // left reads upside-down, and the A and B at the ends agree). The block sits on the ruler's
           // left-hand side walking from A to B.
           const angle = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
-          const name = line.name?.trim() || `L${i + 1}`;
+          const name = lineLabel(line, i);
           const nameW = textWidth(name, LABEL_FONT_CSS);
           const stats = lineStats(frame, line, unit);
           const statsW = stats ? textWidth(stats, LABEL_FONT_CSS) : 0;
@@ -451,12 +499,18 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
                   text like a selected thermometer's. */}
               <g transform={`translate(${f(cx)},${f(cy)}) rotate(${f(angle)})`}>
                 <rect
+                  // The pill is part of the ruler to the pointer, as the protractor's and the arrow's is: it
+                  // moves the ruler, and a right-click on it opens the ruler's menu.
+                  className="profile-line-hit"
                   x={-nameW / 2 - PILL_PAD_X}
                   y={labelCy - PILL_H / 2}
                   width={nameW + 2 * PILL_PAD_X}
                   height={PILL_H}
                   rx={PILL_R}
                   fill={selected ? SELECTED : LABEL_BG}
+                  style={{ pointerEvents: 'all', cursor: 'move' }}
+                  onPointerDown={(e) => startDrag(e, line, 'line')}
+                  onContextMenu={() => selectFrameItem('profileLines', line.id, 'ensure')}
                 />
                 <text
                   x={0}
@@ -495,16 +549,15 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
 
               {/* Endpoints: the A/B letters just beyond each end, always, so the ruler reads as directed
                   (A = start, B = end, the chart's "Position along thermoruler (A→B)" axis — the app shows
-                  them too); a grab handle while the line is selected or hovered (the app's ruler is
-                  grabbed by touch near its ends, a mouse needs the affordance); and the transparent grab
-                  circle always. */}
+                  them too); and, while the line is selected, a grab handle with its transparent grab
+                  circle. */}
               {(['A', 'B'] as const).map((end) => {
                 const x = end === 'A' ? x1 : x2;
                 const y = end === 'A' ? y1 : y2;
                 const dir = end === 'A' ? -1 : 1;
                 return (
                   <g key={end}>
-                    {(selected || hovered) && (
+                    {selected && (
                       <circle cx={x} cy={y} r={END_HANDLE_R} fill="#fff" stroke="rgba(0,0,0,0.35)" strokeWidth={1} />
                     )}
                     <text
@@ -521,16 +574,20 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
                     >
                       {end}
                     </text>
-                    <circle
-                      className="profile-line-hit"
-                      cx={x}
-                      cy={y}
-                      r={hitR}
-                      fill="transparent"
-                      style={{ pointerEvents: 'all', cursor: 'grab' }}
-                      onPointerDown={(e) => startDrag(e, line, end)}
-                      onContextMenu={() => selectFrameItem('profileLines', line.id, 'ensure')}
-                    />
+                    {/* Live only while selected, as a thermometer's handles are: unselected, a press on an
+                        end is a press on the band under it, and moves the ruler. */}
+                    {selected && (
+                      <circle
+                        className="profile-line-hit"
+                        cx={x}
+                        cy={y}
+                        r={hitR}
+                        fill="transparent"
+                        style={{ pointerEvents: 'all', cursor: 'grab' }}
+                        onPointerDown={(e) => startDrag(e, line, end)}
+                        onContextMenu={() => selectFrameItem('profileLines', line.id, 'ensure')}
+                      />
+                    )}
                   </g>
                 );
               })}
