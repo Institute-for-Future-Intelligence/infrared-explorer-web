@@ -3582,6 +3582,13 @@ body {
     stroke-width 0.15s ease;
 }
 
+/* The pointer on a chart's curve hovers its sensor (chartEmphasis useSeriesHover), over a band wider than
+   the stroke. What is drawn on top of a curve — the symbols along it, the dot the tooltip puts on it, a
+   fitted line, the playhead — must not take the pointer from it. */
+.chart-container :is(.recharts-line-dots, .recharts-active-dot, .recharts-reference-line) {
+  pointer-events: none;
+}
+
 /* A chart's corner buttons (ChartMenu) show only while the pointer is over the chart — in the Charts tab
    and on the player alike — so a chart at rest is just the plot. They stay up while the row's options
    menu is open (.is-open: the pointer has left for the portalled menu). While hidden they take no

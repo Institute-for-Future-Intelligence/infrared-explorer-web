@@ -18,7 +18,7 @@ import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils
 import { ColorTempProbe, colorTempPoints, fitColorTemp } from '../../../measure/core/colorTemp';
 import type { MeasureArea } from '../../../measure/core/regionSample';
 import ChartMenu from './chartMenu';
-import { useEmphasizedThermometers } from './chartEmphasis';
+import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
@@ -37,6 +37,7 @@ interface Props {
 
 // One dot: a thermometer's reading against the lightness of the surface under it.
 interface Dot {
+  id: string; // the thermometer it is a reading of
   x: number; // CIE lightness, 0 black … 100 white
   y: number; // temperature, display unit
   name: string;
@@ -107,6 +108,8 @@ const ColorTempPlot = ({ expId, thermometersId, currFrameIndex, visibleFrame, al
   const thermometerMap = useCommonStore((state) => state.thermometerMap);
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
   const emphasis = useEmphasizedThermometers();
+  // The other way round: the pointer on a dot hovers its thermometer, on the frame and on every chart.
+  const seriesHover = useSeriesHover('thermometer');
   // The grid toggles are the scatter charts' (one preference for the panel's dot plots).
   const { horizontalGrid, verticalGrid } = useCommonStore(
     (state) => state.experimentMap.get(expId)?.chartSettings?.scatter ?? DEFAULT_SCATTER_CHART_SETTINGS,
@@ -135,6 +138,7 @@ const ColorTempPlot = ({ expId, thermometersId, currFrameIndex, visibleFrame, al
 
   const unit = temperatureSymbol(temperatureUnit);
   const data: Dot[] = points.map((p) => ({
+    id: thermometersId[p.id],
     x: p.color.lightness,
     y: displayTemp(p.temperature, temperatureUnit),
     name: p.label,
@@ -278,7 +282,15 @@ const ColorTempPlot = ({ expId, thermometersId, currFrameIndex, visibleFrame, al
               ifOverflow="extendDomain"
             />
           )}
-          <Scatter isAnimationActive={false} data={data} shape={renderDot} />
+          <Scatter
+            isAnimationActive={false}
+            data={data}
+            shape={renderDot}
+            onMouseEnter={(point: { payload?: Dot }, _index: number, e: unknown) =>
+              seriesHover.enter(point?.payload?.id, e)
+            }
+            onMouseLeave={seriesHover.leave}
+          />
         </ScatterChart>
       </ResponsiveContainer>
     </div>

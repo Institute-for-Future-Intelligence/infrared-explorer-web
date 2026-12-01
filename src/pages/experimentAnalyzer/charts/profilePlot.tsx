@@ -42,7 +42,7 @@ import {
   shapeKey,
 } from '../../../measure/core/probeShapes';
 import ChartMenu, { ChartPlaceholder } from './chartMenu';
-import { useEmphasizedProfileLines } from './chartEmphasis';
+import { hitCurveProps, useEmphasizedProfileLines, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
@@ -300,6 +300,9 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   // The transects selected on the frame (and the one hovered on the image) stand out and the rest dim,
   // like the T(t) chart; the selection keeps the highlight until it's cleared.
   const emphasis = useEmphasizedProfileLines();
+  // The other way round: the pointer on a line's curve — or its entry in the legend — hovers that line, on
+  // the frame and on the chart.
+  const seriesHover = useSeriesHover('profileLine');
   const {
     lineWidth,
     horizontalGrid,
@@ -744,7 +747,16 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
               <Label content={renderYAxisTitle(`T (${unit})`, chrome.text)} />
             </YAxis>
             <Tooltip content={<ProfileTooltip unit={unit} kind={kind} />} />
-            {curves.length > 1 && <Legend verticalAlign="top" height={24} />}
+            {curves.length > 1 && (
+              <Legend
+                verticalAlign="top"
+                height={24}
+                onMouseEnter={(entry, _index, e) =>
+                  seriesHover.enter(curves.find((c) => c.key === entry.dataKey)?.line.id, e)
+                }
+                onMouseLeave={seriesHover.leave}
+              />
+            )}
             {/* Traces: every sampled frame's curve, faint, behind the current frame's (the app's playback
                 Traces). Inert for the legend, the tooltip and hover; they fade with their line's emphasis. */}
             {traces &&
@@ -769,6 +781,18 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                   />
                 )),
               )}
+            {/* Each curve's hit band (chartEmphasis hitCurveProps): pointing at a curve, or within a few
+                pixels of it, hovers its line. Under the visible curves. */}
+            {curves.map((curve) => (
+              <Line
+                key={`hit_${curve.key}`}
+                type={radial ? 'linear' : 'monotone'}
+                dataKey={curve.key}
+                connectNulls={radial}
+                {...hitCurveProps(lineWidth)}
+                {...seriesHover.on(curve.line.id)}
+              />
+            ))}
             {curves.map((curve) => {
               const emphasized = emphasis?.has(curve.line.id) ?? false;
               const opacity = emphasis != null && !emphasized ? 0.2 : 1;
@@ -786,6 +810,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                   connectNulls={radial}
                   dot={radial ? { r: 3, fill: colorOf(curve.line), strokeWidth: 0 } : false}
                   isAnimationActive={false}
+                  {...seriesHover.on(curve.line.id)}
                 />
               );
             })}

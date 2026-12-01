@@ -17,7 +17,7 @@ import { displayTemp, niceTemperatureAxis, temperatureSymbol } from '../../../ut
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
 import { getThermometerValue } from '../../../utils/temperatureReader';
 import ChartMenu from './chartMenu';
-import { useEmphasizedThermometers } from './chartEmphasis';
+import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
@@ -58,6 +58,10 @@ const renderTraceSymbol = (props: { cx?: number; cy?: number; payload?: TracePoi
   return <circle cx={cx} cy={cy} r={2.5} fill={color} opacity={payload?.dimmed ? 0.06 : 0.3} />;
 };
 
+// How near a symbol the pointer counts as on it (px from its centre) — for its tooltip, and for hovering
+// its thermometer.
+const SYMBOL_HIT_R = 9;
+
 const renderSymbol = (props: { cx?: number; cy?: number; payload?: { i?: number; dimmed?: boolean } }) => {
   const { cx, cy, payload } = props;
   if (cx == null || cy == null) return <g />;
@@ -88,7 +92,13 @@ const renderSymbol = (props: { cx?: number; cy?: number; payload?: { i?: number;
     default:
       shape = <circle cx={cx} cy={cy} r={s} fill={color} />;
   }
-  return <g opacity={opacity}>{shape}</g>;
+  // The unseen disc is what the pointer hits: a symbol is small, and a cross is two thin strokes.
+  return (
+    <g opacity={opacity}>
+      <circle cx={cx} cy={cy} r={SYMBOL_HIT_R} fill="transparent" />
+      {shape}
+    </g>
+  );
 };
 
 /**
@@ -98,6 +108,7 @@ const renderSymbol = (props: { cx?: number; cy?: number; payload?: { i?: number;
  * labels once rounded — e.g. 21.755 and 21.85 both show as 21.8.)
  */
 interface ScatterPoint {
+  id: string; // the thermometer it is a reading of
   x: number;
   y: number;
   i: number;
@@ -146,6 +157,9 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
   // When thermometers are selected on the frame or one is hovered, dim the connecting line and the other
   // symbols so theirs stand out.
   const emphasis = useEmphasizedThermometers();
+  // The other way round: the pointer on a thermometer's symbol hovers that thermometer, on the frame and
+  // on every chart.
+  const seriesHover = useSeriesHover('thermometer');
   const containerRef = useRef<HTMLDivElement>(null);
 
   // telelab-style chart display options, controlled from the chart menu. Stored on the experiment
@@ -217,13 +231,13 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
       const dimmed = emphasis != null && !emphasis.has(id);
       // Per-point label for the tooltip: user-given name, or the positional default ("T1", "T2", …).
       const name = thermometer?.name?.trim() || `T${i + 1}`;
-      if (!thermometer) return { x: -1, y: 0, i, dimmed, error: 0, name };
+      if (!thermometer) return { id, x: -1, y: 0, i, dimmed, error: 0, name };
       const y = displayTemp(thermometer.value ?? 0, temperatureUnit); // showcase thermometer may lack an initial value
       const error = stdDevById.get(id) ?? 0;
       if (type === 'X') {
-        return { x: thermometer.x, y, i, dimmed, error, name };
+        return { id, x: thermometer.x, y, i, dimmed, error, name };
       } else {
-        return { x: 1 - thermometer.y, y, i, dimmed, error, name };
+        return { id, x: 1 - thermometer.y, y, i, dimmed, error, name };
       }
     })
     .filter((d) => d.x !== -1);
@@ -334,6 +348,10 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
               strokeOpacity: emphasis != null ? 0.2 : 1,
             }}
             shape={renderSymbol}
+            onMouseEnter={(point: { payload?: ScatterPoint }, _index: number, e: unknown) =>
+              seriesHover.enter(point?.payload?.id, e)
+            }
+            onMouseLeave={seriesHover.leave}
           >
             {errorBars && (
               <ErrorBar dataKey="error" direction="y" width={4} strokeWidth={1} stroke={chrome.neutral ?? '#888'} />

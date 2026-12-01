@@ -34,7 +34,7 @@ import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils
 import { ExpFit, MIN_FIT_POINTS, fitNewtonCooling, sampleExpFit } from '../../../utils/curveFit';
 import { formatDelta, referenceCsvRows, relativeToReference } from '../../../utils/referenceSeries';
 import ChartMenu from './chartMenu';
-import { useEmphasizedThermometers } from './chartEmphasis';
+import { hitCurveProps, useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
@@ -383,6 +383,9 @@ const LinePlot = React.memo(
     // The thermometers selected on the frame (and the one hovered on the image or the colour key) stand
     // out; every other line dims. The selection keeps the highlight until it's cleared.
     const emphasis = useEmphasizedThermometers();
+    // The other way round: the pointer on a thermometer's curve hovers that thermometer, on the frame and
+    // on every chart.
+    const seriesHover = useSeriesHover('thermometer');
 
     // telelab-style chart display options, controlled from the chart menu. Stored on the experiment
     // (per-experiment, like graphsOptions), falling back to the defaults until first edited; the owner's
@@ -936,6 +939,19 @@ const LinePlot = React.memo(
               {hoverX != null && <ReferenceLine x={hoverX} stroke={chrome.neutral ?? '#8c8c8c'} strokeWidth={1} />}
               <ReferenceLine x={refX} stroke="orange" strokeWidth={2} />
 
+              {/* Each thermometer's hit band (chartEmphasis hitCurveProps): pointing at its curve, or
+                  within a few pixels of it, hovers the thermometer. Under the visible curves. */}
+              {data &&
+                thermometers.map((value, i) => (
+                  <Line
+                    key={`hit-${value.id}`}
+                    type="monotone"
+                    dataKey={`T${i + 1}`}
+                    {...hitCurveProps(lineWidth)}
+                    {...seriesHover.on(value.id)}
+                  />
+                ))}
+
               {data &&
                 thermometers.map((value, i) => {
                   const color = PRESET_COLORS[i % PRESET_COLORS.length];
@@ -958,6 +974,7 @@ const LinePlot = React.memo(
                       strokeDasharray={isReference ? '7 5' : undefined}
                       dot={dotInterval && !isReference ? renderDot(color, opacity) : false}
                       isAnimationActive={false}
+                      {...seriesHover.on(value.id)}
                     />
                   );
                 })}
