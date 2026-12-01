@@ -18,6 +18,7 @@ import { firebaseDatabase, firebaseStorage } from '../../services/firebase';
 import useCommonStore from '../../stores/common';
 import { getBlob, ref } from 'firebase/storage';
 import { parsePresetThermometer } from '../../utils/showcaseReader';
+import { settleThermometers } from '../../utils/sensorIdentity';
 import InfoSection from './infoSection/infoSection';
 import Breadcrumbs from '../../components/breadcrumbs';
 import BackToTop from '../../components/backToTop';
@@ -71,15 +72,21 @@ const ExperimentAnalyzer = () => {
     const querySnapshot = await getDocs(q);
     const thermometers: Thermometer[] = [];
     querySnapshot.forEach((d) => {
-      const thermometer = d.data() as Thermometer;
-      useCommonStore.getState().setThermometer(thermometer.id, thermometer);
-      thermometers.push(thermometer);
+      thermometers.push(d.data() as Thermometer);
     });
-    fakeThermometers.forEach((thermometer) => {
-      useCommonStore.getState().setThermometer(thermometer.id, thermometer);
-      thermometers.push(thermometer);
-    });
-    return thermometers.map((t) => t.id);
+    thermometers.push(...fakeThermometers);
+    return storeThermometers(thermometers);
+  };
+
+  /**
+   * Loaded thermometers into the store, each under a name. One saved without a name is named by its place
+   * here, before the players see it (so it is part of what they take as the saved state, not an edit), and
+   * keeps that label when another is deleted (utils/sensorIdentity). The owner's next save writes it.
+   */
+  const storeThermometers = (thermometers: Thermometer[]) => {
+    const named = settleThermometers(thermometers);
+    named.forEach((t) => useCommonStore.getState().setThermometer(t.id, t));
+    return named.map((t) => t.id);
   };
 
   /**
@@ -87,18 +94,15 @@ const ExperimentAnalyzer = () => {
    * (ExperimentDoc.presentation), seeded straight into the store — the subcollection holds the owner's
    * working set, which is theirs. `value` is frame-dependent; the player reads it from its frame.
    */
-  const seedPinnedThermometers = (thermometers: Omit<Thermometer, 'value'>[]) => {
-    thermometers.forEach((t) => useCommonStore.getState().setThermometer(t.id, { ...t, value: 0 }));
-    return thermometers.map((t) => t.id);
-  };
+  const seedPinnedThermometers = (thermometers: Omit<Thermometer, 'value'>[]) =>
+    storeThermometers(thermometers.map((t) => ({ ...t, value: 0 })));
 
   /** video-sourced: thermometers come from the .wrk preset in Storage */
   const fetchPresetThermometers = async (expId: string, name: string) => {
     const presetBlob = await getBlob(ref(firebaseStorage, `videostore/${name}.wrk`));
     const preset = JSON.parse(await presetBlob.text()) as ShowcasePreset;
-    const { ids, thermometers } = parsePresetThermometer(expId, preset);
-    thermometers.forEach((thermometer) => useCommonStore.getState().setThermometer(thermometer.id, thermometer));
-    return ids;
+    const { thermometers } = parsePresetThermometer(expId, preset);
+    return storeThermometers(thermometers);
   };
 
   /** fetch the merged experiment doc, hydrate with thermometer/comment ids, cache it */

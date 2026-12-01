@@ -10,7 +10,7 @@ import useCommonStore from '../../../stores/common';
 import { displayTemp, displayTempDelta, temperatureSymbol } from '../../../utils/helpers';
 import { getThermometerValue } from '../../../utils/temperatureReader';
 import { useIsMobile } from '../../../hooks/useIsMobile';
-import { PRESET_COLORS } from '../../../utils/constants';
+import { seriesColor as seriesColorOf } from '../../../utils/constants';
 import { isToggleClick } from '../frameItemSelection';
 
 const DEFAULT_AREA = 0.15; // fractional default size when switching to a measuring area
@@ -85,7 +85,8 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
     measuringAreaWidth = DEFAULT_AREA,
     measuringAreaHeight = DEFAULT_AREA,
   } = thermometer;
-  // User-given name, or the positional default "T1", "T2", … shared with the line chart.
+  // Its name: the user's, or the T-number it was given and keeps (utils/sensorIdentity). One saved without
+  // a name reads by its place in the list until the list changes — the same fallback the charts use.
   const label = name?.trim() || `T${index + 1}`;
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
 
@@ -171,7 +172,7 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
   // html2canvas rasterizes the inline SVG standalone, so the colour is safest resolved inline.
   const accent = selected ? '#ffc53d' : hovered ? '#1fb6a6' : '#ffffff';
   // Mercury colour = this probe's series colour in the T(t)/T(x)/T(y) charts (see chartColorKey).
-  const seriesColor = PRESET_COLORS[index % PRESET_COLORS.length];
+  const seriesColor = seriesColorOf(thermometer, index);
 
   const onPointerEnter = () => useCommonStore.getState().hoverThermometer(id);
   const onPointerLeave = () => useCommonStore.getState().hoverThermometer(null);

@@ -20,6 +20,19 @@ export const PRESET_COLORS = ['#8884d8', '#f97356', '#1bc32c', '#c6502d', '#82ca
 // the same colour+shape across the scatter plots and the shared chart colour key.
 export const SERIES_SHAPES = ['circle', 'square', 'triangle', 'diamond', 'cross'] as const;
 
+// Which of the series colours (and marker shapes) a sensor draws in: the one kept on it (`colorIndex`, see
+// utils/sensorIdentity — it stays with the sensor when another is deleted), or, for one saved without,
+// its place in the list. Thermometers and lines alike; every plot and the frame read it through these.
+type Coloured = { colorIndex?: number | null } | null | undefined;
+export const validColorIndex = (c: number | null | undefined): c is number =>
+  typeof c === 'number' && Number.isInteger(c) && c >= 0;
+export const seriesIndex = (sensor: Coloured, place: number): number =>
+  validColorIndex(sensor?.colorIndex) ? sensor.colorIndex : place;
+export const seriesColor = (sensor: Coloured, place: number): string =>
+  PRESET_COLORS[seriesIndex(sensor, place) % PRESET_COLORS.length];
+export const seriesShape = (sensor: Coloured, place: number): (typeof SERIES_SHAPES)[number] =>
+  SERIES_SHAPES[seriesIndex(sensor, place) % SERIES_SHAPES.length];
+
 // Downsample caps for the shared T(t)/scatter/histogram/profile frame set (see utils/sampleFrames.ts). The
 // set is decoded by every chart and re-read on a chart rebuild, so it MUST fit inside the decoded-frame LRU
 // (thermalFrame.ts CACHE_CAP, which is derived from LINEPLOT_POINTS_VIDEO) or a rebuild re-inflates frames.

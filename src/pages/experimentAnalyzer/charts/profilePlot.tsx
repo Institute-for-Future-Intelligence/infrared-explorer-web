@@ -27,7 +27,7 @@ import {
   pathOf,
   sampleArcProfile,
   sampleLineProfile,
-  profileColor,
+  lineColor,
   linearFit,
   linePixelLength,
   LinearFit,
@@ -293,7 +293,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   const lines = allLines.filter((l) =>
     kind === 'ruler' ? isRuler(l) : lineKind(l) === 'arc' && (!radial || arcRings(arcOf(l)) > 1),
   );
-  const colorOf = (line: ProfileLine) => profileColor(allLines.indexOf(line));
+  const colorOf = (line: ProfileLine) => lineColor(line, allLines.indexOf(line));
   // The far end of the X axis: a position runs 0→1; an angle to the widest sweep drawn, rounded up to a
   // quarter turn (the app's axis).
   const xMax = angle ? arcAxisMaxDeg(lines.map((l) => ({ arc: arcOf(l) ?? undefined }))) : 1;

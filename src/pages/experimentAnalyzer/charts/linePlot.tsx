@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { CHART_MARGIN, FPS, PRESET_COLORS, Y_AXIS_WIDTH } from '../../../utils/constants';
+import { CHART_MARGIN, FPS, Y_AXIS_WIDTH, seriesColor } from '../../../utils/constants';
 import useCommonStore, { DEFAULT_LINE_CHART_SETTINGS } from '../../../stores/common';
 import { ExperimentGraphOption, LineChartSettings, LineplotData, TemperatureUnit, Thermometer } from '../../../types';
 import React, { useMemo, useRef, useState } from 'react';
@@ -528,7 +528,7 @@ const LinePlot = React.memo(
         if (typeof v === 'number' && Number.isFinite(v)) {
           out.push({
             name: t.name?.trim() || `T${i + 1}`,
-            color: PRESET_COLORS[i % PRESET_COLORS.length],
+            color: seriesColor(t, i),
             value: v,
             text: text(v),
           });
@@ -693,7 +693,7 @@ const LinePlot = React.memo(
           {
             id: t.id,
             name: t.name?.trim() || `T${i + 1}`,
-            color: PRESET_COLORS[i % PRESET_COLORS.length],
+            color: seriesColor(t, i),
             fit: fitNewtonCooling(pts),
             points: pts.length,
           },
@@ -810,7 +810,7 @@ const LinePlot = React.memo(
               options: thermometers.map((t, i) => ({
                 id: t.id,
                 label: t.name?.trim() || `T${i + 1}`,
-                color: PRESET_COLORS[i % PRESET_COLORS.length],
+                color: seriesColor(t, i),
               })),
             }}
             onReference={(id) => patch({ referenceId: id })}
@@ -954,7 +954,7 @@ const LinePlot = React.memo(
 
               {data &&
                 thermometers.map((value, i) => {
-                  const color = PRESET_COLORS[i % PRESET_COLORS.length];
+                  const color = seriesColor(value, i);
                   const emphasized = emphasis?.has(value.id) ?? false;
                   const opacity = emphasis != null && !emphasized ? 0.2 : 1;
                   // The reference thermometer is the zero every other line is measured from: a flat dashed

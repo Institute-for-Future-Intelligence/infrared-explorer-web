@@ -1,5 +1,6 @@
 import { ProfileLine } from '../types';
-import { PRESET_COLORS } from './constants';
+import { PRESET_COLORS, seriesColor } from './constants';
+import { freeColorIndex, freeNumber, settleSensors } from './sensorIdentity';
 import {
   ArcShape,
   FlowArrow,
@@ -20,9 +21,12 @@ import {
 // Cap on transects per experiment — one per PRESET_COLORS entry so every line gets a distinct colour.
 export const MAX_PROFILE_LINES = 8;
 
-// A transect's colour by its index — shared by the overlay, the manager chips, and the chart series so a
-// line looks the same everywhere.
-export const profileColor = (i: number) => PRESET_COLORS[i % PRESET_COLORS.length];
+// A line's colour — shared by the overlay, the manager chips, and the chart series so a line looks the
+// same everywhere: the one kept on it (ProfileLine.colorIndex), or, saved without, its place among the lines.
+export const lineColor = (line: Pick<ProfileLine, 'colorIndex'>, index: number) => seriesColor(line, index);
+// The colour the next line added will take: the lowest one no line has (see newLineIdentity).
+export const nextLineColor = (lines: readonly ProfileLine[]) =>
+  PRESET_COLORS[freeColorIndex(lines) % PRESET_COLORS.length];
 
 const newLineId = (): string =>
   typeof crypto !== 'undefined' && crypto.randomUUID
@@ -78,12 +82,30 @@ export const isRuler = (line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>) =>
 
 // The default label: R = thermoruler, folded or not (L, for line, until 2026-11-30), P = thermoprotractor,
 // H = heat flow arrow — each by its own initial, as T is a thermometer — numbered by the line's
-// place among ALL the lines, as the app numbers its line probes (its rulerDefaultLabel) — so the number
-// also says which colour the line has.
+// place among ALL the lines, as the app numbers its line probes (its rulerDefaultLabel). This is what a
+// line saved without a name reads; one added here is named at once and keeps that label (settleLines below).
 const LABEL_PREFIX: Record<LineKind, string> = { ruler: 'R', arc: 'P', flow: 'H', path: 'R' };
 export const lineDefaultLabel = (line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>, index: number) =>
   `${LABEL_PREFIX[lineKind(line)]}${index + 1}`;
 export const lineLabel = (line: ProfileLine, index: number) => line.name?.trim() || lineDefaultLabel(line, index);
+
+// A line keeps its label and its colour, like a thermometer (utils/sensorIdentity): deleting R1 leaves P2
+// as P2, in the colour it had. So both are kept on the line — a new line gets them on the way in (the
+// lowest number no line of any kind carries, the lowest colour none has), and the ones saved without are
+// given them where they stand when the list is about to change. lineLabel's and lineColor's
+// place-in-the-list reading is what such a line shows until then.
+const LINE_LABEL = /^[RPHL](\d+)$/i;
+const numberedLabel = (line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>, n: number) =>
+  `${LABEL_PREFIX[lineKind(line)]}${n}`;
+export const settleLines = (lines: readonly ProfileLine[]): ProfileLine[] =>
+  settleSensors(lines, LINE_LABEL, numberedLabel);
+export const newLineIdentity = (
+  line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>,
+  lines: readonly ProfileLine[],
+): { name: string; colorIndex: number } => ({
+  name: numberedLabel(line, freeNumber(lines, LINE_LABEL)),
+  colorIndex: freeColorIndex(lines),
+});
 
 // What a line is called in a sentence ("Delete this …?").
 export const LINE_NOUN: Record<LineKind, string> = {

@@ -307,8 +307,8 @@ export const buildPlayerContextMenu = ({
         icon: MENU_ICONS.rename,
         onClick: () =>
           promptRenameThermometer(currentLabel, (name) =>
-            // Empty clears the name (back to the positional default); the chart label follows via `name`.
-            useCommonStore.getState().updateThermometer(selectedThermometer.id, { name: name || undefined }),
+            // Empty clears the name: back to a T-number (renameThermometer). The chart label follows via `name`.
+            useCommonStore.getState().renameThermometer(expId, selectedThermometer.id, name || undefined),
           ),
       },
       measuringAreaSubmenuItem(selectedThermometer, onPickMeasuringArea)!,

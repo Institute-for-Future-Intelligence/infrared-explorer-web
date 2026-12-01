@@ -1,5 +1,5 @@
 import useCommonStore from '../../../stores/common';
-import { PRESET_COLORS, SERIES_SHAPES } from '../../../utils/constants';
+import { SERIES_SHAPES, seriesColor, seriesShape } from '../../../utils/constants';
 import { useEmphasizedThermometers } from './chartEmphasis';
 
 interface Props {
@@ -47,8 +47,8 @@ const KeySwatch = ({ color, shape }: { color: string; shape: (typeof SERIES_SHAP
 // One shared colour key for the thermometer-coloured plots (T(t), T(x), T(y)). It replaces the per-plot
 // legend that used to eat the T(t) chart's height: the T1…T7 colour↔thermometer mapping is identical
 // across those plots, so it's shown once above the grid instead of inside each chart. Colour/shape are
-// keyed by the thermometer's positional index (matching the scatter symbols, and the T(t) lines whenever
-// every id is present). Hovering a chip emphasises that thermometer across every plot — the same hover
+// the thermometer's own (utils/constants seriesColor / seriesShape), as on the scatter symbols and the T(t)
+// lines, and stay with it when another is deleted. Hovering a chip emphasises that thermometer across every plot — the same hover
 // channel the image's thermometer list uses (hoveredThermometerId) — and the chips of the thermometers
 // selected on the frame stay emphasised, like their series.
 const ChartColorKey = ({ thermometersId, referenceId }: Props) => {
@@ -62,8 +62,8 @@ const ChartColorKey = ({ thermometersId, referenceId }: Props) => {
     .map(({ id, thermometer, i }) => ({
       id,
       name: thermometer?.name?.trim() || `T${i + 1}`,
-      color: PRESET_COLORS[i % PRESET_COLORS.length],
-      shape: SERIES_SHAPES[i % SERIES_SHAPES.length],
+      color: seriesColor(thermometer, i),
+      shape: seriesShape(thermometer, i),
     }));
 
   if (items.length === 0) return null;

@@ -172,8 +172,11 @@ export interface Presentation {
 export interface ProfileLine {
   id: string;
   // Optional user-given name shown at the line's midpoint and as its chart-series label. Empty/absent
-  // falls back to the positional default "R1", "R2", … (its index in profileLines).
+  // falls back to the positional default "R1", "R2", … (its index in profileLines). A line added here is
+  // named at once and keeps that label when another is deleted (utils/sensorIdentity).
   name?: string;
+  // Which of the series colours it draws in, kept for the same reason; absent = its place among the lines.
+  colorIndex?: number;
   x1: number;
   y1: number;
   x2: number;
@@ -858,7 +861,12 @@ export interface Thermometer {
   id: string;
   // Optional user-given name shown on the image overlay and as the line-chart series label.
   // Empty/absent falls back to the positional default "T1", "T2", … (its index in thermometersId).
+  // A thermometer added here is named at once — the T-number is kept as its name, so it does not change
+  // when another is deleted (utils/sensorIdentity).
   name?: string;
+  // Which of the series colours (and marker shapes) it draws in, kept for the same reason. Absent (an
+  // older recording, one from the app) = its place in the list; read it through utils/constants seriesColor.
+  colorIndex?: number;
   x: number;
   y: number;
   value: number;

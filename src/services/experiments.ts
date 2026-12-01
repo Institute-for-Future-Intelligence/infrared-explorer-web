@@ -337,6 +337,8 @@ const serializeProfileLines = (lines: ProfileLine[]) =>
   lines.map((l) => ({
     id: l.id,
     name: l.name ?? null,
+    // Its series colour, kept with it like its label (utils/sensorIdentity). Left off a line that has none.
+    ...(typeof l.colorIndex === 'number' ? { colorIndex: l.colorIndex } : {}),
     x1: l.x1,
     y1: l.y1,
     x2: l.x2,
@@ -390,6 +392,8 @@ export async function saveAnalysis(
       setDoc(doc(firebaseDatabase, `experiments/${expId}/thermometers/${t.id}`), {
         id: t.id,
         name: t.name ?? null,
+        // Which series colour it draws in, kept with it (utils/sensorIdentity); null = by its place.
+        colorIndex: t.colorIndex ?? null,
         x: t.x,
         y: t.y,
         unit: t.unit,
@@ -572,6 +576,8 @@ async function writeThermometers(newExpId: string, thermometers: Thermometer[], 
       setDoc(doc(firebaseDatabase, `experiments/${newExpId}/thermometers/${t.id}`), {
         id: t.id,
         name: t.name ?? null,
+        // Which series colour it draws in, kept with it (utils/sensorIdentity); null = by its place.
+        colorIndex: t.colorIndex ?? null,
         x: t.x,
         y: t.y,
         unit: t.unit,

@@ -12,7 +12,7 @@ import {
 import { useMemo, useRef } from 'react';
 import useCommonStore, { DEFAULT_SCATTER_CHART_SETTINGS } from '../../../stores/common';
 import { ExperimentGraphOption, LineplotData, ScatterChartSettings } from '../../../types';
-import { CHART_MARGIN, PRESET_COLORS, SERIES_SHAPES, Y_AXIS_WIDTH } from '../../../utils/constants';
+import { CHART_MARGIN, PRESET_COLORS, SERIES_SHAPES, Y_AXIS_WIDTH, seriesIndex } from '../../../utils/constants';
 import { displayTemp, niceTemperatureAxis, temperatureSymbol } from '../../../utils/helpers';
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
 import { getThermometerValue } from '../../../utils/temperatureReader';
@@ -42,11 +42,13 @@ const stdDev = (values: number[]) => {
 // SERIES_SHAPES is shared with the chart colour key so a thermometer's symbol matches there too.
 const SHAPES = SERIES_SHAPES;
 
-// A trace dot: one sampled frame's reading of thermometer `i`, at the thermometer's position.
+// A trace dot: one sampled frame's reading of a thermometer, at the thermometer's position. `c` is which
+// of the series colours and shapes the thermometer draws in (utils/constants seriesIndex) — its own, kept
+// when another is deleted, not its place in the list.
 interface TracePoint {
   x: number;
   y: number;
-  i: number;
+  c: number;
   dimmed: boolean;
 }
 
@@ -54,7 +56,7 @@ interface TracePoint {
 const renderTraceSymbol = (props: { cx?: number; cy?: number; payload?: TracePoint }) => {
   const { cx, cy, payload } = props;
   if (cx == null || cy == null) return <g />;
-  const color = PRESET_COLORS[(payload?.i ?? 0) % PRESET_COLORS.length];
+  const color = PRESET_COLORS[(payload?.c ?? 0) % PRESET_COLORS.length];
   return <circle cx={cx} cy={cy} r={2.5} fill={color} opacity={payload?.dimmed ? 0.06 : 0.3} />;
 };
 
@@ -62,16 +64,16 @@ const renderTraceSymbol = (props: { cx?: number; cy?: number; payload?: TracePoi
 // its thermometer.
 const SYMBOL_HIT_R = 9;
 
-const renderSymbol = (props: { cx?: number; cy?: number; payload?: { i?: number; dimmed?: boolean } }) => {
+const renderSymbol = (props: { cx?: number; cy?: number; payload?: { c?: number; dimmed?: boolean } }) => {
   const { cx, cy, payload } = props;
   if (cx == null || cy == null) return <g />;
-  const i = payload?.i ?? 0;
-  const color = PRESET_COLORS[i % PRESET_COLORS.length];
+  const c = payload?.c ?? 0;
+  const color = PRESET_COLORS[c % PRESET_COLORS.length];
   const s = 5;
   // Dimmed when other thermometers are selected or hovered, so their symbols stand out.
   const opacity = payload?.dimmed ? 0.2 : 1;
   let shape: JSX.Element;
-  switch (SHAPES[i % SHAPES.length]) {
+  switch (SHAPES[c % SHAPES.length]) {
     case 'square':
       shape = <rect x={cx - s} y={cy - s} width={2 * s} height={2 * s} fill={color} />;
       break;
@@ -111,7 +113,7 @@ interface ScatterPoint {
   id: string; // the thermometer it is a reading of
   x: number;
   y: number;
-  i: number;
+  c: number; // its series colour and shape (see TracePoint)
   dimmed: boolean;
   error: number;
   name: string; // thermometer label shown in the tooltip
@@ -231,13 +233,14 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
       const dimmed = emphasis != null && !emphasis.has(id);
       // Per-point label for the tooltip: user-given name, or the positional default ("T1", "T2", …).
       const name = thermometer?.name?.trim() || `T${i + 1}`;
-      if (!thermometer) return { id, x: -1, y: 0, i, dimmed, error: 0, name };
+      if (!thermometer) return { id, x: -1, y: 0, c: i, dimmed, error: 0, name };
       const y = displayTemp(thermometer.value ?? 0, temperatureUnit); // showcase thermometer may lack an initial value
       const error = stdDevById.get(id) ?? 0;
+      const c = seriesIndex(thermometer, i);
       if (type === 'X') {
-        return { id, x: thermometer.x, y, i, dimmed, error, name };
+        return { id, x: thermometer.x, y, c, dimmed, error, name };
       } else {
-        return { id, x: 1 - thermometer.y, y, i, dimmed, error, name };
+        return { id, x: 1 - thermometer.y, y, c, dimmed, error, name };
       }
     })
     .filter((d) => d.x !== -1);
@@ -251,7 +254,8 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
         if (!thermometer || !values) return [];
         const x = type === 'X' ? thermometer.x : 1 - thermometer.y;
         const dimmed = emphasis != null && !emphasis.has(id);
-        return values.map((y) => ({ x, y, i, dimmed }));
+        const c = seriesIndex(thermometer, i);
+        return values.map((y) => ({ x, y, c, dimmed }));
       })
     : [];
 

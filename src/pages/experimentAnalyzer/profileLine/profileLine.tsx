@@ -40,7 +40,8 @@ import {
   lineLabel,
   linePointAt,
   pathOf,
-  profileColor,
+  lineColor,
+  nextLineColor,
   sampleLineProfile,
 } from '../../../utils/lineProfile';
 import {
@@ -442,7 +443,7 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
   const labelCy = statsCy - (LINE_H + STATS_GAP);
 
   // Colour the new line will take once committed — used for the live preview so it reads as "this line".
-  const draftColor = profileColor(list.length);
+  const draftColor = nextLineColor(list);
 
   return (
     <svg ref={svgRef} style={lineStyle}>
@@ -456,7 +457,7 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
       {laidOut &&
         list.map((line, i) => {
           if (hiddenKinds?.includes(lineHideKind(line))) return null;
-          const color = profileColor(i);
+          const color = lineColor(line, i);
           const selected = selectedIds.includes(line.id);
           const hovered = hoveredId === line.id;
           const arc = arcOf(line);

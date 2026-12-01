@@ -17,7 +17,7 @@ import useCommonStore, {
 import { Experiment, ExperimentDoc, ExperimentGraphOption, ExperimentType, KeyMoment, ProfileLine } from '../../types';
 import { isStaff } from '../../utils/staff';
 import { isTimelapse } from '../../utils/frameTime';
-import { MAX_PROFILE_LINES, MIN_PROFILE_LENGTH, lineKind } from '../../utils/lineProfile';
+import { MAX_PROFILE_LINES, MIN_PROFILE_LENGTH, lineKind, lineLabel } from '../../utils/lineProfile';
 import { playerRegistry } from './playerRegistry';
 import { annotationRegistry } from './annotationRegistry';
 
@@ -230,15 +230,14 @@ const ctxKeyMoments = (id: string, exp: Experiment): CtxKeyMoment[] =>
 
 // Straight thermorulers only: these tools speak of a line as two endpoints, which is not what a
 // thermoprotractor or a heat flow arrow is (their ends only follow their shape), so the assistant is not
-// shown those and cannot move them. A thermoruler keeps the number of its place among ALL the lines, as on
-// the frame.
+// shown those and cannot move them. A thermoruler goes by the label it has on the frame.
 const ctxProfileLines = (exp: Experiment): CtxProfileLine[] => {
   const selected = useCommonStore.getState().frameSelection.profileLines;
   return (exp.profileLines ?? [])
     .map((l, i) => ({ l, i }))
     .filter(({ l }) => lineKind(l) === 'ruler')
     .map(({ l, i }) => ({
-      label: `R${i + 1}`,
+      label: lineLabel(l, i),
       name: l.name?.trim() || null,
       x1: round3(l.x1),
       y1: round3(l.y1),
@@ -270,7 +269,7 @@ export function buildAgentContext(): AgentContext {
           const t = state.thermometerMap.get(id);
           if (!t) return null;
           return {
-            label: `T${i + 1}`,
+            label: thermometerLabel(t, i),
             name: t.name || null,
             ...(t.aiPlaced ? { aiPlaced: true } : {}),
             x: Number(t.x.toFixed(3)),
@@ -423,51 +422,60 @@ function resolveAnnotation(identifier: string): { id: string; label: string; not
   return null;
 }
 
-// Resolve an identifier the model uses for a thermometer (a T-label like "T2", a user-given name, or a
-// raw id) to its id + positional label within the open experiment. Returns null if nothing matches.
+// What a thermometer is called on the frame: its name — a T-number it keeps, or the user's own — and, for
+// one saved without a name, its place in the list.
+const thermometerLabel = (t: { name?: string | null } | undefined, i: number): string => t?.name?.trim() || `T${i + 1}`;
+
+// Resolve an identifier the model uses for a thermometer (its name — "T2" is one, kept through deletes, so
+// T2 need not be the second — a T-number for one that has no name yet, or a raw id) to its id + the label
+// it shows within the open experiment. Returns null if nothing matches.
 function resolveThermometer(identifier: string): { id: string; label: string } | null {
   const state = useCommonStore.getState();
   const expId = openExperimentId();
   const ids = (expId ? state.experimentMap.get(expId) : undefined)?.thermometersId ?? [];
   const raw = identifier.trim();
-  const norm = raw.toLowerCase();
-  const labelMatch = norm.match(/^t\s*(\d+)$/);
+  const norm = raw.toLowerCase().replace(/^t\s+(?=\d+$)/, 't');
+  const at = (i: number) => ({ id: ids[i], label: thermometerLabel(state.thermometerMap.get(ids[i]), i) });
+  for (let i = 0; i < ids.length; i++) {
+    if (state.thermometerMap.get(ids[i])?.name?.trim().toLowerCase() === norm) return at(i);
+  }
+  const labelMatch = norm.match(/^t(\d+)$/);
   if (labelMatch) {
     const i = parseInt(labelMatch[1], 10) - 1;
-    if (i >= 0 && i < ids.length) return { id: ids[i], label: `T${i + 1}` };
+    // By place only for one that has no name: a named one answers to its name alone.
+    if (i >= 0 && i < ids.length && !state.thermometerMap.get(ids[i])?.name?.trim()) return at(i);
   }
   const byId = ids.indexOf(raw);
-  if (byId >= 0) return { id: raw, label: `T${byId + 1}` };
-  for (let i = 0; i < ids.length; i++) {
-    const t = state.thermometerMap.get(ids[i]);
-    if (t?.name && t.name.toLowerCase() === norm) return { id: ids[i], label: `T${i + 1}` };
-  }
-  return null;
+  return byId >= 0 ? at(byId) : null;
 }
 
-// Resolve a profile-line identifier (a label like "R2", its name, or a raw id) to the line + its label.
+// Resolve a profile-line identifier (its name — "R2" is one, kept through deletes — a numbered label for a
+// line that has no name yet, or a raw id) to the line + the label it shows.
 // The label was "L2" until 2026-11-30, and an older turn of the conversation may still say so: both are read.
 function resolveProfileLine(identifier: string): { line: ProfileLine; label: string } | null {
   const open = openExperiment();
   const lines = open?.exp.profileLines ?? [];
   const raw = identifier.trim();
-  const norm = raw.toLowerCase();
+  const norm = raw.toLowerCase().replace(/^([rl])\s+(?=\d+$)/, '$1');
   // (Never a thermoprotractor or a heat flow arrow: see ctxProfileLines.)
   const straight = (i: number) => i >= 0 && i < lines.length && lineKind(lines[i]) === 'ruler';
-  const labelMatch = norm.match(/^[rl]\s*(\d+)$/);
+  const at = (i: number) => (straight(i) ? { line: lines[i], label: lineLabel(lines[i], i) } : null);
+  const named = (n: string) => lines.findIndex((l) => l.name?.trim().toLowerCase() === n);
+  const labelMatch = norm.match(/^[rl](\d+)$/);
+  let idx = named(norm);
+  if (idx < 0 && labelMatch) idx = named(`r${labelMatch[1]}`);
+  if (idx >= 0) return at(idx);
   if (labelMatch) {
     const i = parseInt(labelMatch[1], 10) - 1;
-    if (straight(i)) return { line: lines[i], label: `R${i + 1}` };
+    // By place only for a line that has no name: a named one answers to its name alone.
+    if (straight(i) && !lines[i].name?.trim()) return at(i);
   }
-  let idx = lines.findIndex((l) => l.id === raw);
-  if (idx < 0) idx = lines.findIndex((l) => l.name?.trim().toLowerCase() === norm);
-  if (straight(idx)) return { line: lines[idx], label: `R${idx + 1}` };
-  return null;
+  return at(lines.findIndex((l) => l.id === raw));
 }
 const profileLabelForId = (id: string): string => {
   const lines = openExperiment()?.exp.profileLines ?? [];
   const i = lines.findIndex((l) => l.id === id);
-  return i >= 0 ? `R${i + 1}` : id;
+  return i >= 0 ? lineLabel(lines[i], i) : id;
 };
 
 // Resolve a key-moment identifier (a K-label like "K2", a time in seconds, or a caption snippet).
@@ -501,12 +509,13 @@ function resolveKeyMoment(identifier: string): { moment: KeyMoment; label: strin
   return null;
 }
 
-// Positional label (T1, T2, …) of a thermometer id in the open experiment, or the id if not found.
+// The label a thermometer id shows in the open experiment (thermometerLabel), or the id if not found.
 function labelForId(id: string): string {
+  const state = useCommonStore.getState();
   const expId = openExperimentId();
-  const ids = (expId ? useCommonStore.getState().experimentMap.get(expId) : undefined)?.thermometersId ?? [];
+  const ids = (expId ? state.experimentMap.get(expId) : undefined)?.thermometersId ?? [];
   const i = ids.indexOf(id);
-  return i >= 0 ? `T${i + 1}` : id;
+  return i >= 0 ? thermometerLabel(state.thermometerMap.get(id), i) : id;
 }
 
 // Ask the user to confirm a destructive action (delete). Resolves true on OK, false on cancel — this is

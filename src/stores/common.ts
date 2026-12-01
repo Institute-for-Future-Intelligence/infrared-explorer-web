@@ -22,10 +22,20 @@ import {
   currentModelKey,
 } from '../types';
 
-import { lineKind, makeProfileLine, makeProfileLineAt, makeShapedLine, MAX_PROFILE_LINES } from '../utils/lineProfile';
+import {
+  lineKind,
+  makeProfileLine,
+  makeProfileLineAt,
+  makeShapedLine,
+  MAX_PROFILE_LINES,
+  newLineIdentity,
+  settleLines,
+} from '../utils/lineProfile';
+import { newThermometerIdentity, settleThermometers } from '../utils/sensorIdentity';
 import type { RulerGeometry } from '../measure/core/probeShapes';
 import { readViewerPref, writeViewerPref } from '../utils/viewerPrefs';
 import { TransportClock } from '../utils/frameTime';
+import { validColorIndex } from '../utils/constants';
 
 enableMapSet();
 
@@ -221,6 +231,21 @@ export interface AnalysisEditSnapshot {
   selection: FrameSelection;
 }
 
+// Before an experiment's thermometer list changes — one added, one deleted, one's name cleared — every
+// thermometer still without a name or a colour of its own is given the ones it shows: from then on it
+// keeps them, whatever happens to the others (utils/sensorIdentity). Returns the list, settled. Left alone
+// while the list is still loading: a place in half a list is not the thermometer's place.
+const settleThermometersOf = (state: CommonStoreState, expId: string): Thermometer[] => {
+  const ids = state.experimentMap.get(expId)?.thermometersId ?? [];
+  const list = ids.map((id) => state.thermometerMap.get(id)).filter((t): t is Thermometer => !!t);
+  if (list.length !== ids.length) return list;
+  const settled = settleThermometers(list);
+  settled.forEach((t, i) => {
+    if (t !== list[i]) state.thermometerMap.set(t.id, t);
+  });
+  return settled;
+};
+
 // Ceiling on the undo stack depth (enough to walk back a long editing session without unbounded memory).
 export const MAX_ANALYZER_HISTORY = 50;
 
@@ -388,6 +413,8 @@ interface CommonStoreState {
   thermometerMap: Map<string, Thermometer>;
   setThermometer: (id: string, thermometer: Thermometer) => void;
   updateThermometer: (id: string, fields: Partial<Thermometer>) => void;
+  // Name a thermometer. An empty name puts it back on a T-number: its place, or the lowest one free.
+  renameThermometer: (expId: string, id: string, name: string | undefined) => void;
   // Add a new thermometer and register its id on the experiment (in-memory; persisted on "Save analysis").
   addThermometer: (expId: string, thermometer: Thermometer) => void;
   // Remove one / all thermometers from an experiment (also clears the selection when affected).
@@ -801,10 +828,27 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         if (t) state.thermometerMap.set(id, { ...t, ...fields });
       });
     },
+    renameThermometer(expId, id, name) {
+      immerSet((state) => {
+        const t = state.thermometerMap.get(id);
+        if (!t) return;
+        state.thermometerMap.set(id, { ...t, name: name?.trim() || undefined });
+        // A cleared name goes back to a T-number — its place, or the lowest one free.
+        settleThermometersOf(state, expId);
+      });
+    },
     addThermometer(expId, thermometer) {
       immerSet((state) => {
         showOrHideOnFrame(state, expId, ['thermometers'], false);
-        state.thermometerMap.set(thermometer.id, thermometer);
+        // Its label and colour on the way in — the lowest T-number and the lowest colour not in use —
+        // and it keeps them.
+        const others = settleThermometersOf(state, expId).filter((t) => t.id !== thermometer.id);
+        const fresh = newThermometerIdentity(others);
+        state.thermometerMap.set(thermometer.id, {
+          ...thermometer,
+          name: thermometer.name?.trim() ? thermometer.name : fresh.name,
+          colorIndex: validColorIndex(thermometer.colorIndex) ? thermometer.colorIndex : fresh.colorIndex,
+        });
         const experiment = state.experimentMap.get(expId);
         if (experiment) {
           const ids = experiment.thermometersId ?? [];
@@ -816,6 +860,8 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
     },
     removeThermometer(expId, id) {
       immerSet((state) => {
+        // The ones that stay keep the labels and colours they had: T2 gone leaves T1, T3, T4.
+        settleThermometersOf(state, expId);
         state.thermometerMap.delete(id);
         const experiment = state.experimentMap.get(expId);
         if (experiment) {
@@ -871,11 +917,14 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         if (!exp) return;
         const dropT = new Set(thermometers);
         const dropL = new Set(profileLines);
+        // What stays keeps its label and colour (see removeThermometer / removeProfileLine).
+        if (dropT.size) settleThermometersOf(state, expId);
+        const lines = dropL.size ? settleLines(exp.profileLines ?? []) : (exp.profileLines ?? []);
         thermometers.forEach((id) => state.thermometerMap.delete(id));
         state.experimentMap.set(expId, {
           ...exp,
           thermometersId: (exp.thermometersId ?? []).filter((id) => !dropT.has(id)),
-          profileLines: (exp.profileLines ?? []).filter((l) => !dropL.has(l.id)),
+          profileLines: lines.filter((l) => !dropL.has(l.id)),
         });
         dropFromFrameSelection(state, 'thermometers', dropT);
         dropFromFrameSelection(state, 'profileLines', dropL);
@@ -1303,10 +1352,12 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
       immerSet((state) => {
         const exp = state.experimentMap.get(expId);
         if (!exp) return;
-        const lines = exp.profileLines ?? [];
+        const lines = settleLines(exp.profileLines ?? []);
         if (lines.length >= MAX_PROFILE_LINES) return;
         // Hand-drawn add supplies the endpoints; the (legacy) default add drops a staggered horizontal line.
-        const line = endpoints ? makeProfileLineAt(endpoints) : makeProfileLine(lines.length);
+        const made = endpoints ? makeProfileLineAt(endpoints) : makeProfileLine(lines.length);
+        // Its label and colour on the way in, like a thermometer: kept when other lines are deleted.
+        const line = { ...made, ...newLineIdentity(made, lines) };
         state.experimentMap.set(expId, { ...exp, profileLines: [...lines, line] });
         showOrHideOnFrame(state, expId, [lineHideKind(line)], false);
         // Select the new line so it's highlighted on the image — the visible feedback for the add, now
@@ -1320,9 +1371,10 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
       immerSet((state) => {
         const exp = state.experimentMap.get(expId);
         if (!exp) return;
-        const lines = exp.profileLines ?? [];
+        const lines = settleLines(exp.profileLines ?? []);
         if (lines.length >= MAX_PROFILE_LINES) return;
-        const line = makeShapedLine(geo);
+        const made = makeShapedLine(geo);
+        const line = { ...made, ...newLineIdentity(made, lines) };
         state.experimentMap.set(expId, { ...exp, profileLines: [...lines, line] });
         showOrHideOnFrame(state, expId, [lineHideKind(line)], false);
         const sel = emptyFrameSelection();
@@ -1345,7 +1397,8 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         const lines = exp.profileLines ?? [];
         state.experimentMap.set(expId, {
           ...exp,
-          profileLines: lines.map((l) => (l.id === id ? { ...l, name } : l)),
+          // A cleared name goes back to a numbered label — the line's place, or the lowest number free.
+          profileLines: settleLines(lines.map((l) => (l.id === id ? { ...l, name: name?.trim() || undefined } : l))),
         });
       });
     },
@@ -1353,7 +1406,8 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
       immerSet((state) => {
         const exp = state.experimentMap.get(expId);
         if (!exp) return;
-        const lines = exp.profileLines ?? [];
+        // The lines that stay keep the labels and colours they had: R1 gone leaves P2 as P2.
+        const lines = settleLines(exp.profileLines ?? []);
         state.experimentMap.set(expId, { ...exp, profileLines: lines.filter((l) => l.id !== id) });
         dropFromFrameSelection(state, 'profileLines', [id]);
         if (state.hoveredProfileLineId === id) state.hoveredProfileLineId = null;
