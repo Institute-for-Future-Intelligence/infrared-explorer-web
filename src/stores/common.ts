@@ -139,6 +139,7 @@ export const CHART_GRAPH_OPTIONS: ExperimentGraphOption[] = [
   ExperimentGraphOption.radialProfile,
   ExperimentGraphOption.histogram,
   ExperimentGraphOption.colorTemp,
+  ExperimentGraphOption.hueTemp,
 ];
 // How many charts can be moved out of the Charts grid and laid over the player at once (stacked top to
 // bottom, each taking half the frame — a third would leave them too short to read).

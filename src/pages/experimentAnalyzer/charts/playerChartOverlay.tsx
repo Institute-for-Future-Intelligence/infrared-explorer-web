@@ -89,6 +89,16 @@ const PlayerChartOverlay = ({
             visibleFrame={visibleFrame}
           />
         );
+      case ExperimentGraphOption.hueTemp:
+        return (
+          <ColorTempPlot
+            axis="hue"
+            expId={expId}
+            thermometersId={thermometersId}
+            currFrameIndex={currFrameIndex}
+            visibleFrame={visibleFrame}
+          />
+        );
       default:
         return null;
     }

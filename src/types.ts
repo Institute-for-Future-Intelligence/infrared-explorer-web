@@ -1069,6 +1069,11 @@ export enum ExperimentGraphOption {
   // T(ρ): each ring of a thermoprotractor that has more than one (ArcShape.rings) — the ring's mean
   // temperature against its radius, from the centre out to the arc. A Charts-panel chip. The app's 'rho'.
   radialProfile = 14,
+  // Hue against temperature: the colour chart's dots (colorTemp, 13) set against the HUE of the surface
+  // under each thermometer, laid out by wavelength, instead of its lightness. A chart of its own, so the
+  // two can be up side by side — by lightness the dots keep to a line, by hue they scatter. A Charts-panel
+  // chip; it needs the visible-light pictures as 13 does. The app's 'hue'.
+  hueTemp = 15,
 }
 
 export interface ShowcasePreset {

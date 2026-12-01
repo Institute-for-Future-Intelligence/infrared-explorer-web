@@ -69,7 +69,8 @@ const ChartManager = ({
   const wantsAngle = options.includes(ExperimentGraphOption.angleProfile);
   const wantsRadial = options.includes(ExperimentGraphOption.radialProfile);
   const wantsColor = options.includes(ExperimentGraphOption.colorTemp);
-  const wanted = [wantsTime, hasX, hasY, wantsProfile, wantsAngle, wantsRadial, wantsHistogram, wantsColor];
+  const wantsHue = options.includes(ExperimentGraphOption.hueTemp);
+  const wanted = [wantsTime, hasX, hasY, wantsProfile, wantsAngle, wantsRadial, wantsHistogram, wantsColor, wantsHue];
   const anyChart = wanted.some(Boolean);
   // Alone in the grid, a chart has the panel to itself: the fit / gradient tools show their readouts there,
   // and there's nothing to maximize it over, so it drops the maximize button.
@@ -132,6 +133,19 @@ const ChartManager = ({
       alone={alone}
     />
   ) : null;
+  // Hue against temperature: the same chart on its other axis — next to the colour chart in the grid, so
+  // the two are read against each other.
+  const hueChart = wantsHue ? (
+    <ColorTempPlot
+      key="hue"
+      axis="hue"
+      expId={expId}
+      thermometersId={thermometersId}
+      currFrameIndex={currFrameIndex}
+      visibleFrame={visibleFrame}
+      alone={alone}
+    />
+  ) : null;
   // Mounted whenever N(T) is on; TempHistogram renders its own loading state (undefined buffer) so the slot
   // stays put and the manager row above it is reachable even before the frame's thermal data lands.
   const histogramChart = wantsHistogram ? (
@@ -149,6 +163,7 @@ const ChartManager = ({
     (maximizedChart === ExperimentGraphOption.angleProfile && angleChart) ||
     (maximizedChart === ExperimentGraphOption.radialProfile && radialChart) ||
     (maximizedChart === ExperimentGraphOption.colorTemp && colorChart) ||
+    (maximizedChart === ExperimentGraphOption.hueTemp && hueChart) ||
     null;
 
   // Ordered chart slots. Product rule: when both spatial scatters are on, T(x) and T(y) must share a row —
@@ -165,8 +180,8 @@ const ChartManager = ({
   const timeSlot = wantsTime ? (timeChart ?? loadingPlot()) : null;
   const orderedSlots = (
     hasX && hasY
-      ? [timeSlot, profileChart, angleChart, radialChart, histogramChart, colorChart, xChart, yChart]
-      : [timeSlot, xChart, yChart, profileChart, angleChart, radialChart, histogramChart, colorChart]
+      ? [timeSlot, profileChart, angleChart, radialChart, histogramChart, colorChart, hueChart, xChart, yChart]
+      : [timeSlot, xChart, yChart, profileChart, angleChart, radialChart, histogramChart, colorChart, hueChart]
   ).filter(Boolean);
   const slotCount = orderedSlots.length;
 

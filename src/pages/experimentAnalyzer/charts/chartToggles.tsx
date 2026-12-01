@@ -6,6 +6,7 @@ import HistGraphSVG from '../../../assets/hist_graph.svg?react';
 import AGraphSVG from '../../../assets/a_graph.svg?react';
 import RhoGraphSVG from '../../../assets/rho_graph.svg?react';
 import ColorGraphSVG from '../../../assets/color_graph.svg?react';
+import HueGraphSVG from '../../../assets/hue_graph.svg?react';
 import useCommonStore, { MAX_VISIBLE_CHARTS, chartsOnPlayer } from '../../../stores/common';
 import { ExperimentGraphOption } from '../../../types';
 
@@ -29,6 +30,7 @@ const CHIPS = [
   { option: ExperimentGraphOption.radialProfile, Img: RhoGraphSVG, label: 'T(ρ)', sub: 'across its rings' },
   { option: ExperimentGraphOption.histogram, Img: HistGraphSVG, label: 'N(T)', sub: 'distribution' },
   { option: ExperimentGraphOption.colorTemp, Img: ColorGraphSVG, label: 'Colour', sub: 'vs temperature' },
+  { option: ExperimentGraphOption.hueTemp, Img: HueGraphSVG, label: 'Hue', sub: 'vs temperature' },
 ] as const;
 
 // A chip row pinned above the charts: pick which of T(t)/T(x)/T(y) to plot. Toggling writes to the
