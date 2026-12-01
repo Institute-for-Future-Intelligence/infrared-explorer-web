@@ -172,7 +172,7 @@ export interface Presentation {
 export interface ProfileLine {
   id: string;
   // Optional user-given name shown at the line's midpoint and as its chart-series label. Empty/absent
-  // falls back to the positional default "L1", "L2", … (its index in profileLines).
+  // falls back to the positional default "R1", "R2", … (its index in profileLines).
   name?: string;
   x1: number;
   y1: number;

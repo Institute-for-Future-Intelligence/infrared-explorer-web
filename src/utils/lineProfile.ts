@@ -54,10 +54,11 @@ export const flowOf = (line: Pick<ProfileLine, 'arc' | 'flow'>): FlowShape | nul
 export const lineKind = (line: Pick<ProfileLine, 'arc' | 'flow'>): LineKind =>
   arcOf(line) ? 'arc' : flowOf(line) ? 'flow' : 'ruler';
 
-// The default label: L = thermoruler, P = thermoprotractor, H = heat flow arrow, numbered by the line's
+// The default label: R = thermoruler (L, for line, until 2026-11-30), P = thermoprotractor, H = heat flow
+// arrow — each by its own initial, as T is a thermometer — numbered by the line's
 // place among ALL the lines, as the app numbers its line probes (its rulerDefaultLabel) — so the number
 // also says which colour the line has.
-const LABEL_PREFIX: Record<LineKind, string> = { ruler: 'L', arc: 'P', flow: 'H' };
+const LABEL_PREFIX: Record<LineKind, string> = { ruler: 'R', arc: 'P', flow: 'H' };
 export const lineDefaultLabel = (line: Pick<ProfileLine, 'arc' | 'flow'>, index: number) =>
   `${LABEL_PREFIX[lineKind(line)]}${index + 1}`;
 export const lineLabel = (line: ProfileLine, index: number) => line.name?.trim() || lineDefaultLabel(line, index);
@@ -82,7 +83,7 @@ export const makeShapedLine = (geo: RulerGeometry): ProfileLine => ({
 });
 
 // A transect from hand-drawn endpoints (fractional [0,1], A = press point, B = release point). Name is
-// omitted so the overlay falls back to L{n}. Endpoints are taken as given — the caller clamps to the frame
+// omitted so the overlay falls back to R{n}. Endpoints are taken as given — the caller clamps to the frame
 // and enforces the minimum length before adding.
 export const makeProfileLineAt = (e: { x1: number; y1: number; x2: number; y2: number }): ProfileLine => ({
   id: newLineId(),

@@ -494,7 +494,7 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
                 onContextMenu={() => selectFrameItem('profileLines', line.id, 'ensure')}
               />
 
-              {/* L# label pill + the live min-max ø mean beneath it, rotated to the line beside its midpoint.
+              {/* R# label pill + the live min-max ø mean beneath it, rotated to the line beside its midpoint.
                   The series colour names the ruler, as in the app; the selected pill turns amber with dark
                   text like a selected thermometer's. */}
               <g transform={`translate(${f(cx)},${f(cy)}) rotate(${f(angle)})`}>

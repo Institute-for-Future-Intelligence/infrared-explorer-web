@@ -332,7 +332,7 @@ export async function setAnnotation(
 
 // Serialize T(r) transects for Firestore: an optional `name` must be written as null, never undefined
 // (the default Firestore config rejects undefined field values — same reason thermometers use `name ?? null`).
-// Reads treat null the same as absent (fall back to the positional "L1"/"L2" default).
+// Reads treat null the same as absent (fall back to the positional "R1"/"R2" default).
 const serializeProfileLines = (lines: ProfileLine[]) =>
   lines.map((l) => ({
     id: l.id,

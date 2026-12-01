@@ -38,7 +38,7 @@ describe('the three kinds of line', () => {
   });
 
   test('labels say the kind and the place among all the lines', () => {
-    assert.equal(lineDefaultLabel(ruler, 0), 'L1');
+    assert.equal(lineDefaultLabel(ruler, 0), 'R1');
     assert.equal(lineDefaultLabel(protractor, 1), 'P2');
     assert.equal(lineDefaultLabel(arrow, 2), 'H3');
     assert.equal(lineLabel({ ...protractor, name: ' Rim ' }, 1), 'Rim');

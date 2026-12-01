@@ -11,7 +11,7 @@ export const f = (v: number) => Math.round(v * 100) / 100;
 // ---- The app's thermoruler, in CSS px -----------------------------------------------------------------
 // The marker is the app's thermoruler (ProbeOverlay.tsx, itself a port of the Android Thermoruler): a
 // translucent white band with a drop shadow, a white edge, inward ticks on both edges (a long one every
-// fifth), a row of dark "holes" down the centreline, and the L# label + the live min-max ø mean floating
+// fifth), a row of dark "holes" down the centreline, and the R# label + the live min-max ø mean floating
 // beside the line, rotated to its angle. The app draws it in reference px scaled to the phone's width
 // (px(v) = v·W/1080); on a 360-dp phone that is v/3, which also sits right beside the web's fixed-size
 // thermometer glyph, so the same 1/3 is used here as a fixed CSS-px scale (the sizes keep the app's names).

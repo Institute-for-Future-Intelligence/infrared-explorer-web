@@ -511,7 +511,7 @@ export function linePoints(x1: number, y1: number, x2: number, y2: number): { fx
 
 // --------------------------------------------------------------- sensors
 
-/** The experiment's sensors in the app's shape: its thermometers (T1, T2, … in the analyzer's order), then its temperature lines (L1, …). */
+/** The experiment's sensors in the app's shape: its thermometers (T1, T2, … in the analyzer's order), then its temperature lines (R1, …). */
 async function readSensors(expId: string, d: ExperimentDoc): Promise<CloudSensor[]> {
   const out: CloudSensor[] = [];
   try {
@@ -553,7 +553,7 @@ async function readSensors(expId: string, d: ExperimentDoc): Promise<CloudSensor
   (Array.isArray(d.profileLines) ? d.profileLines : []).forEach((l, i) => {
     if (l.arc || l.flow) return;
     if ([l.x1, l.y1, l.x2, l.y2].every((v) => typeof v === 'number' && Number.isFinite(v))) {
-      out.push({ label: l.name?.trim() || `L${i + 1}`, kind: 'line', x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2 });
+      out.push({ label: l.name?.trim() || `R${i + 1}`, kind: 'line', x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2 });
     }
   });
   return out;

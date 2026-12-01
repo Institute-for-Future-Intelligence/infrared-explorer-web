@@ -106,13 +106,18 @@ export type RulerKind = 'ruler' | 'arc' | 'flow';
 export const rulerKind = (p: {arc?: unknown; flow?: unknown}): RulerKind =>
   p.arc ? 'arc' : p.flow ? 'flow' : 'ruler';
 
-/** L = thermoruler (a line), P = thermoprotractor, H = heat flow arrow. */
-const LABEL_PREFIX: Record<RulerKind, string> = {ruler: 'L', arc: 'P', flow: 'H'};
+/**
+ * R = thermoruler, P = thermoprotractor, H = heat flow arrow: each sensor by its
+ * own initial, as T is a thermometer. (The ruler was L, for line, from the
+ * legacy app until 2026-11-30. The label is worked out on show, never stored,
+ * so an older file reads R too.)
+ */
+const LABEL_PREFIX: Record<RulerKind, string> = {ruler: 'R', arc: 'P', flow: 'H'};
 
 /**
  * The label a line probe carries when the user has not named it. The number is
  * the probe's place among ALL line probes (`symbol`, which removal keeps equal
- * to the list index), so a file with a ruler and a protractor reads L1, P2.
+ * to the list index), so a file with a ruler and a protractor reads R1, P2.
  */
 export const rulerDefaultLabel = (p: {
   symbol: number;

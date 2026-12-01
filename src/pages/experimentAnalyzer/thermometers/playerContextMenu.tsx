@@ -71,7 +71,7 @@ export const setTimeReference = (expId: string, id: string | null) => {
 // The one entry a right-click menu offers while several items are selected on the frame.
 export const deleteSelectedLabel = (count: number) => `Delete ${count} selected items`;
 
-// Prompt for a new thermoruler name (prefilled). Empty clears it back to the positional default ("L1", "L2", …).
+// Prompt for a new thermoruler name (prefilled). Empty clears it back to the positional default ("R1", "R2", …).
 const promptRenameProfileLine = (current: string, noun: string, onOk: (name: string) => void) => {
   let value = current;
   const submit = () => onOk(value.trim());

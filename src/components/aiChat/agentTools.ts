@@ -53,7 +53,7 @@ interface CtxAnnotation {
 
 // A profile line (a T(r) thermoruler) as reported to the model.
 interface CtxProfileLine {
-  label: string; // L1, L2, … (index in the experiment's profileLines)
+  label: string; // R1, R2, … (index in the experiment's profileLines)
   name: string | null;
   x1: number;
   y1: number;
@@ -238,7 +238,7 @@ const ctxProfileLines = (exp: Experiment): CtxProfileLine[] => {
     .map((l, i) => ({ l, i }))
     .filter(({ l }) => lineKind(l) === 'ruler')
     .map(({ l, i }) => ({
-      label: `L${i + 1}`,
+      label: `R${i + 1}`,
       name: l.name?.trim() || null,
       x1: round3(l.x1),
       y1: round3(l.y1),
@@ -445,7 +445,8 @@ function resolveThermometer(identifier: string): { id: string; label: string } |
   return null;
 }
 
-// Resolve a profile-line identifier (an L-label like "L2", its name, or a raw id) to the line + its label.
+// Resolve a profile-line identifier (a label like "R2", its name, or a raw id) to the line + its label.
+// The label was "L2" until 2026-11-30, and an older turn of the conversation may still say so: both are read.
 function resolveProfileLine(identifier: string): { line: ProfileLine; label: string } | null {
   const open = openExperiment();
   const lines = open?.exp.profileLines ?? [];
@@ -453,20 +454,20 @@ function resolveProfileLine(identifier: string): { line: ProfileLine; label: str
   const norm = raw.toLowerCase();
   // (Never a thermoprotractor or a heat flow arrow: see ctxProfileLines.)
   const straight = (i: number) => i >= 0 && i < lines.length && lineKind(lines[i]) === 'ruler';
-  const labelMatch = norm.match(/^l\s*(\d+)$/);
+  const labelMatch = norm.match(/^[rl]\s*(\d+)$/);
   if (labelMatch) {
     const i = parseInt(labelMatch[1], 10) - 1;
-    if (straight(i)) return { line: lines[i], label: `L${i + 1}` };
+    if (straight(i)) return { line: lines[i], label: `R${i + 1}` };
   }
   let idx = lines.findIndex((l) => l.id === raw);
   if (idx < 0) idx = lines.findIndex((l) => l.name?.trim().toLowerCase() === norm);
-  if (straight(idx)) return { line: lines[idx], label: `L${idx + 1}` };
+  if (straight(idx)) return { line: lines[idx], label: `R${idx + 1}` };
   return null;
 }
 const profileLabelForId = (id: string): string => {
   const lines = openExperiment()?.exp.profileLines ?? [];
   const i = lines.findIndex((l) => l.id === id);
-  return i >= 0 ? `L${i + 1}` : id;
+  return i >= 0 ? `R${i + 1}` : id;
 };
 
 // Resolve a key-moment identifier (a K-label like "K2", a time in seconds, or a caption snippet).

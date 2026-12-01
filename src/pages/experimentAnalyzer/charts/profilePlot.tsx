@@ -267,7 +267,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
       return `${l.id}:${allLines.indexOf(l)}:${l.x1},${l.y1},${l.x2},${l.y2}${shape}`;
     })
     .join('|');
-  // Series label: the user-given name, else the positional default "L1" / "P2", … (matches the overlay).
+  // Series label: the user-given name, else the positional default "R1" / "P2", … (matches the overlay).
   const nameFor = (line: ProfileLine) => lineLabel(line, allLines.indexOf(line));
 
   // Current-frame curves (one row set, one column per line).
