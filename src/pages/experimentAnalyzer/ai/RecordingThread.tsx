@@ -124,6 +124,8 @@ const Wrap = styled.div`
     font-size: 11px;
     line-height: 14px;
     text-align: center;
+    /* not the chip's zoom-in: this removes the moment, it doesn't open it */
+    cursor: pointer;
   }
   .rt-chip-x:hover {
     color: var(--ifi-danger);
