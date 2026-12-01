@@ -24,6 +24,7 @@ import {
   MoveUpRight,
   Pencil,
   Pin,
+  Plus,
   PinOff,
   RotateCcw,
   Ruler,
@@ -82,7 +83,8 @@ export const MENU_ICONS = {
   takeDown: <Ban size={MENU_ICON_SIZE} />,
   grade: <ClipboardPen size={MENU_ICON_SIZE} />,
   submit: <Send size={MENU_ICON_SIZE} />,
-  // The analyzer's frame tools.
+  // The analyzer's frame tools, and its right-click menu's Add submenu.
+  add: <Plus size={MENU_ICON_SIZE} />,
   thermometer: <Thermometer size={MENU_ICON_SIZE} />,
   line: <Ruler size={MENU_ICON_SIZE} />,
   // The thermoruler's two relatives: one bent along an arc, and the arrow that shows which way heat runs.

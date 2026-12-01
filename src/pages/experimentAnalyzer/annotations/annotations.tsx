@@ -39,6 +39,8 @@ export interface AnnotationsHandle {
   deleteAll: () => void;
   // Remove these notes straight away (the caller has already asked).
   remove: (ids: string[]) => void;
+  // Every note's id (the right-click menu's "Clear all" takes them with the thermometers and lines).
+  ids: () => string[];
 }
 
 interface Props {
@@ -165,6 +167,7 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
     const [items, setItems] = useState<Annotation[]>(() => pinnedStart?.map((a) => ({ ...a })) ?? []);
     // The selected notes: the store's frame selection, shared with the thermometers and lines.
     const selectedIds = useCommonStore((s) => s.frameSelection.annotations);
+    const notesHidden = useCommonStore((s) => !!s.hiddenOnFrame[expId]?.includes('annotations'));
     const [draft, setDraft] = useState<Draft | null>(null);
     // Only surface the empty-note error after a submit attempt, not while the dialog first opens.
     const [noteError, setNoteError] = useState(false);
@@ -311,7 +314,12 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
     // Clear all annotations at once (player's right-click "Delete all annotations"), asking first.
     const deleteAll = () => {
       if (items.length === 0) return;
-      confirmDeleteShared('Delete all annotations?', () => removeManyRef.current(items.map((a) => a.id)));
+      confirmDeleteShared(
+        'Clear all annotations?',
+        () => removeManyRef.current(items.map((a) => a.id)),
+        undefined,
+        'Clear',
+      );
     };
 
     // Keep the player's "Delete all annotations" enablement in sync (anyone can clear them locally).
@@ -331,12 +339,15 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
     onAddRef.current = onAdd;
     const deleteAllRef = useRef(deleteAll);
     deleteAllRef.current = deleteAll;
+    const itemsRef = useRef(items);
+    itemsRef.current = items;
     useImperativeHandle(
       ref,
       () => ({
         add: (pos) => onAddRef.current(pos),
         deleteAll: () => deleteAllRef.current(),
         remove: (ids) => removeManyRef.current(ids),
+        ids: () => itemsRef.current.map((a) => a.id),
       }),
       [],
     );
@@ -578,6 +589,8 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
       if (end < start) return;
       const time = storedWindow(draft.id, start, end);
       if (draft.id === null) {
+        // A new note shows the notes again if they were hidden.
+        useCommonStore.getState().setHiddenOnFrame(expId, ['annotations'], false);
         // New annotation: anchor where the user right-clicked (draft.x/y) or near the centre by
         // default; note offset below-left so the connector shows. A picked colour goes along; the
         // default is left off the doc, as on every note made before colours existed.
@@ -610,7 +623,9 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
       setDraft(null);
     };
 
-    const visible = (a: Annotation) => !a.time || (currentTime >= a.time.start && currentTime <= a.time.end);
+    // Hidden from the right-click "Show all" checkbox: no note is drawn (they are all still here).
+    const visible = (a: Annotation) =>
+      !notesHidden && (!a.time || (currentTime >= a.time.start && currentTime <= a.time.end));
 
     return (
       <div ref={wrapperRef} id={WRAPPER_ID} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>

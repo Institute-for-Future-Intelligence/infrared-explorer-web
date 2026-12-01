@@ -22,7 +22,7 @@ import {
   currentModelKey,
 } from '../types';
 
-import { makeProfileLine, makeProfileLineAt, makeShapedLine, MAX_PROFILE_LINES } from '../utils/lineProfile';
+import { lineKind, makeProfileLine, makeProfileLineAt, makeShapedLine, MAX_PROFILE_LINES } from '../utils/lineProfile';
 import type { RulerGeometry } from '../measure/core/probeShapes';
 import { readViewerPref, writeViewerPref } from '../utils/viewerPrefs';
 import { TransportClock } from '../utils/frameTime';
@@ -173,6 +173,27 @@ export type FrameItemKind = keyof FrameSelection;
 export const emptyFrameSelection = (): FrameSelection => ({ thermometers: [], profileLines: [], annotations: [] });
 export const frameSelectionSize = (sel: FrameSelection) =>
   sel.thermometers.length + sel.profileLines.length + sel.annotations.length;
+
+// What the player's right-click "Show all" checkbox hides on the frame, kind by kind: thermometers, the
+// three line tools and annotations. Hidden items are only not drawn — they stay in the experiment, the
+// charts and the AI's data.
+export type FrameHideKind = 'thermometers' | 'ruler' | 'arc' | 'flow' | 'annotations';
+export const lineHideKind = (line: ProfileLine): FrameHideKind => lineKind(line);
+
+// Show (hidden = false) or hide these kinds on an experiment's frame. Hiding takes the kind's items out of
+// the frame selection, so a Delete key press can't act on something the user can't see.
+function showOrHideOnFrame(state: CommonStoreState, expId: string, kinds: FrameHideKind[], hidden: boolean): void {
+  const now = state.hiddenOnFrame[expId] ?? [];
+  const next = hidden ? [...new Set([...now, ...kinds])] : now.filter((k) => !kinds.includes(k));
+  if (next.length === now.length && next.every((k) => now.includes(k))) return;
+  state.hiddenOnFrame[expId] = next;
+  if (!hidden) return;
+  if (kinds.includes('thermometers')) state.frameSelection.thermometers = [];
+  if (kinds.includes('annotations')) state.frameSelection.annotations = [];
+  const lines = state.experimentMap.get(expId)?.profileLines ?? [];
+  const hiddenLines = new Set(lines.filter((l) => kinds.includes(lineHideKind(l))).map((l) => l.id));
+  if (hiddenLines.size) dropFromFrameSelection(state, 'profileLines', hiddenLines);
+}
 
 // Remove `ids` from one kind of the frame selection. The array is left as it is when none of them is in
 // it, so a component subscribed to it doesn't re-render for nothing.
@@ -387,6 +408,12 @@ interface CommonStoreState {
   // persisted / snapshotted. Cleared once a line is drawn, on Escape, or by clicking the button again.
   profileLineDrawMode: boolean;
   setProfileLineDrawMode: (on: boolean) => void;
+
+  // The kinds hidden on each experiment's frame (by expId), from the right-click "Show all" checkbox.
+  // Transient UI state — not persisted / snapshotted — so a reload shows everything again. Adding an item
+  // of a hidden kind shows that kind again; hiding a kind drops its items from the frame selection.
+  hiddenOnFrame: Record<string, FrameHideKind[]>;
+  setHiddenOnFrame: (expId: string, kinds: FrameHideKind[], hidden: boolean) => void;
 
   // The thermometer currently hovered (in the image). Highlights its series in the charts and
   // dims the others. null = none hovered.
@@ -771,6 +798,7 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
     },
     addThermometer(expId, thermometer) {
       immerSet((state) => {
+        showOrHideOnFrame(state, expId, ['thermometers'], false);
         state.thermometerMap.set(thermometer.id, thermometer);
         const experiment = state.experimentMap.get(expId);
         if (experiment) {
@@ -854,6 +882,12 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
     setProfileLineDrawMode(on) {
       immerSet((state) => {
         state.profileLineDrawMode = on;
+      });
+    },
+    hiddenOnFrame: {},
+    setHiddenOnFrame(expId, kinds, hidden) {
+      immerSet((state) => {
+        showOrHideOnFrame(state, expId, kinds, hidden);
       });
     },
     hoveredThermometerId: null,
@@ -1269,6 +1303,7 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         // Hand-drawn add supplies the endpoints; the (legacy) default add drops a staggered horizontal line.
         const line = endpoints ? makeProfileLineAt(endpoints) : makeProfileLine(lines.length);
         state.experimentMap.set(expId, { ...exp, profileLines: [...lines, line] });
+        showOrHideOnFrame(state, expId, [lineHideKind(line)], false);
         // Select the new line so it's highlighted on the image — the visible feedback for the add, now
         // that adding a line no longer opens the Charts panel.
         const sel = emptyFrameSelection();
@@ -1284,6 +1319,7 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         if (lines.length >= MAX_PROFILE_LINES) return;
         const line = makeShapedLine(geo);
         state.experimentMap.set(expId, { ...exp, profileLines: [...lines, line] });
+        showOrHideOnFrame(state, expId, [lineHideKind(line)], false);
         const sel = emptyFrameSelection();
         sel.profileLines = [line.id];
         state.frameSelection = sel;

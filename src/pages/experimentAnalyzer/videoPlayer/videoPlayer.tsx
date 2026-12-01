@@ -41,7 +41,7 @@ import useCommonStore, {
   SnapshotPurpose,
   MAX_KEY_MOMENTS,
 } from '../../../stores/common';
-import { confirmDeleteFrameItems, useFrameSelectionControls } from '../frameItemSelection';
+import { confirmDeleteAllFrameItems, confirmDeleteFrameItems, useFrameSelectionControls } from '../frameItemSelection';
 import { useStoreWithEqualityFn } from 'zustand/traditional';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useLongPressContextMenu } from '../../../hooks/useLongPressContextMenu';
@@ -77,6 +77,9 @@ const useVideoURL = (expName: string) => {
 
   return videoURL;
 };
+
+// The thermometers drawn while they are hidden on the frame (one constant, so the prop doesn't change).
+const NO_IDS: string[] = [];
 
 /** Whether the Ask AI tab takes moments from a showcase clip: it does not (the AI cannot read .vir frames). Typed wide so the branches below keep their shape. */
 const VIDEO_ASK_AI: boolean = false;
@@ -216,6 +219,8 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
   // Armed hand-draw for a transect: mount the profile-line overlay (crosshair capture surface) even before
   // the first line exists (and before the .dat lands), so the user can draw the very first one.
   const profileLineDrawMode = useCommonStore((s) => s.profileLineDrawMode);
+  // Kinds hidden on the frame from the right-click "Show all" checkbox.
+  const hiddenOnFrame = useCommonStore((s) => s.hiddenOnFrame[experiment.id]);
   const lastThermoRefreshRef = useRef(thermoRefreshNonce);
   useEffect(() => {
     if (lastThermoRefreshRef.current === thermoRefreshNonce) return;
@@ -348,6 +353,9 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
     onAddAnnotation: onAddAnnotationFromMenu,
     onPickMeasuringArea,
     onDeleteAllAnnotations,
+    hiddenOnFrame,
+    onDeleteEverything: () =>
+      confirmDeleteAllFrameItems(experiment.id, annotationsRef.current?.ids() ?? [], removeAnnotations),
     timeReference: { id: timeReferenceId },
     // Only offered while the Δ overlay is on: make the displayed frame the difference reference.
     onSetDiffReference: showDiff ? () => setDiffRefIndex(currFrameIndexRef.current) : undefined,
@@ -933,7 +941,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
             {thermalData && (
               <div className="video-player-thermometers">
                 <Thermometers
-                  thermometersId={thermometersId}
+                  thermometersId={hiddenOnFrame?.includes('thermometers') ? NO_IDS : thermometersId}
                   onUpdate={updateThermoemterByPosition}
                   onAdd={addThermometerAt}
                   showDiff={showDiff}

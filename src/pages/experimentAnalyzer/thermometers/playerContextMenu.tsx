@@ -1,7 +1,8 @@
+import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
-import { Input, Modal } from 'antd';
+import { Checkbox, Input, Modal } from 'antd';
 import { ExperimentGraphOption, MeasuringAreaType, ProfileLine, Thermometer } from '../../../types';
-import useCommonStore from '../../../stores/common';
+import useCommonStore, { FrameHideKind, lineHideKind } from '../../../stores/common';
 import { flowSubmenuItems, measuringAreaSubmenuItem } from './measuringAreaMenu';
 import { MENU_ICONS } from '../../../components/menuIcons';
 import { LINE_NOUN, flowOf, lineKind, lineLabel } from '../../../utils/lineProfile';
@@ -10,14 +11,16 @@ import { setFlowOption } from '../profileLine/addShapedLine';
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
 // the keyboard-delete shortcut both go through these so deleting always asks first. Only one confirm
 // is ever open: pressing Delete again (or key auto-repeat) while it's up would otherwise stack copies.
+// `okText` is the red button's word: "Delete" for one item or a selection, "Clear" for the right-click
+// Clear submenu's entries.
 let confirmOpen = false;
-export const confirmDelete = (title: string, onOk: () => void, content?: string) => {
+export const confirmDelete = (title: string, onOk: () => void, content?: string, okText = 'Delete') => {
   if (confirmOpen) return;
   confirmOpen = true;
   Modal.confirm({
     title,
     content,
-    okText: 'Delete',
+    okText,
     okButtonProps: { danger: true },
     onOk,
     afterClose: () => {
@@ -30,7 +33,12 @@ export const confirmDeleteThermometer = (expId: string, id: string) =>
   confirmDelete('Delete this thermometer?', () => useCommonStore.getState().removeThermometer(expId, id));
 
 export const confirmDeleteAllThermometers = (expId: string) =>
-  confirmDelete('Delete all thermometers?', () => useCommonStore.getState().removeAllThermometers(expId));
+  confirmDelete(
+    'Clear all thermometers?',
+    () => useCommonStore.getState().removeAllThermometers(expId),
+    undefined,
+    'Clear',
+  );
 
 // Same confirm flow for the lines — thermorulers, thermoprotractors and heat flow arrows (used by the menu
 // AND the overlay's Delete shortcut). The question names what the line is.
@@ -44,14 +52,29 @@ export const confirmDeleteProfileLine = (expId: string, id: string) => {
   );
 };
 
-// What "all the lines" are called, by what is among them.
-const allLinesNoun = (lines: ProfileLine[] | undefined) =>
-  (lines ?? []).every((l) => lineKind(l) === 'ruler') ? 'thermorulers' : 'thermorulers, protractors and arrows';
+// The kinds on the frame — what the Clear submenu lists and the "Show all" checkbox hides: thermometers,
+// the three line tools and annotations — each with its plural and its icon.
+const FRAME_KINDS: { kind: FrameHideKind; noun: string; icon: ReactNode }[] = [
+  { kind: 'thermometers', noun: 'thermometers', icon: MENU_ICONS.thermometer },
+  { kind: 'ruler', noun: 'thermorulers', icon: MENU_ICONS.line },
+  { kind: 'arc', noun: 'thermoprotractors', icon: MENU_ICONS.protractor },
+  { kind: 'flow', noun: 'heat flow arrows', icon: MENU_ICONS.heatFlow },
+  { kind: 'annotations', noun: 'annotations', icon: MENU_ICONS.annotation },
+];
 
-export const confirmDeleteAllProfileLines = (expId: string) =>
-  confirmDelete(`Delete all ${allLinesNoun(useCommonStore.getState().experimentMap.get(expId)?.profileLines)}?`, () =>
-    useCommonStore.getState().removeAllProfileLines(expId),
+// Ask, then delete every line of one kind (the rest stay).
+const confirmClearLineKind = (expId: string, kind: FrameHideKind, noun: string) => {
+  const ids = (useCommonStore.getState().experimentMap.get(expId)?.profileLines ?? [])
+    .filter((l) => lineHideKind(l) === kind)
+    .map((l) => l.id);
+  if (ids.length === 0) return;
+  confirmDelete(
+    `Clear all ${noun}?`,
+    () => useCommonStore.getState().removeFrameItems(expId, { thermometers: [], profileLines: ids }),
+    undefined,
+    'Clear',
   );
+};
 
 /**
  * Make a thermometer the T(t) chart's reference — the probe every other one is plotted against
@@ -176,6 +199,11 @@ interface MenuArgs {
   onAddAnnotation: () => void;
   onPickMeasuringArea: (type: MeasuringAreaType) => void;
   onDeleteAllAnnotations: () => void;
+  // The Clear submenu's "Clear all": every thermometer, line and annotation on the frame, asking once.
+  // Absent → not offered.
+  onDeleteEverything?: () => void;
+  // The kinds hidden on the frame (store hiddenOnFrame[expId]): the state of the "Show all" checkbox.
+  hiddenOnFrame?: FrameHideKind[];
   // The T(t) chart's reference thermometer (chartSettings.line.referenceId; null while none is set): a
   // thermometer's own menu then offers to make it the reference — or, on the reference itself, to stop
   // using it. Absent → not offered (a photo set has no T(t) chart to plot against one).
@@ -202,8 +230,8 @@ interface MenuArgs {
 /**
  * The player's right-click menu. With several items selected it only deletes them; with a thermometer
  * selected it's a focused menu for that one (rename, Measuring Area, use as the T(t) reference, delete
- * it); over the empty image it's the background menu (add a thermometer / delete all thermometers /
- * delete all annotations / set as thumbnail / save a screenshot). Every delete asks for confirmation first.
+ * it); over the empty image it's the background menu (an Add submenu, a Clear submenu, a "Show all" checkbox,
+ * set as thumbnail, save a screenshot). Every delete asks for confirmation first.
  */
 export const buildPlayerContextMenu = ({
   expId,
@@ -221,6 +249,8 @@ export const buildPlayerContextMenu = ({
   onAddAnnotation,
   onPickMeasuringArea,
   onDeleteAllAnnotations,
+  onDeleteEverything,
+  hiddenOnFrame,
   timeReference,
   onSetDiffReference,
   onScreenshot,
@@ -234,7 +264,7 @@ export const buildPlayerContextMenu = ({
     if (onSetThumbnail) {
       items.push({
         key: 'setThumbnail',
-        label: 'Set as thumbnail & opening view',
+        label: 'Set as thumbnail',
         icon: MENU_ICONS.thumbnail,
         onClick: onSetThumbnail,
       });
@@ -320,97 +350,130 @@ export const buildPlayerContextMenu = ({
       },
     ];
   }
-  // Over the empty image: add a thermometer (and an annotation), plus a "delete all" entry for each
-  // kind only when there is actually something to delete (hidden, not greyed out).
-  const items: NonNullable<MenuProps['items']> = [
-    { key: 'add', label: 'Add a thermometer', icon: MENU_ICONS.thermometer, onClick: onAdd },
+  // Over the empty image, two groups with a divider between them. First what is on the frame: the Add
+  // submenu (a thermometer, the three line tools, an annotation), the Clear submenu (each kind, or all of
+  // them) and a "Show all" checkbox (everything on the frame at once) — Clear lists a kind only when
+  // there is something of it (left out, not greyed out), and the checkbox and Clear are left out when
+  // there is nothing at all. Then what is done with the frame on screen: ask about this moment, make it
+  // the Δ reference, set it as the thumbnail, save a screenshot.
+  const items: NonNullable<MenuProps['items']> = [];
+  const addItems: NonNullable<MenuProps['items']> = [
+    { key: 'add', label: 'Thermometer', icon: MENU_ICONS.thermometer, onClick: onAdd },
   ];
+  if (onAddProfileLine) {
+    addItems.push({ key: 'addLine', label: 'Thermoruler', icon: MENU_ICONS.line, onClick: onAddProfileLine });
+  }
+  if (onAddProtractor) {
+    addItems.push({
+      key: 'addProtractor',
+      label: 'Thermoprotractor',
+      icon: MENU_ICONS.protractor,
+      onClick: onAddProtractor,
+    });
+  }
+  if (onAddHeatFlow) {
+    addItems.push({ key: 'addHeatFlow', label: 'Heat flow arrow', icon: MENU_ICONS.heatFlow, onClick: onAddHeatFlow });
+  }
+  if (canAddAnnotation) {
+    addItems.push({
+      key: 'addAnnotation',
+      label: 'Annotation',
+      icon: MENU_ICONS.annotation,
+      onClick: onAddAnnotation,
+    });
+  }
+  items.push({ key: 'addMenu', label: 'Add', icon: MENU_ICONS.add, children: addItems });
+  // The kinds there are something of on the frame — what the checkbox and Clear act on.
+  const present = FRAME_KINDS.filter(({ kind }) =>
+    kind === 'thermometers'
+      ? thermometersId.length > 0
+      : kind === 'annotations'
+        ? annotationCount > 0
+        : (profileLines ?? []).some((l) => lineHideKind(l) === kind),
+  );
+  if (present.length > 0) {
+    const clearItems: NonNullable<MenuProps['items']> = present.map(({ kind, noun, icon }) => ({
+      key: `clear-${kind}`,
+      label: `All ${noun}`,
+      icon,
+      onClick: () =>
+        kind === 'thermometers'
+          ? confirmDeleteAllThermometers(expId)
+          : kind === 'annotations'
+            ? onDeleteAllAnnotations()
+            : confirmClearLineKind(expId, kind, noun),
+    }));
+    if (onDeleteEverything) {
+      // Everything on the frame — thermometers, lines and notes, shown or hidden — behind one confirm.
+      clearItems.push(
+        { type: 'divider' },
+        { key: 'clearAll', label: 'Clear all', icon: MENU_ICONS.delete, danger: true, onClick: onDeleteEverything },
+      );
+    }
+    items.push({ key: 'clearMenu', label: 'Clear', icon: MENU_ICONS.delete, children: clearItems });
+
+    // One checkbox for everything on the frame: unticking hides every kind, ticking shows them all again.
+    // Adding an item while they are hidden shows its own kind only (the store does that), which leaves
+    // the box half-ticked; a click then shows the rest.
+    const hiddenCount = present.filter(({ kind }) => hiddenOnFrame?.includes(kind)).length;
+    const allShown = hiddenCount === 0;
+    items.push({
+      key: 'showAll',
+      label: 'Show all',
+      icon: (
+        <Checkbox
+          checked={allShown}
+          indeterminate={!allShown && hiddenCount < present.length}
+          // The row's click toggles it; the box itself only shows the state.
+          style={{ pointerEvents: 'none' }}
+        />
+      ),
+      onClick: () =>
+        useCommonStore.getState().setHiddenOnFrame(
+          expId,
+          FRAME_KINDS.map((k) => k.kind),
+          allShown,
+        ),
+    });
+  }
+  // The second group: what is done with the frame on screen.
+  const frameItems: NonNullable<MenuProps['items']> = [];
   if (canAskMoment && onAskMoment) {
     // Offered for every Q&A model — a text-only one can't see the frame, but the moment still carries its
     // readings + frame stats (the Q&A panel's banner explains the difference).
-    items.unshift({
+    frameItems.push({
       key: 'askMoment',
       label: 'Ask about this moment',
       icon: MENU_ICONS.askMoment,
       onClick: onAskMoment,
     });
   }
-  if (onAddProfileLine) {
-    items.push({ key: 'addLine', label: 'Add a thermoruler', icon: MENU_ICONS.line, onClick: onAddProfileLine });
-  }
-  if (onAddProtractor) {
-    items.push({
-      key: 'addProtractor',
-      label: 'Add a thermoprotractor',
-      icon: MENU_ICONS.protractor,
-      onClick: onAddProtractor,
-    });
-  }
-  if (onAddHeatFlow) {
-    items.push({
-      key: 'addHeatFlow',
-      label: 'Add a heat flow arrow',
-      icon: MENU_ICONS.heatFlow,
-      onClick: onAddHeatFlow,
-    });
-  }
   if (onSetDiffReference) {
-    items.push({
+    frameItems.push({
       key: 'setDiffRef',
       label: 'Set current frame as Δ reference',
       icon: MENU_ICONS.diffReference,
       onClick: onSetDiffReference,
     });
   }
-  if (canAddAnnotation) {
-    items.push({
-      key: 'addAnnotation',
-      label: 'Add annotation',
-      icon: MENU_ICONS.annotation,
-      onClick: onAddAnnotation,
-    });
-  }
-  if (thermometersId.length > 0) {
-    items.push({
-      key: 'deleteAll',
-      label: 'Delete all thermometers',
-      icon: MENU_ICONS.delete,
-      onClick: () => confirmDeleteAllThermometers(expId),
-    });
-  }
-  if ((profileLines?.length ?? 0) > 0) {
-    items.push({
-      key: 'deleteAllLines',
-      label: `Delete all ${allLinesNoun(profileLines)}`,
-      icon: MENU_ICONS.delete,
-      onClick: () => confirmDeleteAllProfileLines(expId),
-    });
-  }
-  if (annotationCount > 0) {
-    items.push({
-      key: 'deleteAllAnnotations',
-      label: 'Delete all annotations',
-      icon: MENU_ICONS.delete,
-      onClick: onDeleteAllAnnotations,
-    });
-  }
   if (onSetThumbnail) {
     // The picture on the card AND the view visitors open on (setExperimentThumbnail) — one moment, pinned.
-    items.push({
+    frameItems.push({
       key: 'setThumbnail',
-      label: 'Set as thumbnail & opening view',
+      label: 'Set as thumbnail',
       icon: MENU_ICONS.thumbnail,
       onClick: onSetThumbnail,
     });
   }
   if (onScreenshot) {
     // Last on purpose. Reachable on touch too: a long press on the player opens this menu.
-    items.push({
+    frameItems.push({
       key: 'screenshot',
       label: 'Save a screenshot (PNG)',
       icon: MENU_ICONS.screenshot,
       onClick: onScreenshot,
     });
   }
+  if (frameItems.length > 0) items.push({ type: 'divider' }, ...frameItems);
   return items;
 };

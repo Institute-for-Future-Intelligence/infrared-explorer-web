@@ -36,7 +36,7 @@ import useCommonStore, {
   SnapshotPurpose,
   MAX_KEY_MOMENTS,
 } from '../../../stores/common';
-import { confirmDeleteFrameItems, useFrameSelectionControls } from '../frameItemSelection';
+import { confirmDeleteAllFrameItems, confirmDeleteFrameItems, useFrameSelectionControls } from '../frameItemSelection';
 import { useStoreWithEqualityFn } from 'zustand/traditional';
 import ChartManager from '../charts/chartManager';
 import PlayerChartOverlay, { PLAYER_CHART_OVERLAY_SELECTOR } from '../charts/playerChartOverlay';
@@ -102,6 +102,9 @@ const VIEW_MODE_FILE: Record<ViewMode, (n: number) => string> = {
   visible: (n) => `vis_${n}.jpg`,
   blended: (n) => `mix_${n}.jpg`,
 };
+
+// The thermometers drawn while they are hidden on the frame (one constant, so the prop doesn't change).
+const NO_IDS: string[] = [];
 
 // Cycle order for the toolbar button: ir → visible → blended → ir.
 const VIEW_MODE_CYCLE: ViewMode[] = ['ir', 'visible', 'blended'];
@@ -307,6 +310,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const [toolPage, setToolPage] = useState<ToolPage>('analyze');
   const editMode = toolPage === 'clip';
   const annotationsRef = useRef<AnnotationsHandle>(null);
+  // Kinds hidden on the frame from the right-click "Show all" checkbox.
+  const hiddenOnFrame = useCommonStore((s) => s.hiddenOnFrame[experiment.id]);
   // Count of deletable annotations, reported up by <Annotations>, so the background right-click menu
   // only shows "Delete all annotations" when there are some.
   const [annotationCount, setAnnotationCount] = useState(0);
@@ -814,6 +819,9 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     onAddAnnotation: onAddAnnotationFromMenu,
     onPickMeasuringArea,
     onDeleteAllAnnotations,
+    hiddenOnFrame,
+    onDeleteEverything: () =>
+      confirmDeleteAllFrameItems(experiment.id, annotationsRef.current?.ids() ?? [], removeAnnotations),
     timeReference: timeReferenceId === undefined ? undefined : { id: timeReferenceId },
     // Only offered while the Δ overlay is on: make the displayed frame the difference reference.
     onSetDiffReference: showDiff ? () => setDiffRefIndex(imgFrameIdxRef.current) : undefined,
@@ -2179,7 +2187,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
               />
 
               <Thermometers
-                thermometersId={thermometersId}
+                thermometersId={hiddenOnFrame?.includes('thermometers') ? NO_IDS : thermometersId}
                 onUpdate={updateThermoemterByPosition}
                 onAdd={addThermometerAt}
                 showDiff={showDiff}

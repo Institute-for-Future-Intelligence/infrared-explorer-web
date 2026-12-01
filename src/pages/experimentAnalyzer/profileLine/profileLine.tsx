@@ -32,7 +32,7 @@ import {
   statsTextStyle,
   textWidth,
 } from './rulerStyle';
-import useCommonStore from '../../../stores/common';
+import useCommonStore, { lineHideKind } from '../../../stores/common';
 import {
   MIN_PROFILE_LENGTH,
   arcOf,
@@ -198,6 +198,9 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
   const selectedIds = useCommonStore((s) => s.frameSelection.profileLines);
   const unit = useCommonStore((s) => s.temperatureUnit);
   const drawMode = useCommonStore((s) => s.profileLineDrawMode);
+  // Kinds hidden from the right-click "Show all" checkbox: their lines are left undrawn (index and colour
+  // still count them, so the shown ones keep their labels).
+  const hiddenKinds = useCommonStore((s) => s.hiddenOnFrame[expId]);
   const setDrawMode = useCommonStore((s) => s.setProfileLineDrawMode);
   const addProfileLine = useCommonStore((s) => s.addProfileLine);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -412,6 +415,7 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
       </defs>
       {laidOut &&
         list.map((line, i) => {
+          if (hiddenKinds?.includes(lineHideKind(line))) return null;
           const color = profileColor(i);
           const selected = selectedIds.includes(line.id);
           const hovered = hoveredId === line.id;

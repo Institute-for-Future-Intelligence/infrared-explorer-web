@@ -81,6 +81,33 @@ export const confirmDeleteFrameItems = (
 };
 
 /**
+ * The right-click menu's Clear ▸ "Clear all": every thermometer, line and note on the frame, asking once
+ * (the confirm says what goes). Like a selection's delete, it lands as one undo step.
+ */
+export const confirmDeleteAllFrameItems = (
+  expId: string,
+  annotationIds: string[],
+  removeAnnotations: (ids: string[]) => void,
+) => {
+  const exp = useCommonStore.getState().experimentMap.get(expId);
+  const sel: FrameSelection = {
+    thermometers: [...(exp?.thermometersId ?? [])],
+    profileLines: (exp?.profileLines ?? []).map((l) => l.id),
+    annotations: annotationIds,
+  };
+  if (frameSelectionSize(sel) === 0) return;
+  confirmDelete(
+    'Clear everything on the frame?',
+    () => {
+      useCommonStore.getState().removeFrameItems(expId, sel);
+      if (sel.annotations.length) removeAnnotations(sel.annotations);
+    },
+    describeSelection(sel),
+    'Clear',
+  );
+};
+
+/**
  * The frame selection's page-wide keys and clicks, mounted once by each player: a press anywhere that
  * isn't on a selectable item (or in a menu / dialog acting on the selection) clears it, and Delete /
  * Backspace deletes everything selected, asking first. `removeAnnotations` removes notes from

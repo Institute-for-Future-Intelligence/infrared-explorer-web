@@ -4170,6 +4170,13 @@ body {
   align-items: center;
 }
 
+/* Centred, a submenu title's icon still reads about 1px above its label where a plain row's doesn't
+   (measured on the player's right-click Add / Clear, 2026-12-01); bring it down to the text's middle. */
+.ant-dropdown-menu-submenu-title > .ant-dropdown-menu-item-icon {
+  position: relative;
+  top: 1px;
+}
+
 /* Shared filter toolbar for the experiment-list pages (History / Raw / Trash / My Experiments admin
    etc.): recency/subject/search controls in a row, inset to match the card grid. Replaces the inline
    `padding: 0 56px` those pages used so the inset can collapse responsively. */
