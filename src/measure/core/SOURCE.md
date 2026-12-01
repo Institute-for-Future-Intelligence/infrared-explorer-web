@@ -6,9 +6,9 @@ are and what the arrow makes of their temperatures (`probeShapes.ts`), and the c
 chart's arithmetic (`colorTemp.ts`, over the region mean in `regionSample.ts`). Edit them there, then
 run `npm run sync:lab-core` here. A change made here is lost on the next sync.
 
-- Source commit: `cad043bbee218eeffc69b3691309eb72ff1052fd`
-- Source commit date: 2026-11-30T21:59:05-05:00
-- Synced on: 2026-12-01T02:59:09.923Z
+- Source commit: `2cc682dac2d5ba561530837f0b30a1a0a6e32953`
+- Source commit date: 2026-12-01T11:00:51-05:00
+- Synced on: 2026-12-01T16:36:32.033Z
 
 Files copied:
 

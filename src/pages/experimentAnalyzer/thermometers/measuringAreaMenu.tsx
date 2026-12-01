@@ -4,6 +4,9 @@ import { Radio } from 'antd';
 import { MeasuringAreaType, Thermometer } from '../../../types';
 import { MENU_ICONS } from '../../../components/menuIcons';
 import {
+  ARC_RINGS,
+  ArcShape,
+  arcRings,
   FLOW_ARROW_SIZES,
   FLOW_ARROW_STYLES,
   FLOW_DENSITIES,
@@ -170,5 +173,21 @@ export const flowSubmenuItems = (
     ),
     options: FLOW_ARROW_SIZES.map((value, i) => ({ value, label: SIZE_LABEL[i] })),
     onPick: (arrowSize) => onPick({ arrowSize }),
+  }),
+];
+
+/**
+ * A thermoprotractor's own submenu: how many concentric arcs it reads — its own and the ones inside it,
+ * evenly spaced toward its centre (the app's long-press menu has the same row). T(θ) draws a curve for
+ * each, and T(ρ) each one's mean against its radius.
+ */
+export const arcSubmenuItems = (arc: ArcShape, onPick: (rings: number) => void): NonNullable<MenuProps['items']> => [
+  radioSubmenuItem<number>({
+    key: 'arcRings',
+    label: 'Rings',
+    icon: MENU_ICONS.rings,
+    value: arcRings(arc),
+    options: ARC_RINGS.map((value) => ({ value, label: String(value) })),
+    onPick,
   }),
 ];

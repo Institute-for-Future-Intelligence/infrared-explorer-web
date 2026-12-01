@@ -4,6 +4,7 @@ import {
   Brush,
   Camera,
   CircleMinus,
+  CirclePlus,
   CircleUserRound,
   ClipboardPen,
   Copy,
@@ -35,6 +36,7 @@ import {
   SquareCheckBig,
   Star,
   StickyNote,
+  Target,
   Thermometer,
   Trash2,
   Users,
@@ -90,6 +92,11 @@ export const MENU_ICONS = {
   // The thermoruler's two relatives: one bent along an arc, and the arrow that shows which way heat runs.
   protractor: <DraftingCompass size={MENU_ICON_SIZE} />,
   heatFlow: <MoveUpRight size={MENU_ICON_SIZE} />,
+  // A thermoprotractor's concentric arcs.
+  rings: <Target size={MENU_ICON_SIZE} />,
+  // A thermoruler's points: one more (it folds there), one fewer.
+  addPoint: <CirclePlus size={MENU_ICON_SIZE} />,
+  deletePoint: <CircleMinus size={MENU_ICON_SIZE} />,
   // How a heat flow arrow's small arrows are drawn: their look, how many, how large.
   arrowStyle: <Brush size={MENU_ICON_SIZE} />,
   arrowDensity: <Grid3x3 size={MENU_ICON_SIZE} />,

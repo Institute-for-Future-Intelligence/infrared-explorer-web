@@ -126,6 +126,7 @@ export const CHART_GRAPH_OPTIONS: ExperimentGraphOption[] = [
   ExperimentGraphOption.spaceY,
   ExperimentGraphOption.lineProfile,
   ExperimentGraphOption.angleProfile,
+  ExperimentGraphOption.radialProfile,
   ExperimentGraphOption.histogram,
   ExperimentGraphOption.colorTemp,
 ];
@@ -175,10 +176,13 @@ export const frameSelectionSize = (sel: FrameSelection) =>
   sel.thermometers.length + sel.profileLines.length + sel.annotations.length;
 
 // What the player's right-click "Show all" checkbox hides on the frame, kind by kind: thermometers, the
-// three line tools and annotations. Hidden items are only not drawn — they stay in the experiment, the
-// charts and the AI's data.
+// three line tools (a folded thermoruler is a thermoruler) and annotations. Hidden items are only not
+// drawn — they stay in the experiment, the charts and the AI's data.
 export type FrameHideKind = 'thermometers' | 'ruler' | 'arc' | 'flow' | 'annotations';
-export const lineHideKind = (line: ProfileLine): FrameHideKind => lineKind(line);
+export const lineHideKind = (line: ProfileLine): FrameHideKind => {
+  const kind = lineKind(line);
+  return kind === 'path' ? 'ruler' : kind;
+};
 
 // Show (hidden = false) or hide these kinds on an experiment's frame. Hiding takes the kind's items out of
 // the frame selection, so a Delete key press can't act on something the user can't see.
@@ -267,6 +271,7 @@ export function analyzerSnapshotSig(snap: AnalysisEditSnapshot): string {
     l.lengthCm ?? null,
     l.arc ?? null,
     l.flow ?? null,
+    l.path ?? null,
   ]);
   const a = snap.annotations.map((x) => [
     x.id,

@@ -67,8 +67,9 @@ const ChartManager = ({
   const wantsProfile = options.includes(ExperimentGraphOption.lineProfile);
   const wantsHistogram = options.includes(ExperimentGraphOption.histogram);
   const wantsAngle = options.includes(ExperimentGraphOption.angleProfile);
+  const wantsRadial = options.includes(ExperimentGraphOption.radialProfile);
   const wantsColor = options.includes(ExperimentGraphOption.colorTemp);
-  const wanted = [wantsTime, hasX, hasY, wantsProfile, wantsAngle, wantsHistogram, wantsColor];
+  const wanted = [wantsTime, hasX, hasY, wantsProfile, wantsAngle, wantsRadial, wantsHistogram, wantsColor];
   const anyChart = wanted.some(Boolean);
   // Alone in the grid, a chart has the panel to itself: the fit / gradient tools show their readouts there,
   // and there's nothing to maximize it over, so it drops the maximize button.
@@ -116,6 +117,10 @@ const ChartManager = ({
   const angleChart = wantsAngle ? (
     <ProfilePlot key="angle" kind="arc" expId={expId} buffer={buffer} thermalData={thermalData} alone={alone} />
   ) : null;
+  // T(ρ): the same chart again, over the protractors' rings — each ring's mean against its radius.
+  const radialChart = wantsRadial ? (
+    <ProfilePlot key="radial" kind="radial" expId={expId} buffer={buffer} thermalData={thermalData} alone={alone} />
+  ) : null;
   // Colour against temperature; it renders its own empty states (no visible-light picture, no thermometer).
   const colorChart = wantsColor ? (
     <ColorTempPlot
@@ -142,6 +147,7 @@ const ChartManager = ({
     (maximizedChart === ExperimentGraphOption.lineProfile && profileChart) ||
     (maximizedChart === ExperimentGraphOption.histogram && histogramChart) ||
     (maximizedChart === ExperimentGraphOption.angleProfile && angleChart) ||
+    (maximizedChart === ExperimentGraphOption.radialProfile && radialChart) ||
     (maximizedChart === ExperimentGraphOption.colorTemp && colorChart) ||
     null;
 
@@ -159,8 +165,8 @@ const ChartManager = ({
   const timeSlot = wantsTime ? (timeChart ?? loadingPlot()) : null;
   const orderedSlots = (
     hasX && hasY
-      ? [timeSlot, profileChart, angleChart, histogramChart, colorChart, xChart, yChart]
-      : [timeSlot, xChart, yChart, profileChart, angleChart, histogramChart, colorChart]
+      ? [timeSlot, profileChart, angleChart, radialChart, histogramChart, colorChart, xChart, yChart]
+      : [timeSlot, xChart, yChart, profileChart, angleChart, radialChart, histogramChart, colorChart]
   ).filter(Boolean);
   const slotCount = orderedSlots.length;
 

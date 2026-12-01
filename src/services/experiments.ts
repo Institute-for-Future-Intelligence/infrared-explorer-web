@@ -37,7 +37,7 @@ import {
   Visibility,
 } from '../types';
 import useCommonStore from '../stores/common';
-import { cleanFlow } from '../measure/core/probeShapes';
+import { cleanArc, cleanFlow, cleanPath } from '../measure/core/probeShapes';
 import { AdjustedExperiment, PhotoPictureAdjustDoc, PictureAdjustDoc, adjustFieldsOf } from '../pictureAdjust/doc';
 
 /** Move an experiment to / out of the trash (owner-only; trash is a flag, not a separate collection). */
@@ -346,9 +346,10 @@ const serializeProfileLines = (lines: ProfileLine[]) =>
     lengthCm: l.lengthCm ?? null,
     // A thermoprotractor's arc / a heat flow arrow's region, rebuilt field by field so nothing else rides
     // along. Left OFF a straight thermoruler altogether: its document is what it always was.
-    ...(l.arc
-      ? { arc: { cx: l.arc.cx, cy: l.arc.cy, rx: l.arc.rx, ry: l.arc.ry, start: l.arc.start, sweep: l.arc.sweep } }
-      : {}),
+    // (The app's cleanArc: the six numbers, and its rings when it has more than the one.)
+    ...(cleanArc(l.arc) ? { arc: cleanArc(l.arc) } : {}),
+    // A folded thermoruler's path, rebuilt point by point (the app's cleanPath).
+    ...(cleanPath(l.path) ? { path: cleanPath(l.path) } : {}),
     // (The app's cleanFlow: the region, its outline and how its arrows are drawn, where those are not the
     // defaults; nothing at all for a region that is not whole.)
     ...(cleanFlow(l.flow) ? { flow: cleanFlow(l.flow) } : {}),

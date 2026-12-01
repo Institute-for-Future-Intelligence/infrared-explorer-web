@@ -5,12 +5,16 @@ import {
   FlowArrow,
   FlowShape,
   HeatFlow,
+  PATH_MAX_POINTS,
+  PathShape,
   RulerGeometry,
   arcPoint,
   flowPoints,
   flowRegion,
   heatFlow,
   heatFlowArrows,
+  pathLengthPx,
+  pathPointsAt,
 } from '../measure/core/probeShapes';
 
 // Cap on transects per experiment — one per PRESET_COLORS entry so every line gets a distinct colour.
@@ -33,11 +37,13 @@ export const makeProfileLine = (index: number): ProfileLine => {
   return { id: newLineId(), x1: 0.2, y1: y, x2: 0.8, y2: y };
 };
 
-// ---- The three kinds of line ---------------------------------------------------------------------------
-// A profile line is a thermoruler (the segment A→B), a thermoprotractor (its points on `arc`) or a heat
-// flow arrow (a lattice of points inside `flow`) — the app's three line probes, kept the same way
-// (types.ts ProfileLine; the geometry is the app's own, measure/core/probeShapes.ts).
-export type LineKind = 'ruler' | 'arc' | 'flow';
+// ---- The four kinds of line ----------------------------------------------------------------------------
+// A profile line is a thermoruler (the segment A→B — or, once it has been folded, the segments of
+// `path`: still a thermoruler, but its own kind here, 'path'), a thermoprotractor (its points on `arc`, or
+// on several rings of it) or a heat flow arrow (a lattice of points inside `flow`) — the app's line
+// probes, kept the same way (types.ts ProfileLine; the geometry is the app's own,
+// measure/core/probeShapes.ts).
+export type LineKind = 'ruler' | 'arc' | 'flow' | 'path';
 
 const finite = (...values: unknown[]) => values.every((v) => typeof v === 'number' && Number.isFinite(v));
 
@@ -51,15 +57,31 @@ export const flowOf = (line: Pick<ProfileLine, 'arc' | 'flow'>): FlowShape | nul
   const r = line.flow;
   return !arcOf(line) && r && finite(r.cx, r.cy, r.rx, r.ry) && r.rx > 0 && r.ry > 0 ? r : null;
 };
-export const lineKind = (line: Pick<ProfileLine, 'arc' | 'flow'>): LineKind =>
-  arcOf(line) ? 'arc' : flowOf(line) ? 'flow' : 'ruler';
+// A folded thermoruler's path: two to PATH_MAX_POINTS points, every coordinate a number.
+export const pathOf = (line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>): PathShape | null => {
+  const p = line.path;
+  return !arcOf(line) &&
+    !flowOf(line) &&
+    p &&
+    Array.isArray(p.points) &&
+    p.points.length >= 2 &&
+    p.points.length <= PATH_MAX_POINTS &&
+    p.points.every((v) => v && finite(v.x, v.y))
+    ? p
+    : null;
+};
+export const lineKind = (line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>): LineKind =>
+  arcOf(line) ? 'arc' : flowOf(line) ? 'flow' : pathOf(line) ? 'path' : 'ruler';
+// The lines T(r) plots: the thermorulers, straight and folded.
+export const isRuler = (line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>) =>
+  lineKind(line) === 'ruler' || lineKind(line) === 'path';
 
-// The default label: R = thermoruler (L, for line, until 2026-11-30), P = thermoprotractor, H = heat flow
-// arrow — each by its own initial, as T is a thermometer — numbered by the line's
+// The default label: R = thermoruler, folded or not (L, for line, until 2026-11-30), P = thermoprotractor,
+// H = heat flow arrow — each by its own initial, as T is a thermometer — numbered by the line's
 // place among ALL the lines, as the app numbers its line probes (its rulerDefaultLabel) — so the number
 // also says which colour the line has.
-const LABEL_PREFIX: Record<LineKind, string> = { ruler: 'R', arc: 'P', flow: 'H' };
-export const lineDefaultLabel = (line: Pick<ProfileLine, 'arc' | 'flow'>, index: number) =>
+const LABEL_PREFIX: Record<LineKind, string> = { ruler: 'R', arc: 'P', flow: 'H', path: 'R' };
+export const lineDefaultLabel = (line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>, index: number) =>
   `${LABEL_PREFIX[lineKind(line)]}${index + 1}`;
 export const lineLabel = (line: ProfileLine, index: number) => line.name?.trim() || lineDefaultLabel(line, index);
 
@@ -68,6 +90,7 @@ export const LINE_NOUN: Record<LineKind, string> = {
   ruler: 'thermoruler',
   arc: 'thermoprotractor',
   flow: 'heat flow arrow',
+  path: 'thermoruler',
 };
 
 // A new thermoprotractor / heat flow arrow from the app's own newArcAt / newFlowAt result. Name is omitted
@@ -80,6 +103,7 @@ export const makeShapedLine = (geo: RulerGeometry): ProfileLine => ({
   y2: geo.y2,
   ...(geo.arc ? { arc: geo.arc } : {}),
   ...(geo.flow ? { flow: geo.flow } : {}),
+  ...(geo.path ? { path: geo.path } : {}),
 });
 
 // A transect from hand-drawn endpoints (fractional [0,1], A = press point, B = release point). Name is
@@ -117,8 +141,22 @@ export interface ProfileSample {
  */
 // On-image pixel length of a transect for a frame of the given dimensions. The gradient tool divides a
 // per-position slope by this to report °/pixel when the user hasn't calibrated a real length.
-export const linePixelLength = (line: ProfileLine, width: number, height: number): number =>
-  Math.hypot((line.x2 - line.x1) * width, (line.y2 - line.y1) * height);
+export const linePixelLength = (line: ProfileLine, width: number, height: number): number => {
+  const path = pathOf(line);
+  // (A folded thermoruler's length is all its segments', not the gap between its ends.)
+  return path
+    ? pathLengthPx(path, width, height)
+    : Math.hypot((line.x2 - line.x1) * width, (line.y2 - line.y1) * height);
+};
+
+// Where the fraction `pos` (0 at A → 1 at B) along a thermoruler is on the frame, as fractions of it —
+// along all its segments when it is folded.
+export const linePointAt = (line: ProfileLine, pos: number): { fx: number; fy: number } => {
+  const path = pathOf(line);
+  return path
+    ? pathPointsAt(path, [pos])[0]
+    : { fx: line.x1 + (line.x2 - line.x1) * pos, fy: line.y1 + (line.y2 - line.y1) * pos };
+};
 
 export interface LinearFit {
   slope: number; // d(y)/d(x): here temperature (display unit) per unit of normalized position (0→1)
@@ -239,18 +277,27 @@ export const sampleLineProfile = (
 ): ProfileSample[] => {
   const dxFrac = line.x2 - line.x1;
   const dyFrac = line.y2 - line.y1;
+  // A folded thermoruler is sampled along all its segments: the same evenly spaced positions, of its
+  // whole length (the app's pathPointsAt).
+  const path = pathOf(line);
   // Point count scales with the line's pixel length (a longer line gets more samples), clamped — unless a
   // fixed count is requested.
-  const pixelLength = Math.hypot(dxFrac * width, dyFrac * height);
+  const pixelLength = linePixelLength(line, width, height);
   const n = samples ?? Math.min(MAX_SAMPLES, Math.max(MIN_SAMPLES, Math.ceil(pixelLength)));
+  const along = path
+    ? pathPointsAt(
+        path,
+        Array.from({ length: n }, (_, i) => (n === 1 ? 0 : i / (n - 1))),
+      )
+    : null;
 
   const out: ProfileSample[] = new Array(n);
   const maxX = width - 1;
   const maxY = height - 1;
   for (let i = 0; i < n; i++) {
     const t = n === 1 ? 0 : i / (n - 1);
-    const fx = line.x1 + dxFrac * t;
-    const fy = line.y1 + dyFrac * t;
+    const fx = along ? along[i].fx : line.x1 + dxFrac * t;
+    const fy = along ? along[i].fy : line.y1 + dyFrac * t;
     // Nearest pixel; clamp so an endpoint sitting exactly on the far edge (fraction 1) stays in bounds.
     const px = Math.min(maxX, Math.max(0, Math.floor(fx * width)));
     const py = Math.min(maxY, Math.max(0, Math.floor(fy * height)));

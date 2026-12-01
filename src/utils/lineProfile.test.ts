@@ -3,15 +3,31 @@ import assert from 'node:assert/strict';
 import {
   arcOf,
   flowOf,
+  isRuler,
   lineDefaultLabel,
   lineKind,
   lineLabel,
+  linePixelLength,
+  linePointAt,
   makeShapedLine,
+  pathOf,
   sampleArcProfile,
   sampleHeatFlow,
   sampleHeatFlowArrows,
+  sampleLineProfile,
 } from './lineProfile';
-import { FlowShape, fitFlowGrid, newArcAt, newFlowAt, reshapeFlow, withFlow } from '../measure/core/probeShapes';
+import {
+  FlowShape,
+  arcRing,
+  fitFlowGrid,
+  newArcAt,
+  newFlowAt,
+  reshapeFlow,
+  withArc,
+  withFlow,
+  withPath,
+  withRings,
+} from '../measure/core/probeShapes';
 import type { ProfileLine } from '../types';
 
 // A frame's temperatures from a function of the pixel (row-major, as getDecodedFrame hands them over).
@@ -83,10 +99,10 @@ describe('sampleHeatFlow', () => {
   });
 
   test('draws a small arrow on every measure point, each the flow where it stands', () => {
-    // an even slope: an arrow on every point (7 across on this view: 37 in the circle), all pointing left
+    // an even slope: an arrow on every point (7 across on this view: 49 in the square a new region is), all pointing left
     const even = frame(120, 160, (x) => 20 + 0.1 * x);
     const arrows = sampleHeatFlowArrows(even.temps, even.width, even.height, flow, 300, 400);
-    assert.equal(arrows.length, 37);
+    assert.equal(arrows.length, 49);
     for (const a of arrows) {
       assert.ok(a.dx < 0 && Math.abs(a.dy) < Math.abs(a.dx) * 0.2, `arrow ${a.dx},${a.dy}`);
     }
@@ -142,5 +158,76 @@ describe('sampleHeatFlow', () => {
     // a truncated frame's sentinel is no reading
     const none = frame(120, 160, () => -273.15);
     assert.equal(sampleHeatFlow(none.temps, none.width, none.height, flow, 300, 400), null);
+  });
+});
+
+describe('a folded thermoruler', () => {
+  // An L on a 300 × 400 view: 120 px to the right along row 100, then 90 px down column 180 — through the
+  // middles of the pixels, so a sample's pixel does not hang on rounding.
+  const ell = makeShapedLine(
+    withPath({
+      points: [
+        { x: 60.5 / 300, y: 100.5 / 400 },
+        { x: 180.5 / 300, y: 100.5 / 400 },
+        { x: 180.5 / 300, y: 190.5 / 400 },
+      ],
+    }),
+  );
+
+  test('is still a thermoruler, R, and one of the lines T(r) plots', () => {
+    assert.equal(lineKind(ell), 'path');
+    assert.equal(lineDefaultLabel(ell, 2), 'R3');
+    assert.equal(isRuler(ell), true);
+    assert.equal(isRuler(ruler), true);
+    assert.equal(isRuler(protractor), false);
+    // what a document can hand over: one point, a coordinate that is not a number
+    assert.equal(pathOf({ path: { points: [{ x: 0.1, y: 0.1 }] } }), null);
+    assert.equal(pathOf({ path: { points: [{ x: 0.1, y: 0.1 }, { x: 'a' } as never] } }), null);
+  });
+
+  test('its length is all its segments, not the gap between its ends', () => {
+    assert.ok(Math.abs(linePixelLength(ell, 300, 400) - 210) < 1e-6);
+    assert.ok(Math.abs(linePixelLength(ruler, 300, 400) - 180) < 1e-6);
+  });
+
+  test('is sampled along every segment: the first reads the row, the second the column', () => {
+    // every pixel says where it is: 1000·row + column
+    const f = frame(300, 400, (x, y) => 1000 * y + x);
+    const samples = sampleLineProfile(f.temps, f.width, f.height, ell, 8);
+    assert.equal(samples.length, 8);
+    // 8 samples over 210 px: one every 30 px — 60…180 along row 100, then down column 180
+    assert.deepEqual(
+      samples.map((s) => Math.round(s.tempC)),
+      [100060, 100090, 100120, 100150, 100180, 130180, 160180, 190180],
+    );
+    assert.equal(samples[0].pos, 0);
+    assert.equal(samples[7].pos, 1);
+  });
+
+  test('a position along it is a point on it, round the corner', () => {
+    const corner = linePointAt(ell, 120 / 210);
+    assert.ok(Math.abs(corner.fx * 300 - 180.5) < 1e-6 && Math.abs(corner.fy * 400 - 100.5) < 1e-6);
+    const end = linePointAt(ell, 1);
+    assert.ok(Math.abs(end.fy * 400 - 190.5) < 1e-6);
+    // and half way along a straight one is its middle
+    assert.deepEqual(linePointAt(ruler, 0.5), { fx: 0.5, fy: 0.5 });
+  });
+});
+
+describe('a thermoprotractor with rings', () => {
+  test('each ring is sampled on its own smaller arc', () => {
+    const arc = arcOf(protractor)!;
+    const three = withArc(withRings(arc, 3));
+    assert.equal(arcOf(makeShapedLine(three))!.rings, 3);
+    // every pixel reads its distance from the centre (150, 200), in px
+    const f = frame(300, 400, (x, y) => Math.hypot(x + 0.5 - 150, y + 0.5 - 200));
+    for (const [ring, radius] of [
+      [0, 60],
+      [1, 40],
+      [2, 20],
+    ]) {
+      const samples = sampleArcProfile(f.temps, f.width, f.height, arcRing(three.arc, ring), 30);
+      for (const s of samples) assert.ok(Math.abs(s.tempC - radius) < 1.5, `ring ${ring}: ${s.tempC}`);
+    }
   });
 });

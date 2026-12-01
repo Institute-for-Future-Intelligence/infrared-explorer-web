@@ -38,11 +38,25 @@ import {
   arcOf,
   flowOf,
   lineLabel,
+  linePointAt,
+  pathOf,
   profileColor,
   sampleLineProfile,
 } from '../../../utils/lineProfile';
-import { dragArcEnd, moveArc, moveFlow, resizeFlow, withArc, withFlow } from '../../../measure/core/probeShapes';
-import { ArcMarker, FlowMarker } from './shapedLine';
+import {
+  dragArcEnd,
+  dragArcRing,
+  dragPathHandle,
+  moveArc,
+  moveFlow,
+  movePath,
+  resizeFlow,
+  rulerCenter,
+  withArc,
+  withFlow,
+  withPath,
+} from '../../../measure/core/probeShapes';
+import { ArcMarker, FlowMarker, GrabMode, PathMarker } from './shapedLine';
 import { getDecodedFrame, DecodedFrame } from '../../../utils/thermalFrame';
 import { displayTemp, temperatureSymbol } from '../../../utils/helpers';
 import { isToggleClick } from '../frameItemSelection';
@@ -53,9 +67,10 @@ import { ProfileLine as ProfileLineType } from '../../../types';
 const MOVE_THRESHOLD = 0.002;
 
 // What of a line a press grabbed: an end ('A' / 'B' — a thermoruler's, a thermoprotractor's), its body
-// ('line'), or one of a heat flow arrow's eight resize handles ('h0'…'h7', the app's FLOW_HANDLES order:
-// the four corners, then the four sides).
-type DragMode = 'A' | 'B' | 'line' | 'h0' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'h7';
+// ('line'), one of a heat flow arrow's eight resize handles ('h0'…'h7', the app's FLOW_HANDLES order: the
+// four corners, then the four sides), one of a folded thermoruler's points ('v0'…, A to B), or one of a
+// thermoprotractor's inner rings ('r1'…).
+type DragMode = GrabMode;
 
 // The band polygon, the tick marks and the centreline holes of a ruler between two px points, as SVG path
 // data (one path per kind: a long ruler has dozens of measure points). Mirrors the app's buildGeometry.
@@ -181,8 +196,12 @@ interface Props {
  * viewer's stay in their session. Fractional [0,1] endpoints. Captured in
  * screenshots.
  *
+ * A thermoruler FOLDS, from its right-click menu: Add Point puts a joint where the menu was opened (the line
+ * then carries a `path`; selected, each of its points is a handle that moves it) and Delete Point takes the
+ * nearest one out — with its last joint gone it is the plain ruler again. No drag adds or removes a point.
+ *
  * A line with an `arc` is a thermoprotractor and one with a `flow` a heat flow arrow (shapedLine.tsx draws
- * them): the same list, selection, menu and drags, with the geometry of a drag worked out by the app's own
+ * them, and the folded ruler): the same list, selection, menu and drags, with the geometry of a drag worked out by the app's own
  * probeShapes — a protractor's ends each set that end's angle and the radius, each of an arrow's
  * handles stretches its region from the opposite corner or side, and either is moved by its body. Both
  * are selected as a thermometer is, and show their handles only while selected.
@@ -304,13 +323,14 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
     const startPtr = toFrac(e.clientX, e.clientY);
     const arc = arcOf(start);
     const flow = flowOf(start);
+    const path = pathOf(start);
     // Where the press landed in the layer, in px: a shaped line's geometry is worked out in px (its shape
     // is a circle on screen, not in fractions), and a move carries the shape by the pointer's travel.
     const startRect = svg.getBoundingClientRect();
     const startPx = { x: e.clientX - startRect.left, y: e.clientY - startRect.top };
 
     const compute = (clientX: number, clientY: number): ProfileLineType => {
-      if (arc || flow) {
+      if (arc || flow || path) {
         const rect = svg.getBoundingClientRect();
         const w = rect.width;
         const h = rect.height;
@@ -322,7 +342,10 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
           const next =
             mode === 'line'
               ? moveArc(arc, arc.cx * w + dx, arc.cy * h + dy, w, h)
-              : dragArcEnd(arc, mode === 'A' ? 1 : 2, clamp(x, 0, w), clamp(y, 0, h), w, h, ARC_MIN_RADIUS);
+              : /^r\d+$/.test(mode)
+                ? // An inner ring's handle: that ring's radius, between its neighbours.
+                  dragArcRing(arc, Number(mode.slice(1)), x, y, w, h)
+                : dragArcEnd(arc, mode === 'A' ? 1 : 2, clamp(x, 0, w), clamp(y, 0, h), w, h, ARC_MIN_RADIUS);
           return { ...start, ...withArc(next) };
         }
         if (flow) {
@@ -332,6 +355,16 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
               : // A handle stretches the region from the OPPOSITE corner or side of its box, which stays put.
                 resizeFlow(flow, Number(mode.slice(1)), clamp(x, 0, w), clamp(y, 0, h), w, h, FLOW_MIN_HALF);
           return { ...start, ...withFlow(next) };
+        }
+        if (path) {
+          // A folded thermoruler: moved whole by its body (the middle of its box goes with the pointer), or
+          // one of its points dragged. (No drag adds or removes a point: its menu does.)
+          const c = rulerCenter(withPath(path));
+          const next =
+            mode === 'line'
+              ? movePath(path, c.x * w + dx, c.y * h + dy, w, h)
+              : dragPathHandle(path, Number(mode.slice(1)), x, y, w, h);
+          return { ...start, ...withPath(next) };
         }
       }
       const { fx, fy } = toFrac(clientX, clientY);
@@ -349,6 +382,13 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
     // (bumping updatedAt for the owner). Only a genuine drag persists.
     let moved = false;
     const onMove = (ev: PointerEvent) => {
+      // The mouse button is up but no pointerup reached us (let go outside the window or over another
+      // frame, a native drag took the gesture over): the drag ends here. Without this the line would go on
+      // following a pointer nobody is holding — stuck to it until the next click.
+      if (ev.pointerType === 'mouse' && ev.buttons === 0) {
+        onUp(ev);
+        return;
+      }
       if (!moved) {
         const { fx, fy } = toFrac(ev.clientX, ev.clientY);
         if (Math.hypot(fx - startPtr.fx, fy - startPtr.fy) < MOVE_THRESHOLD) return;
@@ -421,7 +461,8 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
           const hovered = hoveredId === line.id;
           const arc = arcOf(line);
           const flow = flowOf(line);
-          if (arc || flow) {
+          const path = pathOf(line);
+          if (arc || flow || path) {
             const marker = {
               name: lineLabel(line, i),
               color,
@@ -436,6 +477,19 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
               onEnter: () => hoverProfileLine(line.id),
               onLeave: () => hoverProfileLine(null),
             };
+            if (path) {
+              // (T(r) plots it with the straight thermorulers, so the chart's hover has a dot on it too.)
+              const at = hoveredPos != null ? linePointAt(line, hoveredPos) : null;
+              return (
+                <PathMarker
+                  key={line.id}
+                  path={path}
+                  {...marker}
+                  stats={lineStats(frame, line, unit)}
+                  probe={at ? { x: at.fx * w, y: at.fy * h } : null}
+                />
+              );
+            }
             return arc ? (
               <ArcMarker key={line.id} arc={arc} {...marker} />
             ) : (

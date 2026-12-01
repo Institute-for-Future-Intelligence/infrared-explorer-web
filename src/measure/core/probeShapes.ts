@@ -1,9 +1,11 @@
 /*
  * Where a line probe's measure points are.
  *
- * A thermoruler samples N points along a segment. The thermoprotractor and the
- * heat flow arrow are the same probe with the points somewhere else — on an arc
- * (ThermorulerProbe.arc) and on a lattice inside an ellipse or a rectangle
+ * A thermoruler samples N points along a segment — or, once it has been
+ * folded, along a line of several straight segments (ThermorulerProbe.path).
+ * The thermoprotractor and the heat flow arrow are the same probe with the
+ * points somewhere else — on an arc, or on several concentric ones
+ * (ThermorulerProbe.arc), and on a lattice inside an ellipse or a rectangle
  * (ThermorulerProbe.flow)
  * — so the series registry, the sampling loops, persistence and the exports
  * carry them unchanged. This module is the one place that knows the shapes:
@@ -38,6 +40,39 @@ export interface ArcShape {
   start: number;
   /** (0, 360]. */
   sweep: number;
+  /**
+   * How many concentric arcs it reads: this one and `rings` − 1 more inside
+   * it, each over the same angle. 1–5; absent = 1, the arc alone. See arcRings.
+   */
+  rings?: number;
+  /**
+   * Where the inner rings are, once one has been dragged: the radius of each
+   * as a part of the arc's own, from the outermost of them inward (`rings` − 1
+   * numbers, each under 1 and under the one before). Absent = evenly spaced
+   * toward the centre. See arcRingScale.
+   */
+  radii?: number[];
+}
+
+/** A point of a folded thermoruler — an end or a joint — as fractions of the picture. */
+export interface PathPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * A thermoruler folded at joints: straight segments from its end A (the first
+ * point) through each joint to its end B (the last), up to PATH_MAX_POINTS
+ * points in all. A ruler carries one only while it is folded — with its last
+ * joint taken out it is the plain segment again (rulerFromPath) — so a ruler
+ * nobody folded is the four numbers it always was. Its measure points are evenly spaced
+ * along its length ON SCREEN, which a sampler that knows only fractions finds
+ * with `aspect` — the picture's width over its height, set by whatever last
+ * edited the shape (absent = 3 / 4, the thermal frame's).
+ */
+export interface PathShape {
+  points: PathPoint[];
+  aspect?: number;
 }
 
 /** The outline of the region a heat flow arrow reads. */
@@ -56,7 +91,7 @@ export type FlowArrowStyle = 'arrow' | 'line' | 'wedge';
  * (flowLattice), and the plane fitted through their temperatures gives the
  * gradient the arrow shows. `rx` is the half width as a fraction of the
  * picture's width and `ry` the half height as a fraction of its height; the
- * two are set independently (a new arrow is a circle).
+ * two are set independently (a new arrow is a square).
  */
 export interface FlowShape {
   cx: number;
@@ -93,6 +128,7 @@ export interface RulerGeometry {
   y2: number;
   arc?: ArcShape;
   flow?: FlowShape;
+  path?: PathShape;
 }
 
 /** A fractional (0..1) position in the thermal frame (playbackSeries.FramePoint). */
@@ -101,50 +137,53 @@ export interface ShapePoint {
   fy: number;
 }
 
-export type RulerKind = 'ruler' | 'arc' | 'flow';
+export type RulerKind = 'ruler' | 'arc' | 'flow' | 'path';
 
-export const rulerKind = (p: {arc?: unknown; flow?: unknown}): RulerKind =>
-  p.arc ? 'arc' : p.flow ? 'flow' : 'ruler';
+/** What tells a line probe's kind: the shape it carries, if any. */
+type Shaped = {arc?: unknown; flow?: unknown; path?: unknown};
+
+export const rulerKind = (p: Shaped): RulerKind =>
+  p.arc ? 'arc' : p.flow ? 'flow' : p.path ? 'path' : 'ruler';
 
 /**
- * R = thermoruler, P = thermoprotractor, H = heat flow arrow: each sensor by its
- * own initial, as T is a thermometer. (The ruler was L, for line, from the
- * legacy app until 2026-11-30. The label is worked out on show, never stored,
- * so an older file reads R too.)
+ * R = thermoruler (folded or not), P = thermoprotractor, H = heat flow arrow:
+ * each sensor by its own initial, as T is a thermometer. (The ruler was L, for
+ * line, from the legacy app until 2026-11-30. The label is worked out on show,
+ * never stored, so an older file reads R too.)
  */
-const LABEL_PREFIX: Record<RulerKind, string> = {ruler: 'R', arc: 'P', flow: 'H'};
+const LABEL_PREFIX: Record<RulerKind, string> = {ruler: 'R', arc: 'P', flow: 'H', path: 'R'};
 
 /**
  * The label a line probe carries when the user has not named it. The number is
  * the probe's place among ALL line probes (`symbol`, which removal keeps equal
  * to the list index), so a file with a ruler and a protractor reads R1, P2.
  */
-export const rulerDefaultLabel = (p: {
-  symbol: number;
-  arc?: unknown;
-  flow?: unknown;
-}): string => `${LABEL_PREFIX[rulerKind(p)]}${p.symbol + 1}`;
+export const rulerDefaultLabel = (p: Shaped & {symbol: number}): string =>
+  `${LABEL_PREFIX[rulerKind(p)]}${p.symbol + 1}`;
 
-/** Straight thermorulers only: what the website's profile lines and T(r) are. */
-export const straightRulers = <T extends {arc?: unknown; flow?: unknown}>(
-  list: readonly T[],
-): T[] => list.filter(p => rulerKind(p) === 'ruler');
+/** Thermorulers that are not folded: what the AI's sensor lists and the labProjects tools know. */
+export const straightRulers = <T extends Shaped>(list: readonly T[]): T[] =>
+  list.filter(p => rulerKind(p) === 'ruler');
 
 /**
- * The line probes a chart draws: T(r) is thermorulers, T(θ) is
- * thermoprotractors, and T(x) / T(y) project both onto their axis. A heat flow
+ * The line probes a chart draws: T(r) is thermorulers, straight and folded
+ * (each against the position along itself); T(θ) and T(ρ) are
+ * thermoprotractors — T(ρ) the ones with rings (each ring's mean against its
+ * radius); and T(x) / T(y) project all of those onto their axis. A heat flow
  * arrow's lattice is not a profile, so it is on none of them.
  */
-export function chartRulers<T extends {arc?: unknown; flow?: unknown}>(
-  /** The app's ChartType ('r', 'a', 'x', 'y'; any other draws no line probe). */
+export function chartRulers<T extends Shaped>(
+  /** The app's ChartType ('r', 'a', 'rho', 'x', 'y'; any other draws no line probe). */
   type: string,
   list: readonly T[],
 ): T[] {
   switch (type) {
     case 'r':
-      return list.filter(p => rulerKind(p) === 'ruler');
+      return list.filter(p => rulerKind(p) === 'ruler' || rulerKind(p) === 'path');
     case 'a':
       return list.filter(p => rulerKind(p) === 'arc');
+    case 'rho':
+      return list.filter(p => rulerKind(p) === 'arc' && arcRings(p.arc as ArcShape) > 1);
     case 'x':
     case 'y':
       return list.filter(p => rulerKind(p) !== 'flow');
@@ -276,6 +315,15 @@ export function moveArc(
  * Drag one end of an arc to (xPx, yPx): the end takes the finger's angle, the
  * other end keeps its own, and the radius becomes the finger's distance from
  * the centre — no smaller than `minRadiusPx`, no larger than still fits.
+ *
+ * Where it stands there may be no room for even the smallest arc at the new
+ * angle — its centre is by an edge of the view and the end was swung toward
+ * that edge. The arc is then moved in from the edge at its smallest size; it
+ * is never made smaller than the minimum to fit. (It used to be: by the
+ * bottom edge, an end dragged a little below level left a protractor a few px
+ * across — on the phone its ends then lay inside the centre's own hit circle
+ * and could not be grabbed again. User, 2026-12-01: "resize圆规的时候有时候
+ * 松手之后会卡", on the app.)
  */
 export function dragArcEnd(
   arc: ArcShape,
@@ -305,8 +353,19 @@ export function dragArcEnd(
     sweep = snapSweep(angle - arc.start);
   }
   const fit = fitRadiusPx(cxPx, cyPx, start, sweep, w, h);
-  const r = Math.max(1, Math.min(Math.max(dist, minRadiusPx), fit));
-  return {cx: arc.cx, cy: arc.cy, rx: r / w, ry: r / h, start: normDeg(start), sweep};
+  if (fit < minRadiusPx) {
+    // No room here: its smallest size, moved in from the edge (moveArc keeps
+    // the whole arc inside; a view too small for it gets it centred).
+    return moveArc(
+      {...arc, rx: minRadiusPx / w, ry: minRadiusPx / h, start: normDeg(start), sweep},
+      cxPx,
+      cyPx,
+      w,
+      h,
+    );
+  }
+  const r = Math.min(Math.max(dist, minRadiusPx), fit);
+  return {...arc, rx: r / w, ry: r / h, start: normDeg(start), sweep};
 }
 
 /**
@@ -324,6 +383,643 @@ export function arcAxisMaxDeg(arcs: readonly {arc?: ArcShape}[]): number {
     return 180;
   }
   return Math.min(360, Math.ceil(widest / 90 - 1e-9) * 90);
+}
+
+/* ---- a protractor's rings ---- */
+
+/** The numbers of concentric arcs a thermoprotractor can read (the menus' choices). */
+export const ARC_RINGS: readonly number[] = [1, 2, 3, 4, 5];
+
+/** How many arcs a protractor reads; 1 unless it carries one of ARC_RINGS. */
+export const arcRings = (arc: {rings?: number} | null | undefined): number =>
+  arc && typeof arc.rings === 'number' && ARC_RINGS.includes(arc.rings) ? arc.rings : 1;
+
+/** No inner ring is closer to the centre than this part of the radius, or to its neighbours than ARC_RING_GAP. */
+const ARC_RING_MIN = 0.15;
+const ARC_RING_GAP = 0.08;
+
+/** The inner rings' own radii when the arc carries a whole, ordered set of them; else null. */
+function customRadii(arc: {rings?: number; radii?: number[]}): number[] | null {
+  const n = arcRings(arc);
+  const r = arc.radii;
+  if (!Array.isArray(r) || n < 2 || r.length !== n - 1) {
+    return null;
+  }
+  let above = 1;
+  for (const v of r) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || !(v > 0) || !(v < above)) {
+      return null;
+    }
+    above = v;
+  }
+  return r;
+}
+
+/**
+ * A ring's radius as a part of the protractor's own: ring 0 is the arc itself
+ * (1); the others are where they were dragged to (`radii`), or step evenly
+ * toward the centre — with three rings 1, 2/3 and 1/3 — so none is at the
+ * centre, where an arc is a point.
+ */
+export const arcRingScale = (arc: {rings?: number; radii?: number[]}, ring: number): number => {
+  const n = arcRings(arc);
+  const k = Math.max(0, Math.min(n - 1, ring));
+  if (k === 0) {
+    return 1;
+  }
+  const own = customRadii(arc);
+  return own ? own[k - 1] : (n - k) / n;
+};
+
+/**
+ * The handles of a protractor's inner rings, one each, in ring order (the
+ * first is ring 1's): on the ring, half way along its sweep.
+ */
+export function arcRingHandles(arc: ArcShape): ShapePoint[] {
+  const out: ShapePoint[] = [];
+  for (let ring = 1; ring < arcRings(arc); ring++) {
+    const r = arcRing(arc, ring);
+    out.push(arcPoint(r, r.start + r.sweep / 2));
+  }
+  return out;
+}
+
+/**
+ * Drag an inner ring (`ring` ≥ 1) to the radius of (xPx, yPx): it goes where
+ * the finger is from the centre, staying between its two neighbours (the ring
+ * outside it — the arc itself for ring 1 — and the one inside it, or the
+ * centre), a gap short of each. The other rings keep their radii.
+ */
+export function dragArcRing(
+  arc: ArcShape,
+  ring: number,
+  xPx: number,
+  yPx: number,
+  w: number,
+  h: number,
+): ArcShape {
+  const n = arcRings(arc);
+  if (!(ring >= 1 && ring < n)) {
+    return arc;
+  }
+  const rxPx = Math.max(arc.rx * w, 1e-9);
+  const ryPx = Math.max(arc.ry * h, 1e-9);
+  const at = Math.hypot((xPx - arc.cx * w) / rxPx, (yPx - arc.cy * h) / ryPx);
+  const hi = arcRingScale(arc, ring - 1) - ARC_RING_GAP;
+  const lo = ring < n - 1 ? arcRingScale(arc, ring + 1) + ARC_RING_GAP : ARC_RING_MIN;
+  if (lo > hi) {
+    return arc; // no room between its neighbours: it stays
+  }
+  const radii: number[] = [];
+  for (let k = 1; k < n; k++) {
+    radii.push(k === ring ? Math.max(lo, Math.min(hi, at)) : arcRingScale(arc, k));
+  }
+  return {...arc, radii};
+}
+
+/** One ring of a protractor as an arc of its own (ring 0 = the arc itself, the outermost). */
+export function arcRing(arc: ArcShape, ring: number): ArcShape {
+  const s = arcRingScale(arc, ring);
+  return {cx: arc.cx, cy: arc.cy, rx: arc.rx * s, ry: arc.ry * s, start: arc.start, sweep: arc.sweep};
+}
+
+/** A stretch of a probe's measure points that is one curve of a profile. */
+export interface PointRun {
+  first: number;
+  count: number;
+}
+
+/**
+ * How a protractor's `pointCount` measure points are dealt to its rings: the
+ * same number to each, ring by ring from the outermost, at the same angles —
+ * so the curves of two rings are compared angle for angle. (A count that does
+ * not divide — another ring count's readings, the frame after the menu changed
+ * it — leaves the extra points on the last ring.)
+ */
+export function arcRingRuns(arc: {rings?: number}, pointCount: number): PointRun[] {
+  const n = arcRings(arc);
+  const total = Math.max(1, Math.floor(pointCount));
+  const per = Math.max(1, Math.floor(total / n));
+  const runs: PointRun[] = [];
+  for (let k = 0; k < n; k++) {
+    const first = Math.min(total, k * per);
+    runs.push({first, count: k === n - 1 ? total - first : Math.min(per, total - first)});
+  }
+  return runs;
+}
+
+/**
+ * The curves a line probe's measure points make on a profile chart: one for a
+ * ruler, one for each ring of a protractor.
+ */
+export function profileRuns(probe: {arc?: ArcShape}, pointCount: number): PointRun[] {
+  return probe.arc ? arcRingRuns(probe.arc, pointCount) : [{first: 0, count: pointCount}];
+}
+
+/**
+ * A protractor with another number of rings (1 = the arc alone, which is not
+ * written down) — evenly spaced again: radii dragged for another count mean
+ * nothing for this one.
+ */
+export function withRings(arc: ArcShape, rings: number): ArcShape {
+  const next: ArcShape = {
+    cx: arc.cx,
+    cy: arc.cy,
+    rx: arc.rx,
+    ry: arc.ry,
+    start: arc.start,
+    sweep: arc.sweep,
+  };
+  const n = arcRings({rings});
+  if (n > 1) {
+    next.rings = n;
+  }
+  return next;
+}
+
+/**
+ * Each ring's mean temperature against its radius, from the centre outward —
+ * what T(ρ) plots: `values` are the protractor's readings in shapePoints
+ * order, `radius` is the ring's as a part of the protractor's own (arcRingScale).
+ * A ring none of whose points has a reading is left out.
+ */
+export function arcRingMeans(
+  arc: {rings?: number; radii?: number[]},
+  values: readonly number[],
+): {radius: number; mean: number}[] {
+  const runs = arcRingRuns(arc, values.length);
+  const out: {radius: number; mean: number}[] = [];
+  for (let k = runs.length - 1; k >= 0; k--) {
+    let sum = 0;
+    let n = 0;
+    for (let i = runs[k].first; i < runs[k].first + runs[k].count; i++) {
+      if (Number.isFinite(values[i])) {
+        sum += values[i];
+        n++;
+      }
+    }
+    if (n > 0) {
+      out.push({radius: arcRingScale(arc, k), mean: sum / n});
+    }
+  }
+  return out;
+}
+
+/**
+ * An arc as a document may hand it over, rebuilt field by field: null when it
+ * is not a whole one, and without `rings` when that only says the default
+ * (or `radii` that are not a whole, ordered set for its rings).
+ */
+export function cleanArc(raw: unknown): ArcShape | null {
+  const a = raw as Partial<ArcShape> | null | undefined;
+  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  if (
+    !a ||
+    !finite(a.cx) ||
+    !finite(a.cy) ||
+    !finite(a.rx) ||
+    !finite(a.ry) ||
+    !finite(a.start) ||
+    !finite(a.sweep) ||
+    !(a.rx > 0) ||
+    !(a.ry > 0) ||
+    !(a.sweep > 0)
+  ) {
+    return null;
+  }
+  const out: ArcShape = {cx: a.cx, cy: a.cy, rx: a.rx, ry: a.ry, start: a.start, sweep: a.sweep};
+  if (arcRings(a) > 1) {
+    out.rings = arcRings(a);
+    const own = customRadii(a);
+    if (own) {
+      out.radii = own.slice();
+    }
+  }
+  return out;
+}
+
+/* ---- folded thermorulers ---- */
+
+/** The most points a folded thermoruler has: its two ends and ten joints. */
+export const PATH_MAX_POINTS = 12;
+const PATH_ASPECT_DEFAULT = 0.75;
+
+/** The picture's width over its height, as a path measures its length with it. */
+export const pathAspect = (path: {aspect?: number}): number =>
+  typeof path.aspect === 'number' && Number.isFinite(path.aspect) && path.aspect > 0
+    ? path.aspect
+    : PATH_ASPECT_DEFAULT;
+
+/** A view's aspect as a path keeps it: a few decimals, and nothing for the default. */
+const aspectOf = (w: number, h: number): {aspect?: number} => {
+  const a = h > 0 ? Math.round((w / h) * 1e4) / 1e4 : PATH_ASPECT_DEFAULT;
+  return a > 0 && a !== PATH_ASPECT_DEFAULT ? {aspect: a} : {};
+};
+
+/**
+ * A path as a document may hand it over, rebuilt point by point: null when it
+ * is not a whole one (fewer than two points, more than PATH_MAX_POINTS, a
+ * coordinate that is not a number).
+ */
+export function cleanPath(raw: unknown): PathShape | null {
+  const p = raw as Partial<PathShape> | null | undefined;
+  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  if (!p || !Array.isArray(p.points) || p.points.length < 2 || p.points.length > PATH_MAX_POINTS) {
+    return null;
+  }
+  const points: PathPoint[] = [];
+  for (const v of p.points as Partial<PathPoint>[]) {
+    if (!v || !finite(v.x) || !finite(v.y)) {
+      return null;
+    }
+    points.push({x: v.x, y: v.y});
+  }
+  const out: PathShape = {points};
+  if (finite(p.aspect) && p.aspect > 0 && p.aspect !== PATH_ASPECT_DEFAULT) {
+    out.aspect = p.aspect;
+  }
+  return out;
+}
+
+/** A probe patch for a path: the shape, and the ends A / B kept in step with it. */
+export function withPath(path: PathShape): RulerGeometry & {path: PathShape} {
+  const a = path.points[0];
+  const b = path.points[path.points.length - 1];
+  return {path, x1: a.x, y1: a.y, x2: b.x, y2: b.y};
+}
+
+/** A path's length on screen, px, in a w × h view. */
+export function pathLengthPx(path: PathShape, w: number, h: number): number {
+  let total = 0;
+  for (let i = 1; i < path.points.length; i++) {
+    total += Math.hypot(
+      (path.points[i].x - path.points[i - 1].x) * w,
+      (path.points[i].y - path.points[i - 1].y) * h,
+    );
+  }
+  return total;
+}
+
+/**
+ * Points at the given fractions of a path's length (each 0..1, in ascending
+ * order), measured on screen with the path's own aspect.
+ */
+export function pathPointsAt(path: PathShape, fractions: readonly number[]): ShapePoint[] {
+  const pts = path.points;
+  const aspect = pathAspect(path);
+  const lengths: number[] = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const len = Math.hypot((pts[i].x - pts[i - 1].x) * aspect, pts[i].y - pts[i - 1].y);
+    lengths.push(len);
+    total += len;
+  }
+  const out: ShapePoint[] = [];
+  let seg = 0;
+  let before = 0; // the length of the segments already passed
+  for (const t of fractions) {
+    const target = Math.max(0, Math.min(1, t)) * total;
+    while (seg < lengths.length - 1 && before + lengths[seg] < target) {
+      before += lengths[seg];
+      seg++;
+    }
+    const len = lengths[seg] ?? 0;
+    const k = len > 0 ? Math.max(0, Math.min(1, (target - before) / len)) : 0;
+    const a = pts[seg];
+    const b = pts[Math.min(seg + 1, pts.length - 1)];
+    out.push({fx: a.x + k * (b.x - a.x), fy: a.y + k * (b.y - a.y)});
+  }
+  return out;
+}
+
+/** The box a path lies in, as fractions of the picture. */
+function pathBounds(path: PathShape): {minX: number; maxX: number; minY: number; maxY: number} {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of path.points) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  return {minX, maxX, minY, maxY};
+}
+
+/**
+ * Move a path so the middle of its box is at (cxPx, cyPx), stopped where any of
+ * its points would leave the view.
+ */
+export function movePath(path: PathShape, cxPx: number, cyPx: number, w: number, h: number): PathShape {
+  const b = pathBounds(path);
+  const halfW = ((b.maxX - b.minX) / 2) * w;
+  const halfH = ((b.maxY - b.minY) / 2) * h;
+  const dx = clampRange(cxPx, halfW, w - halfW) / w - (b.minX + b.maxX) / 2;
+  const dy = clampRange(cyPx, halfH, h - halfH) / h - (b.minY + b.maxY) / 2;
+  return {points: path.points.map(p => ({x: p.x + dx, y: p.y + dy})), ...aspectOf(w, h)};
+}
+
+/**
+ * A folded thermoruler's handles: its points — ends and joints, A to B; a
+ * handle's number is its point's. (Points are added and taken out from the
+ * probe's menu, never by a handle or a drag: on a phone's picture a handle
+ * that made a joint was touched by mistake too easily — user, 2026-12-01.)
+ */
+export function pathHandles(path: PathShape): ShapePoint[] {
+  return path.points.map(pt => ({fx: pt.x, fy: pt.y}));
+}
+
+/** Drag one of a path's points (its place in the path) to (xPx, yPx), kept inside the view. */
+export function dragPathHandle(
+  path: PathShape,
+  handle: number,
+  xPx: number,
+  yPx: number,
+  w: number,
+  h: number,
+): PathShape {
+  if (!(handle >= 0 && handle < path.points.length)) {
+    return path;
+  }
+  const points = path.points.slice();
+  points[handle] = {
+    x: Math.max(0, Math.min(w, xPx)) / w,
+    y: Math.max(0, Math.min(h, yPx)) / h,
+  };
+  return {points, ...aspectOf(w, h)};
+}
+
+/**
+ * A thermoruler as a path, folded or not: its own, or — a straight one — the
+ * two-point path of its ends, which is what Add Point folds.
+ */
+export function rulerPath(probe: RulerGeometry): PathShape {
+  return (
+    probe.path ?? {
+      points: [
+        {x: probe.x1, y: probe.y1},
+        {x: probe.x2, y: probe.y2},
+      ],
+    }
+  );
+}
+
+/**
+ * The ruler a path is, as the patch to store: the path with its ends in step
+ * — or, when it has no joint left, the plain segment between its ends and NO
+ * path (`path: undefined`, so the patch clears one that was there).
+ */
+export function rulerFromPath(path: PathShape): RulerGeometry {
+  if (path.points.length <= 2) {
+    const first = path.points[0];
+    const last = path.points[path.points.length - 1];
+    return {x1: first.x, y1: first.y, x2: last.x, y2: last.y, path: undefined};
+  }
+  return withPath(path);
+}
+
+/** How near a segment's ends a new point may be put, as a part of the segment. */
+const PATH_ADD_MARGIN = 0.2;
+
+/**
+ * A ruler with one more point (the menu's Add Point): on the segment nearest
+ * (xPx, yPx), at the spot of it nearest there — kept clear of the segment's
+ * ends, where their handles are — so the ruler lies as it did until the new
+ * point is dragged. The same path when it has all the points it can.
+ */
+export function addPathPoint(
+  path: PathShape,
+  xPx: number,
+  yPx: number,
+  w: number,
+  h: number,
+): PathShape {
+  const pts = path.points;
+  if (pts.length >= PATH_MAX_POINTS) {
+    return path;
+  }
+  let seg = 0;
+  let nearest = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const d = segmentDistance(
+      xPx,
+      yPx,
+      pts[i - 1].x * w,
+      pts[i - 1].y * h,
+      pts[i].x * w,
+      pts[i].y * h,
+    );
+    if (d < nearest) {
+      nearest = d;
+      seg = i - 1;
+    }
+  }
+  const from = pts[seg];
+  const to = pts[seg + 1];
+  const dx = (to.x - from.x) * w;
+  const dy = (to.y - from.y) * h;
+  const len2 = dx * dx + dy * dy;
+  const along = len2 > 0 ? ((xPx - from.x * w) * dx + (yPx - from.y * h) * dy) / len2 : 0.5;
+  const t = Math.max(PATH_ADD_MARGIN, Math.min(1 - PATH_ADD_MARGIN, along));
+  const points = pts.slice();
+  points.splice(seg + 1, 0, {x: from.x + t * (to.x - from.x), y: from.y + t * (to.y - from.y)});
+  return {points, ...aspectOf(w, h)};
+}
+
+/**
+ * A ruler without the joint nearest (xPx, yPx) (the menu's Delete Point). Its
+ * two ends are not joints: the same path when it has none.
+ */
+export function removePathPoint(
+  path: PathShape,
+  xPx: number,
+  yPx: number,
+  w: number,
+  h: number,
+): PathShape {
+  const pts = path.points;
+  if (pts.length <= 2) {
+    return path;
+  }
+  let joint = 1;
+  let nearest = Infinity;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = Math.hypot(pts[i].x * w - xPx, pts[i].y * h - yPx);
+    if (d < nearest) {
+      nearest = d;
+      joint = i;
+    }
+  }
+  const points = pts.slice();
+  points.splice(joint, 1);
+  return {...path, points};
+}
+
+/** How far a mitred corner of a band may reach, in half widths, before it is cut short. */
+const PATH_MITRE_LIMIT = 2.5;
+
+/**
+ * The outline of a band `half` wide either side of a line of segments (px), as
+ * one closed polygon: up the left side, back down the right, the corners
+ * mitred (a sharp fold's corner cut short). Empty for less than a line.
+ */
+export function pathBandOutline(
+  line: readonly (readonly [number, number])[],
+  half: number,
+): [number, number][] {
+  // (Points on one spot have no direction between them: one of them.)
+  const pts: (readonly [number, number])[] = [];
+  for (const p of line) {
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 1e-6) {
+      pts.push(p);
+    }
+  }
+  if (pts.length < 2) {
+    return [];
+  }
+  // Each segment's unit normal, to its left on screen.
+  const normals: [number, number][] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const dx = pts[i][0] - pts[i - 1][0];
+    const dy = pts[i][1] - pts[i - 1][1];
+    const len = Math.hypot(dx, dy);
+    normals.push([dy / len, -dx / len]);
+  }
+  const left: [number, number][] = [];
+  const right: [number, number][] = [];
+  pts.forEach((p, i) => {
+    const before = normals[Math.max(0, i - 1)];
+    const after = normals[Math.min(normals.length - 1, i)];
+    let mx = before[0] + after[0];
+    let my = before[1] + after[1];
+    const ml = Math.hypot(mx, my);
+    let reach = half;
+    if (ml < 1e-6) {
+      // Folded straight back on itself: square off across the fold.
+      mx = before[0];
+      my = before[1];
+    } else {
+      mx /= ml;
+      my /= ml;
+      reach = half / Math.max(mx * after[0] + my * after[1], 1 / PATH_MITRE_LIMIT);
+    }
+    left.push([p[0] + mx * reach, p[1] + my * reach]);
+    right.push([p[0] - mx * reach, p[1] - my * reach]);
+  });
+  return [...left, ...right.reverse()];
+}
+
+/** Where a folded ruler's label goes (pathLabelSpot). */
+export interface PathLabelSpot {
+  /** The middle of the segment it lies along, px. */
+  x: number;
+  y: number;
+  /** How far the text is turned to lie along that segment, degrees clockwise on screen, in (−90, 90]: never upside down. */
+  angleDeg: number;
+  /** Which side of the band the block is on, in the turned text's own frame: −1 above it, 1 below. */
+  side: -1 | 1;
+}
+
+/**
+ * Where a folded ruler's label goes, for a line of segments in px: beside the
+ * middle of its LONGEST segment and turned to lie along it, as a straight
+ * ruler's label lies along the ruler — but always the right way up, and on the
+ * side of that segment the rest of the ruler is NOT on (outside the fold), so
+ * it neither floats off in the middle of nowhere nor sits on another segment.
+ * (A ruler with nothing to either side — its points in a line — has it above.)
+ * Null for less than a line.
+ */
+export function pathLabelSpot(line: readonly (readonly [number, number])[]): PathLabelSpot | null {
+  let seg = -1;
+  let longest = 0;
+  for (let i = 1; i < line.length; i++) {
+    const len = Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+    if (len > longest) {
+      longest = len;
+      seg = i - 1;
+    }
+  }
+  if (seg < 0) {
+    return null;
+  }
+  const a = line[seg];
+  const b = line[seg + 1];
+  const x = (a[0] + b[0]) / 2;
+  const y = (a[1] + b[1]) / 2;
+  let angleDeg = Math.atan2(b[1] - a[1], b[0] - a[0]) / DEG;
+  if (angleDeg > 90) {
+    angleDeg -= 180;
+  } else if (angleDeg <= -90) {
+    angleDeg += 180;
+  }
+  // "Above" in the turned text's frame, as a direction on screen.
+  const upX = Math.sin(angleDeg * DEG);
+  const upY = -Math.cos(angleDeg * DEG);
+  // Where the rest of the ruler is: the middle of its other points.
+  let cx = 0;
+  let cy = 0;
+  let n = 0;
+  line.forEach((p, i) => {
+    if (i !== seg && i !== seg + 1) {
+      cx += p[0];
+      cy += p[1];
+      n++;
+    }
+  });
+  const toward = n > 0 ? upX * (cx / n - x) + upY * (cy / n - y) : 0;
+  return {x, y, angleDeg, side: toward > 1e-6 ? 1 : -1};
+}
+
+/** A spot along a line of segments, and the unit normal of the segment it is on. */
+export interface PathMark {
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+}
+
+/**
+ * The spots that cut a line of segments (px) into `count` equal lengths — the
+ * `count` − 1 between its ends, where a ruler has its ticks and holes — each
+ * with the normal of its segment.
+ */
+export function pathMarks(line: readonly (readonly [number, number])[], count: number): PathMark[] {
+  const lengths: number[] = [];
+  let total = 0;
+  for (let i = 1; i < line.length; i++) {
+    const len = Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+    lengths.push(len);
+    total += len;
+  }
+  const out: PathMark[] = [];
+  if (!(total > 0) || count < 2) {
+    return out;
+  }
+  let seg = 0;
+  let before = 0;
+  for (let i = 1; i < count; i++) {
+    const target = (total * i) / count;
+    while (seg < lengths.length - 1 && before + lengths[seg] < target) {
+      before += lengths[seg];
+      seg++;
+    }
+    const len = lengths[seg];
+    if (!(len > 0)) {
+      continue;
+    }
+    const k = Math.max(0, Math.min(1, (target - before) / len));
+    const a = line[seg];
+    const b = line[seg + 1];
+    out.push({
+      x: a[0] + k * (b[0] - a[0]),
+      y: a[1] + k * (b[1] - a[1]),
+      nx: (b[1] - a[1]) / len,
+      ny: -(b[0] - a[0]) / len,
+    });
+  }
+  return out;
 }
 
 /* ---- heat flow regions ---- */
@@ -962,8 +1658,10 @@ export function flowArrowDrawing(arrow: FlowArrow, style: FlowArrowStyle): FlowA
  * The `pointCount` measure points of a line probe. A straight ruler's are
  * x1 + i·(x2 − x1)/n for i = 0..n−1 (Thermoruler.getX, and the chart's loop);
  * an arc's are the same i/n fractions of its sweep, so point i reads the angle
- * i·sweep/n from end A; a flow region's are its lattice, whatever the count
- * asked for (measurePointCount returns the lattice's own size).
+ * i·sweep/n from end A — with rings, the count is dealt to them (arcRingRuns)
+ * and each has those fractions; a folding ruler's are the i/n fractions of its
+ * length; a flow region's are its lattice, whatever the count asked for
+ * (measurePointCount returns the lattice's own size).
  */
 export function shapePoints(probe: RulerGeometry, pointCount: number): ShapePoint[] {
   if (probe.flow) {
@@ -973,11 +1671,22 @@ export function shapePoints(probe: RulerGeometry, pointCount: number): ShapePoin
   const out: ShapePoint[] = [];
   const n = Math.max(1, pointCount);
   if (probe.arc) {
-    const arc = probe.arc;
-    for (let i = 0; i < n; i++) {
-      out.push(arcPoint(arc, arc.start + (i * arc.sweep) / n));
-    }
+    // Ring by ring from the outermost, the same i/per fractions of the sweep on each.
+    const runs = arcRingRuns(probe.arc, n);
+    const per = runs[0].count;
+    runs.forEach((run, k) => {
+      const ring = arcRing(probe.arc!, k);
+      for (let i = 0; i < run.count; i++) {
+        out.push(arcPoint(ring, ring.start + (i * ring.sweep) / per));
+      }
+    });
     return out;
+  }
+  if (probe.path) {
+    return pathPointsAt(
+      probe.path,
+      Array.from({length: n}, (_, i) => i / n),
+    );
   }
   for (let i = 0; i < n; i++) {
     out.push({
@@ -996,13 +1705,33 @@ export function rulerCenter(probe: RulerGeometry): {x: number; y: number} {
   if (probe.flow) {
     return {x: probe.flow.cx, y: probe.flow.cy};
   }
+  if (probe.path) {
+    // The middle of its box: what movePath places.
+    const b = pathBounds(probe.path);
+    return {x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2};
+  }
   return {x: (probe.x1 + probe.x2) / 2, y: (probe.y1 + probe.y2) / 2};
+}
+
+/** How far (x, y) is from the segment a–b. */
+function segmentDistance(
+  x: number,
+  y: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / len2)) : 0;
+  return Math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay)));
 }
 
 /**
  * Whether a point of a w × h view (px) is on a line probe's BODY — what a
  * press selects and moves it by, besides its centre and its handles:
- *  - a thermoruler: its band, `bandPx` either side of the segment;
+ *  - a thermoruler: its band, `bandPx` either side of the segment — of every
+ *    segment, for a folded one;
  *  - a thermoprotractor: its fan — everything between its centre and its
  *    band's outer edge, within the angle it spans (the whole disc of a ring);
  *  - a heat flow arrow: its region.
@@ -1040,15 +1769,53 @@ export function onRulerBody(
     const angle = normDeg(Math.atan2(-dy / ryPx, dx / rxPx) / DEG - a.start);
     return angle <= a.sweep;
   }
-  // The distance to the segment A–B.
-  const ax = probe.x1 * w;
-  const ay = probe.y1 * h;
-  const bx = probe.x2 * w;
-  const by = probe.y2 * h;
-  const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
-  const t =
-    len2 > 0 ? Math.max(0, Math.min(1, ((xPx - ax) * (bx - ax) + (yPx - ay) * (by - ay)) / len2)) : 0;
-  return Math.hypot(xPx - (ax + t * (bx - ax)), yPx - (ay + t * (by - ay))) <= bandPx;
+  if (probe.path) {
+    const pts = probe.path.points;
+    for (let i = 1; i < pts.length; i++) {
+      if (
+        segmentDistance(xPx, yPx, pts[i - 1].x * w, pts[i - 1].y * h, pts[i].x * w, pts[i].y * h) <=
+        bandPx
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return (
+    segmentDistance(xPx, yPx, probe.x1 * w, probe.y1 * h, probe.x2 * w, probe.y2 * h) <= bandPx
+  );
+}
+
+/**
+ * What of a line probe's shape decides where its measure points are, as plain
+ * values for a cache key — beside its ends, which alone do not say. Nothing
+ * for a straight ruler, and nothing more than its six numbers for a protractor
+ * with one ring, so keys made before rings and paths still match.
+ */
+export function shapeKey(probe: RulerGeometry): (string | number)[] {
+  if (probe.arc) {
+    const a = probe.arc;
+    const rings = arcRings(a);
+    return [
+      'a',
+      a.cx,
+      a.cy,
+      a.rx,
+      a.ry,
+      a.start,
+      a.sweep,
+      ...(rings > 1 ? [rings, ...(customRadii(a) ?? [])] : []),
+    ];
+  }
+  if (probe.flow) {
+    const f = probe.flow;
+    const grid = flowGrid(f);
+    return ['f', f.cx, f.cy, f.rx, f.ry, flowKind(f), grid.cols, grid.rows];
+  }
+  if (probe.path) {
+    return ['p', pathAspect(probe.path), ...probe.path.points.flatMap(p => [p.x, p.y])];
+  }
+  return [];
 }
 
 /* ---- new probes ---- */
@@ -1071,7 +1838,11 @@ export function newArcAt(
   return withArc(moveArc(arc, xPx, yPx, w, h));
 }
 
-/** A new heat flow arrow centred at (xPx, yPx), nudged inside the view. */
+/**
+ * A new heat flow arrow centred at (xPx, yPx), nudged inside the view: a
+ * SQUARE region (user, 2026-12-01 — it was a circle; a shape saved without an
+ * outline is still an ellipse, so the ones already placed stay as they are).
+ */
 export function newFlowAt(
   xPx: number,
   yPx: number,
@@ -1080,7 +1851,7 @@ export function newFlowAt(
   radiusPx: number,
 ): RulerGeometry & {flow: FlowShape} {
   const r = Math.max(1, Math.min(radiusPx, 0.45 * w, 0.45 * h));
-  const flow: FlowShape = {cx: xPx / w, cy: yPx / h, rx: r / w, ry: r / h};
+  const flow: FlowShape = {cx: xPx / w, cy: yPx / h, rx: r / w, ry: r / h, kind: 'rect'};
   // (Its lattice from its size, and nothing kept that only says the default.)
   return withFlow(cleanFlow(fitFlowGrid(moveFlow(flow, xPx, yPx, w, h), w, h)) ?? flow);
 }

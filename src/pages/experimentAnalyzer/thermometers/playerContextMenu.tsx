@@ -3,10 +3,11 @@ import type { MenuProps } from 'antd';
 import { Checkbox, Input, Modal } from 'antd';
 import { ExperimentGraphOption, MeasuringAreaType, ProfileLine, Thermometer } from '../../../types';
 import useCommonStore, { FrameHideKind, lineHideKind } from '../../../stores/common';
-import { flowSubmenuItems, measuringAreaSubmenuItem } from './measuringAreaMenu';
+import { arcSubmenuItems, flowSubmenuItems, measuringAreaSubmenuItem } from './measuringAreaMenu';
 import { MENU_ICONS } from '../../../components/menuIcons';
-import { LINE_NOUN, flowOf, lineKind, lineLabel } from '../../../utils/lineProfile';
-import { setFlowOption } from '../profileLine/addShapedLine';
+import { LINE_NOUN, arcOf, flowOf, isRuler, lineKind, lineLabel, pathOf } from '../../../utils/lineProfile';
+import { PATH_MAX_POINTS } from '../../../measure/core/probeShapes';
+import { setArcRings, setFlowOption } from '../profileLine/addShapedLine';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
 // the keyboard-delete shortcut both go through these so deleting always asks first. Only one confirm
@@ -53,7 +54,8 @@ export const confirmDeleteProfileLine = (expId: string, id: string) => {
 };
 
 // The kinds on the frame — what the Clear submenu lists and the "Show all" checkbox hides: thermometers,
-// the three line tools and annotations — each with its plural and its icon.
+// the three line tools (a folded thermoruler is a thermoruler) and annotations — each with its plural and
+// its icon.
 const FRAME_KINDS: { kind: FrameHideKind; noun: string; icon: ReactNode }[] = [
   { kind: 'thermometers', noun: 'thermometers', icon: MENU_ICONS.thermometer },
   { kind: 'ruler', noun: 'thermorulers', icon: MENU_ICONS.line },
@@ -193,6 +195,9 @@ interface MenuArgs {
   // Add a thermoprotractor / a heat flow arrow where the menu was opened. Absent → not offered.
   onAddProtractor?: () => void;
   onAddHeatFlow?: () => void;
+  // A thermoruler's Add Point / Delete Point, where the menu was opened. Absent → not offered.
+  onAddRulerPoint?: (lineId: string) => void;
+  onDeleteRulerPoint?: (lineId: string) => void;
   // Whether to offer the "Add annotation" entry (the analyzer is a local sandbox, so always on).
   canAddAnnotation: boolean;
   onAdd: () => void;
@@ -244,6 +249,8 @@ export const buildPlayerContextMenu = ({
   onAddProfileLine,
   onAddProtractor,
   onAddHeatFlow,
+  onAddRulerPoint,
+  onDeleteRulerPoint,
   canAddAnnotation,
   onAdd,
   onAddAnnotation,
@@ -330,6 +337,9 @@ export const buildPlayerContextMenu = ({
     const index = (profileLines ?? []).findIndex((l) => l.id === selectedProfileLine.id);
     const currentLabel = lineLabel(selectedProfileLine, index);
     const flow = flowOf(selectedProfileLine);
+    const arc = arcOf(selectedProfileLine);
+    // A thermoruler's points: two when it is straight, more once it has been folded.
+    const rulerPoints = isRuler(selectedProfileLine) ? (pathOf(selectedProfileLine)?.points.length ?? 2) : 0;
     return [
       {
         key: 'renameLine',
@@ -342,6 +352,30 @@ export const buildPlayerContextMenu = ({
       },
       // A heat flow arrow's own submenus: its region's outline, and its arrows' style, density and size.
       ...(flow ? flowSubmenuItems(flow, (patch) => setFlowOption(expId, selectedProfileLine.id, patch)) : []),
+      // A thermoprotractor's: how many concentric arcs it reads.
+      ...(arc ? arcSubmenuItems(arc, (rings) => setArcRings(expId, selectedProfileLine.id, rings)) : []),
+      // A thermoruler's: fold it where the menu was opened, and take a joint out again — the only way
+      // its points come and go.
+      ...(rulerPoints >= 2 && rulerPoints < PATH_MAX_POINTS && onAddRulerPoint
+        ? [
+            {
+              key: 'addRulerPoint',
+              label: 'Add Point',
+              icon: MENU_ICONS.addPoint,
+              onClick: () => onAddRulerPoint(selectedProfileLine.id),
+            },
+          ]
+        : []),
+      ...(rulerPoints > 2 && onDeleteRulerPoint
+        ? [
+            {
+              key: 'deleteRulerPoint',
+              label: 'Delete Point',
+              icon: MENU_ICONS.deletePoint,
+              onClick: () => onDeleteRulerPoint(selectedProfileLine.id),
+            },
+          ]
+        : []),
       {
         key: 'deleteLine',
         label: 'Delete',

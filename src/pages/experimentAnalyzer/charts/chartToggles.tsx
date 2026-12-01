@@ -4,6 +4,7 @@ import YGraphSVG from '../../../assets/y_graph.svg?react';
 import RGraphSVG from '../../../assets/r_graph.svg?react';
 import HistGraphSVG from '../../../assets/hist_graph.svg?react';
 import AGraphSVG from '../../../assets/a_graph.svg?react';
+import RhoGraphSVG from '../../../assets/rho_graph.svg?react';
 import ColorGraphSVG from '../../../assets/color_graph.svg?react';
 import useCommonStore, { MAX_VISIBLE_CHARTS, chartsOnPlayer } from '../../../stores/common';
 import { ExperimentGraphOption } from '../../../types';
@@ -25,6 +26,7 @@ const CHIPS = [
   { option: ExperimentGraphOption.spaceY, Img: YGraphSVG, label: 'T(y)', sub: 'across height' },
   { option: ExperimentGraphOption.lineProfile, Img: RGraphSVG, label: 'T(r)', sub: 'along a thermoruler' },
   { option: ExperimentGraphOption.angleProfile, Img: AGraphSVG, label: 'T(θ)', sub: 'along a thermoprotractor' },
+  { option: ExperimentGraphOption.radialProfile, Img: RhoGraphSVG, label: 'T(ρ)', sub: 'across its rings' },
   { option: ExperimentGraphOption.histogram, Img: HistGraphSVG, label: 'N(T)', sub: 'distribution' },
   { option: ExperimentGraphOption.colorTemp, Img: ColorGraphSVG, label: 'Colour', sub: 'vs temperature' },
 ] as const;

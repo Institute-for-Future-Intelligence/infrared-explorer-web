@@ -1,6 +1,7 @@
 import { PointerEvent as ReactPointerEvent } from 'react';
 import {
   BAND_FILL,
+  BLOCK_CLEARANCE,
   EDGE_STROKE,
   END_HANDLE_R,
   HALF_WIDTH,
@@ -32,6 +33,15 @@ import {
   FlowArrow,
   FlowArrowStyle,
   FlowShape,
+  PathShape,
+  arcRing,
+  arcRingHandles,
+  arcRingScale,
+  arcRings,
+  pathBandOutline,
+  pathHandles,
+  pathLabelSpot,
+  pathMarks,
   flowArrowDrawing,
   flowArrowSize,
   flowArrowStyle,
@@ -44,7 +54,8 @@ import { DecodedFrame } from '../../../utils/thermalFrame';
 import { displayTemp, displayTempDelta, temperatureSymbol } from '../../../utils/helpers';
 import { TemperatureUnit } from '../../../types';
 
-// The two line probes whose measure points are not on a segment, drawn over the frame in the thermoruler's
+// The line probes whose measure points are not on one segment — the thermoprotractor, the heat flow arrow
+// and a thermoruler that has been folded — drawn over the frame in the thermoruler's
 // visual language (the translucent band with a white edge, ticks on both edges, a dark hole at every
 // measure point; see rulerStyle.ts) — the app's shapedRulers.tsx, as SVG. ProfileLineOverlay owns the
 // layer, the drags and the selection; these draw one marker each and say what was grabbed.
@@ -52,9 +63,23 @@ import { TemperatureUnit } from '../../../types';
 /**
  * What of a marker a press landed on: an arc's end A or B, one of a region's eight resize handles ('h0'…
  * 'h7', in the app's FLOW_HANDLES order: the corners — upper left, upper right, lower right, lower left —
- * then the sides — top, right, bottom, left), or its body.
+ * then the sides — top, right, bottom, left), one of a folded thermoruler's points ('v0'…, from A to B),
+ * one of a thermoprotractor's inner rings ('r1'…), or its body.
  */
-type GrabMode = 'A' | 'B' | 'line' | 'h0' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'h7';
+export type GrabMode =
+  | 'A'
+  | 'B'
+  | 'line'
+  | 'h0'
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'h4'
+  | 'h5'
+  | 'h6'
+  | 'h7'
+  | `v${number}`
+  | `r${number}`;
 
 interface MarkerProps {
   // The label: the user's name, or P{n} / H{n}.
@@ -86,6 +111,10 @@ const LABEL_GAP = 6;
 // circle is a little larger than the dot. And the cursor of each, in FLOW_HANDLES order.
 const AREA_HANDLE_R = 4;
 const AREA_HANDLE_HIT = 8;
+// The handle of a thermoprotractor's inner ring, and its grab circle — smaller than an end's, so on a
+// small ring the centre is still reached.
+const RING_HANDLE_R = 4;
+const RING_HANDLE_HIT = 9;
 const AREA_HANDLE_CURSOR = [
   'nwse-resize',
   'nesw-resize',
@@ -208,13 +237,16 @@ const arcStats = (frame: DecodedFrame | null, arc: ArcShape, unit: TemperatureUn
   let mx = -Infinity;
   let sum = 0;
   let cnt = 0;
-  for (const s of sampleArcProfile(frame.temps, frame.width, frame.height, arc, n)) {
-    const v = s.tempC;
-    if (!Number.isFinite(v) || v <= -273) continue;
-    if (v < mn) mn = v;
-    if (v > mx) mx = v;
-    sum += v;
-    cnt++;
+  // Every ring it has: the same number of readings on each, as its measure points are.
+  for (let ring = 0; ring < arcRings(arc); ring++) {
+    for (const s of sampleArcProfile(frame.temps, frame.width, frame.height, arcRing(arc, ring), n)) {
+      const v = s.tempC;
+      if (!Number.isFinite(v) || v <= -273) continue;
+      if (v < mn) mn = v;
+      if (v > mx) mx = v;
+      sum += v;
+      cnt++;
+    }
   }
   if (!cnt) return null;
   return `${displayTemp(mn, unit).toFixed(1)}-${displayTemp(mx, unit).toFixed(1)} ø${displayTemp(
@@ -285,6 +317,23 @@ export const ArcMarker = ({
     const [x, y] = at(arc.start + (arc.sweep * i) / points);
     holes += hole(x, y);
   }
+  // Its further rings, inside the band: a thin line each, with a hole at each of its measure points — as
+  // many as the band has, at the same angles (the app's arcRingRuns).
+  let rings = '';
+  for (let ring = 1; ring < arcRings(arc); ring++) {
+    const k = arcRingScale(arc, ring);
+    const ringAt = (deg: number): [number, number] => [
+      cx + rx * k * Math.cos(deg * RAD),
+      cy - ry * k * Math.sin(deg * RAD),
+    ];
+    rings += `${polyline(Array.from({ length: steps + 1 }, (_, i) => ringAt(arc.start + (arc.sweep * i) / steps)))}${
+      full ? ' Z' : ''
+    } `;
+    for (let i = 0; i < points; i++) {
+      const [x, y] = ringAt(arc.start + (arc.sweep * i) / points);
+      holes += hole(x, y);
+    }
+  }
 
   const endA = at(arc.start);
   const endB = at(arc.start + arc.sweep);
@@ -303,6 +352,7 @@ export const ArcMarker = ({
       <path d={band} fill={BAND_FILL} fillRule="evenodd" />
       <path d={band} fill="none" stroke={edge} strokeWidth={EDGE_STROKE} strokeLinejoin="miter" />
       <path d={ticks} fill="none" stroke="#fff" strokeWidth={HOLE_STROKE} />
+      {rings && <path d={rings} fill="none" stroke="rgba(255,255,255,0.85)" strokeWidth={HOLE_STROKE} />}
       <path d={holes} fill={HOLE_FILL} stroke="#fff" strokeWidth={HOLE_STROKE} />
       {/* The arms: from the centre to each end, so the angle the arc spans is seen, not just read. */}
       <path
@@ -359,6 +409,33 @@ export const ArcMarker = ({
         onPointerDown={(e) => onGrab(e, 'line')}
         onContextMenu={onMenu}
       />
+
+      {/* Each inner ring's own handle, half way along it, while selected: drag it to set that ring's radius
+          (between its neighbours). Over the centre's grab circle, which a small ring's handle is inside. */}
+      {selected &&
+        arcRingHandles(arc).map((handle, i) => (
+          <g key={`r${i + 1}`}>
+            <circle
+              cx={handle.fx * w}
+              cy={handle.fy * h}
+              r={RING_HANDLE_R}
+              fill="#fff"
+              stroke="rgba(0,0,0,0.45)"
+              strokeWidth={1}
+              style={{ pointerEvents: 'none' }}
+            />
+            <circle
+              className="profile-line-hit"
+              cx={handle.fx * w}
+              cy={handle.fy * h}
+              r={RING_HANDLE_HIT}
+              fill="transparent"
+              style={{ pointerEvents: 'all', cursor: 'grab' }}
+              onPointerDown={(e) => onGrab(e, `r${i + 1}`)}
+              onContextMenu={onMenu}
+            />
+          </g>
+        ))}
 
       {(['A', 'B'] as const).map((end) => {
         const [x, y] = end === 'A' ? endA : endB;
@@ -578,6 +655,156 @@ export const FlowMarker = ({
             </g>
           );
         })}
+    </g>
+  );
+};
+
+/**
+ * A thermoruler that has been folded: the ruler's band, edge, ticks and holes along every one of its
+ * segments, mitred at the joints, with the label and the live min-max ø mean beside the middle of its longest
+ * segment — turned to lie along it, the right way up, outside the fold (the app's pathLabelSpot), as a
+ * straight ruler's label sits by the ruler. Grabbed by its
+ * band (moves it), or — while it is SELECTED, the thermometer's rule — by the dot on one of its points
+ * (moves that point). Points are added and taken out from its right-click menu (Add Point / Delete
+ * Point), never by a drag.
+ */
+export const PathMarker = ({
+  path,
+  name,
+  color,
+  selected,
+  hovered,
+  w,
+  h,
+  stats,
+  probe,
+  onGrab,
+  onMenu,
+  onEnter,
+  onLeave,
+}: Omit<MarkerProps, 'frame' | 'unit'> & {
+  path: PathShape;
+  // The live readout (the overlay's own, as for a straight thermoruler).
+  stats: string | null;
+  // Where the T(r) chart's hover is along it, in px — the probe dot; null when nothing is hovered.
+  probe: { x: number; y: number } | null;
+}) => {
+  const line = path.points.map((p) => [p.x * w, p.y * h] as [number, number]);
+  const outline = pathBandOutline(line, HALF_WIDTH);
+  if (outline.length < 4) return null;
+  const band = `${polyline(outline)} Z`;
+  let length = 0;
+  for (let i = 1; i < line.length; i++) length += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+  // Measure points: one every MEASURE_SPACING of length, as on the straight thermoruler.
+  let ticks = '';
+  let holes = '';
+  pathMarks(line, Math.round(length / MEASURE_SPACING)).forEach((m, i) => {
+    const tick = (i + 1) % 5 === 0 ? MAJOR_TICK : MINOR_TICK;
+    for (const side of [-1, 1]) {
+      const ex = m.x + side * m.nx * HALF_WIDTH;
+      const ey = m.y + side * m.ny * HALF_WIDTH;
+      ticks += `M${f(ex)},${f(ey)} L${f(ex - side * m.nx * tick)},${f(ey - side * m.ny * tick)} `;
+    }
+    holes += hole(m.x, m.y);
+  });
+  // The label block in the turned frame, about that segment's middle: its near edge — the pill's top when
+  // it is below the band, the readout's bottom (the pill's, without one) when it is above — just clear of
+  // the band's edge, as the straight ruler's is.
+  const spot = pathLabelSpot(line);
+  const clear = HALF_WIDTH + EDGE_STROKE / 2 + BLOCK_CLEARANCE;
+  const blockH = stats ? PILL_H / 2 + LINE_H + STATS_GAP + LINE_H / 2 + STATS_PAD : PILL_H;
+  const labelTop = spot && spot.side > 0 ? clear : -clear - blockH;
+  const edge = selected ? SELECTED : hovered ? HOVERED : '#fff';
+  // A before the first point and B past the last, each on its own segment's line.
+  const ends: ['A' | 'B', [number, number], [number, number]][] = [
+    ['A', line[0], line[1]],
+    ['B', line[line.length - 1], line[line.length - 2]],
+  ];
+  const handles = selected ? pathHandles(path) : [];
+
+  return (
+    <g onPointerEnter={onEnter} onPointerLeave={onLeave}>
+      <path d={band} fill={BAND_FILL} />
+      <path d={band} fill="none" stroke={edge} strokeWidth={EDGE_STROKE} strokeLinejoin="miter" />
+      <path d={ticks} fill="none" stroke="#fff" strokeWidth={HOLE_STROKE} />
+      <path d={holes} fill={HOLE_FILL} stroke="#fff" strokeWidth={HOLE_STROKE} />
+
+      {/* Wide transparent hit stroke along every segment for grabbing the body (move) + right-click. */}
+      <path
+        className="profile-line-hit"
+        d={polyline(line)}
+        fill="none"
+        stroke="transparent"
+        strokeWidth={Math.max(24, 2 * HALF_WIDTH)}
+        strokeLinejoin="round"
+        style={{ pointerEvents: 'stroke', cursor: 'move' }}
+        onPointerDown={(e) => onGrab(e, 'line')}
+        onContextMenu={onMenu}
+      />
+
+      {spot && (
+        <g transform={`translate(${f(spot.x)},${f(spot.y)}) rotate(${f(spot.angleDeg)})`}>
+          <LabelBlock
+            x={0}
+            y={labelTop}
+            label={name}
+            stats={stats}
+            color={color}
+            selected={selected}
+            onGrab={onGrab}
+            onMenu={onMenu}
+          />
+        </g>
+      )}
+
+      {ends.map(([end, at, inner]) => {
+        const dx = at[0] - inner[0];
+        const dy = at[1] - inner[1];
+        const len = Math.hypot(dx, dy) || 1;
+        return (
+          <text
+            key={end}
+            x={at[0] + (dx / len) * (END_HANDLE_R + 8)}
+            y={at[1] + (dy / len) * (END_HANDLE_R + 8)}
+            dominantBaseline="central"
+            textAnchor="middle"
+            fontSize={10}
+            fontWeight={700}
+            fill="#fff"
+            stroke="rgba(0,0,0,0.75)"
+            strokeWidth={2.4}
+            style={endLetterStyle}
+          >
+            {end}
+          </text>
+        );
+      })}
+
+      {/* A handle on each of its points, live only while selected. */}
+      {handles.map((handle, i) => (
+        <g key={`v${i}`}>
+          <HandleDot x={handle.fx * w} y={handle.fy * h} />
+          <circle
+            className="profile-line-hit"
+            cx={handle.fx * w}
+            cy={handle.fy * h}
+            r={HIT_R}
+            fill="transparent"
+            style={{ pointerEvents: 'all', cursor: 'grab' }}
+            onPointerDown={(e) => onGrab(e, `v${i}`)}
+            onContextMenu={onMenu}
+          />
+        </g>
+      ))}
+
+      {/* Probe dot tracking the T(r) chart hover, as on the straight thermoruler. */}
+      {probe && (
+        <g style={{ pointerEvents: 'none' }}>
+          <circle cx={probe.x} cy={probe.y} r={4.5} fill="#fff" stroke="rgba(0,0,0,0.7)" strokeWidth={3.5} />
+          <circle cx={probe.x} cy={probe.y} r={4.5} fill="#fff" stroke={color} strokeWidth={2} />
+          <circle cx={probe.x} cy={probe.y} r={2} fill={color} />
+        </g>
+      )}
     </g>
   );
 };

@@ -21,15 +21,26 @@ import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils
 import { getDecodedFrame } from '../../../utils/thermalFrame';
 import {
   arcOf,
+  isRuler,
   lineKind,
   lineLabel,
+  pathOf,
+  sampleArcProfile,
   sampleLineProfile,
   profileColor,
   linearFit,
   linePixelLength,
   LinearFit,
 } from '../../../utils/lineProfile';
-import { arcAxisMaxDeg, arcPoint } from '../../../measure/core/probeShapes';
+import {
+  ArcShape,
+  arcAxisMaxDeg,
+  arcPoint,
+  arcRing,
+  arcRingScale,
+  arcRings,
+  shapeKey,
+} from '../../../measure/core/probeShapes';
 import ChartMenu, { ChartPlaceholder } from './chartMenu';
 import { useEmphasizedProfileLines } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
@@ -78,13 +89,17 @@ const angleTicks = (max: number): number[] => {
 // (position 0→1), regardless of each line's on-image length.
 const SAMPLES = 120;
 
+// Which lines the chart plots, and against what: 'ruler' is T(r), the thermorulers — straight and folded —
+// against the position along them; 'arc' is T(θ), the thermoprotractors against the angle along their arc
+// from end A, one curve for each ring; 'radial' is T(ρ), each ring's mean against its radius, for the
+// protractors with more than one.
+type PlotKind = 'ruler' | 'arc' | 'radial';
+
 interface Props {
   expId: string;
-  // Which lines it plots, and against what: 'ruler' (the default) is T(r), the straight thermorulers
-  // against the position along them; 'arc' is T(θ), the thermoprotractors against the angle along their
-  // arc from end A. The same chart otherwise — colours, emphasis, Traces, the menu — except the gradient
-  // tool, which is a slope along a length and stays with T(r).
-  kind?: 'ruler' | 'arc';
+  // 'ruler' unless given (see PlotKind). The same chart whichever — colours, emphasis, Traces, the menu —
+  // except the gradient tool, which is a slope along a length and stays with T(r).
+  kind?: PlotKind;
   // The displayed frame's decoded-thermal buffer (the players pass the current frame; undefined until it
   // lands for a recording). The profiles are resampled from this each render, so the curves track playback.
   buffer: ArrayBuffer | undefined;
@@ -97,63 +112,116 @@ interface Props {
 }
 
 const seriesKey = (line: ProfileLine) => `t_${line.id}`;
-// Column of one sampled frame's curve for a line (the Traces), beside the current frame's seriesKey column.
-const traceKey = (frame: number, line: ProfileLine) => `tr_${frame}_${line.id}`;
+// Column of one sampled frame's curve (the Traces), beside the current frame's own column (its key).
+const traceKey = (frame: number, curveKey: string) => `tr_${frame}_${curveKey}`;
+
+// One curve of the chart: a line — or, for a thermoprotractor with rings on T(θ), one ring of it.
+interface Curve {
+  line: ProfileLine;
+  // Which of a thermoprotractor's rings on T(θ) (0 = its own arc, the outermost); 0 for everything else.
+  ring: number;
+  // Its column in the rows, and its name in the legend, the tooltip and the CSV.
+  key: string;
+  name: string;
+  // Every ring of a protractor has the line's colour; the inner ones a dash of their own.
+  dash?: string;
+}
+const RING_DASH: (string | undefined)[] = [undefined, '7 3', '2 3', '9 3 2 3', '1 4'];
+
+type Frame = { temps: Float32Array; width: number; height: number };
+
+// How many readings a ring's mean is taken over (T(ρ)): about one per frame pixel of a half circle that
+// fills the frame.
+const RING_SAMPLES = 120;
+// The mean temperature along one ring (°C); NaN when none of it has a reading.
+const ringMean = (frame: Frame, ring: ArcShape): number => {
+  let sum = 0;
+  let n = 0;
+  for (const s of sampleArcProfile(frame.temps, frame.width, frame.height, ring, RING_SAMPLES)) {
+    if (Number.isFinite(s.tempC) && s.tempC > -273) {
+      sum += s.tempC;
+      n++;
+    }
+  }
+  return n ? sum / n : NaN;
+};
+
+// A ring's radius as T(ρ) places it, as a part of its protractor's own: a few decimals, so two protractors'
+// rings at the same part share a row.
+const ringRadius = (arc: ArcShape, ring: number) => Math.round(arcRingScale(arc, ring) * 1e6) / 1e6;
 
 /**
- * One line's readings for a decoded frame at the chart's SAMPLES shared X positions, in the display unit.
- * A thermoruler's are evenly spaced from A to B. A thermoprotractor's X is the angle from its end A, on an
- * axis that runs to `axisMax` degrees (the widest arc drawn, rounded up): a narrower arc has readings up
- * to its own sweep and NaN beyond, so its curve simply ends there.
+ * The chart's shared X positions. T(r): SAMPLES fractions of each ruler's length, A to B. T(θ): SAMPLES
+ * angles from end A up to `xMax` degrees (the widest arc drawn, rounded up). T(ρ): the radii of the rings
+ * there are, from the centre outward.
  */
-const sampleSeries = (
-  frame: { temps: Float32Array; width: number; height: number },
-  line: ProfileLine,
+const positionsOf = (kind: PlotKind, lines: ProfileLine[], xMax: number): number[] => {
+  if (kind !== 'radial') return Array.from({ length: SAMPLES }, (_, i) => (xMax * i) / (SAMPLES - 1));
+  const radii = new Set<number>();
+  lines.forEach((line) => {
+    const arc = arcOf(line);
+    if (arc) for (let ring = 0; ring < arcRings(arc); ring++) radii.add(ringRadius(arc, ring));
+  });
+  return [...radii].sort((a, b) => a - b);
+};
+
+/**
+ * One curve's readings for a decoded frame at the chart's positions, in the display unit. A thermoruler's
+ * are evenly spaced from A to B (along every segment of a folded one). A ring's are at the angles from
+ * its end A: a narrower arc than the axis has readings up to its own sweep and NaN beyond, so its curve
+ * simply ends there. On T(ρ) a protractor has its rings' means, each at its ring's radius, and NaN at the
+ * radii that are only another protractor's.
+ */
+const sampleCurve = (
+  frame: Frame,
+  curve: Curve,
   unit: Parameters<typeof displayTemp>[1],
-  axisMax: number,
+  kind: PlotKind,
+  positions: number[],
 ): number[] => {
-  const arc = arcOf(line);
+  const arc = arcOf(curve.line);
+  if (kind === 'radial') {
+    return positions.map((radius) => {
+      for (let ring = 0; arc && ring < arcRings(arc); ring++) {
+        if (ringRadius(arc, ring) === radius) return displayTemp(ringMean(frame, arcRing(arc, ring)), unit);
+      }
+      return NaN;
+    });
+  }
   if (!arc) {
-    return sampleLineProfile(frame.temps, frame.width, frame.height, line, SAMPLES).map((s) =>
+    return sampleLineProfile(frame.temps, frame.width, frame.height, curve.line, positions.length).map((s) =>
       displayTemp(s.tempC, unit),
     );
   }
-  const out: number[] = new Array(SAMPLES);
-  for (let i = 0; i < SAMPLES; i++) {
-    const angle = (axisMax * i) / (SAMPLES - 1);
-    if (angle > arc.sweep + 1e-6) {
-      out[i] = NaN;
-      continue;
-    }
-    const p = arcPoint(arc, arc.start + angle);
+  const ring = arcRing(arc, curve.ring);
+  return positions.map((angle) => {
+    if (angle > ring.sweep + 1e-6) return NaN;
+    const p = arcPoint(ring, ring.start + angle);
     const px = Math.min(frame.width - 1, Math.max(0, Math.floor(p.fx * frame.width)));
     const py = Math.min(frame.height - 1, Math.max(0, Math.floor(p.fy * frame.height)));
-    out[i] = displayTemp(frame.temps[py * frame.width + px], unit);
-  }
-  return out;
+    return displayTemp(frame.temps[py * frame.width + px], unit);
+  });
 };
 
-// Sample every line at the shared SAMPLES positions and zip into rows { pos, t_<id>: temp, ... }. `xMax`
-// is the far end of the X axis: 1 for T(r) (a position), the axis's degrees for T(θ). A reading that isn't
-// there (past a protractor's own sweep) is left out of its row, which breaks the curve rather than
-// dropping it to nothing.
+// Sample every curve at the shared positions and zip into rows { pos, <curve key>: temp, ... }. A reading
+// that isn't there (past a protractor's own sweep; a radius it has no ring at) is left out of its row,
+// which breaks the curve rather than dropping it to nothing.
 const buildRows = (
   buffer: ArrayBuffer,
-  lines: ProfileLine[],
+  curves: Curve[],
   unit: Parameters<typeof displayTemp>[1],
-  xMax: number,
+  kind: PlotKind,
+  positions: number[],
 ): Record<string, number>[] => {
   const frame = getDecodedFrame(buffer);
-  const perLine = lines.map((line) => sampleSeries(frame, line, unit, xMax));
-  const rows: Record<string, number>[] = [];
-  for (let i = 0; i < SAMPLES; i++) {
-    const row: Record<string, number> = { pos: (xMax * i) / (SAMPLES - 1) };
-    lines.forEach((line, j) => {
-      if (Number.isFinite(perLine[j][i])) row[seriesKey(line)] = perLine[j][i];
+  const perCurve = curves.map((curve) => sampleCurve(frame, curve, unit, kind, positions));
+  return positions.map((pos, i) => {
+    const row: Record<string, number> = { pos };
+    curves.forEach((curve, j) => {
+      if (Number.isFinite(perCurve[j][i])) row[curve.key] = perCurve[j][i];
     });
-    rows.push(row);
-  }
-  return rows;
+    return row;
+  });
 };
 
 const ProfileTooltip = ({
@@ -161,14 +229,14 @@ const ProfileTooltip = ({
   payload,
   label,
   unit,
-  angle,
+  kind,
 }: {
   active?: boolean;
   payload?: { name: string; value: number; color: string; type?: string }[];
   label?: number;
   unit: string;
-  // The X axis is an angle in degrees (T(θ)), not a position 0→1.
-  angle: boolean;
+  // What the X axis is: a position 0→1 (T(r)), an angle in degrees (T(θ)) or a ring's radius (T(ρ)).
+  kind: PlotKind;
 }) => {
   // The Traces' curves are marked tooltipType="none", but recharts hands a custom tooltip every series
   // regardless (only its default tooltip drops them) — so they're dropped here, else each sampled frame of
@@ -186,7 +254,11 @@ const ProfileTooltip = ({
       }}
     >
       <div style={{ fontWeight: 600, marginBottom: 2 }}>
-        {angle ? `Angle: ${(label ?? 0).toFixed(1)}°` : `Position: ${(label ?? 0).toFixed(3)}`}
+        {kind === 'arc'
+          ? `Angle: ${(label ?? 0).toFixed(1)}°`
+          : kind === 'radial'
+            ? `Radius: ${(label ?? 0).toFixed(2)} of the arc's`
+            : `Position: ${(label ?? 0).toFixed(3)}`}
       </div>
       {shown.map((p) => (
         <div key={p.name} style={{ color: p.color }}>{`${p.name}: ${p.value?.toFixed(2)}${unit}`}</div>
@@ -202,16 +274,25 @@ const ProfileTooltip = ({
  * above the charts (ProfileLineManager). CSV / PNG export via the shared ChartMenu.
  *
  * With kind 'arc' it is T(θ): the thermoprotractors instead, X = the angle along the arc from end A in
- * degrees (see Props.kind).
+ * degrees, a curve for each of its rings; with kind 'radial', T(ρ): each ring's mean against its radius
+ * (see PlotKind).
  */
 const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false }: Props) => {
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
   const allLines = useCommonStore((state) => state.experimentMap.get(expId)?.profileLines) ?? [];
   const angle = kind === 'arc';
-  const option = angle ? ExperimentGraphOption.angleProfile : ExperimentGraphOption.lineProfile;
-  // This chart's lines; a heat flow arrow's lattice is not a profile and is on neither chart. A line keeps
-  // the colour and the number of its place among ALL the lines, as on the frame.
-  const lines = allLines.filter((l) => lineKind(l) === kind);
+  const radial = kind === 'radial';
+  const option = angle
+    ? ExperimentGraphOption.angleProfile
+    : radial
+      ? ExperimentGraphOption.radialProfile
+      : ExperimentGraphOption.lineProfile;
+  // This chart's lines: the thermorulers (straight and folded), the thermoprotractors, or the ones of
+  // those with more than one ring. A heat flow arrow's lattice is not a profile and is on none. A line
+  // keeps the colour and the number of its place among ALL the lines, as on the frame.
+  const lines = allLines.filter((l) =>
+    kind === 'ruler' ? isRuler(l) : lineKind(l) === 'arc' && (!radial || arcRings(arcOf(l)) > 1),
+  );
   const colorOf = (line: ProfileLine) => profileColor(allLines.indexOf(line));
   // The far end of the X axis: a position runs 0→1; an angle to the widest sweep drawn, rounded up to a
   // quarter turn (the app's axis).
@@ -228,10 +309,10 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
     (state) => state.experimentMap.get(expId)?.chartSettings?.profile ?? DEFAULT_PROFILE_CHART_SETTINGS,
   );
   const storeHoveredProfilePos = useCommonStore((state) => state.setHoveredProfilePos);
-  // The dot a hover puts on the frame is a position along a straight thermoruler: T(θ) leaves it alone.
+  // The dot a hover puts on the frame is a position along a thermoruler: T(θ) and T(ρ) leave it alone.
   const setHoveredProfilePos = useMemo(
-    () => (angle ? (_pos: number | null) => undefined : storeHoveredProfilePos),
-    [angle, storeHoveredProfilePos],
+    () => (kind !== 'ruler' ? (_pos: number | null) => undefined : storeHoveredProfilePos),
+    [kind, storeHoveredProfilePos],
   );
   // Drop the probe marker if this chart unmounts (e.g. a tab switch) while the pointer is still over it,
   // so it doesn't linger on the image.
@@ -248,11 +329,11 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   // are transient store state (cleared on leave); the calibrated length lives on the line. Arming it just
   // draws the fitted lines, wherever the chart is; the readout strip needs room, so it shows only on the
   // maximized chart or the grid's only chart — never in a shared grid cell or on the player.
-  const gradientMode = useCommonStore((state) => state.profileGradientMode) && !angle;
+  const gradientMode = useCommonStore((state) => state.profileGradientMode) && kind === 'ruler';
   const showGradientDetails = !overlay.active && (maximized || alone);
   const setGradientMode = useCommonStore((state) => state.setProfileGradientMode);
   const storeGradientRange = useCommonStore((state) => state.profileGradientRange);
-  const gradientRange = angle ? null : storeGradientRange;
+  const gradientRange = kind !== 'ruler' ? null : storeGradientRange;
   const setGradientRange = useCommonStore((state) => state.setProfileGradientRange);
   const updateProfileLine = useCommonStore((state) => state.updateProfileLine);
   // Position where the current drag-select started (null when not dragging); a ref so a drag doesn't re-render.
@@ -260,21 +341,42 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
 
   const unit = temperatureSymbol(temperatureUnit);
   // Keyed on geometry + id + order so the memos recompute on a drag / add / delete but not on playback alone.
+  // (The app's shapeKey: an arc's six numbers and its rings, every point of a folded ruler.)
   const linesKey = lines
     .map((l) => {
-      const arc = arcOf(l);
-      const shape = arc ? `,${arc.cx},${arc.cy},${arc.rx},${arc.ry},${arc.start},${arc.sweep}` : '';
-      return `${l.id}:${allLines.indexOf(l)}:${l.x1},${l.y1},${l.x2},${l.y2}${shape}`;
+      const shape = shapeKey({
+        x1: l.x1,
+        y1: l.y1,
+        x2: l.x2,
+        y2: l.y2,
+        arc: arcOf(l) ?? undefined,
+        path: pathOf(l) ?? undefined,
+      });
+      return `${l.id}:${allLines.indexOf(l)}:${l.x1},${l.y1},${l.x2},${l.y2},${shape.join(',')}`;
     })
     .join('|');
   // Series label: the user-given name, else the positional default "R1" / "P2", … (matches the overlay).
   const nameFor = (line: ProfileLine) => lineLabel(line, allLines.indexOf(line));
+  // The curves: one a line — but on T(θ) one for each ring of a protractor that has several, named by the
+  // ring's radius as a part of the protractor's own ("P1 67%").
+  const curves: Curve[] = lines.flatMap((line) => {
+    const arc = angle ? arcOf(line) : null;
+    const rings = arc ? arcRings(arc) : 1;
+    return Array.from({ length: rings }, (_, ring) => ({
+      line,
+      ring,
+      key: ring === 0 ? seriesKey(line) : `${seriesKey(line)}_r${ring}`,
+      name: arc && rings > 1 ? `${nameFor(line)} ${Math.round(arcRingScale(arc, ring) * 100)}%` : nameFor(line),
+      dash: RING_DASH[ring],
+    }));
+  });
+  const positions = positionsOf(kind, lines, xMax);
 
   // Current-frame curves (one row set, one column per line).
   const data = useMemo(() => {
     if (!buffer || lines.length === 0) return [];
     try {
-      return buildRows(buffer, lines, temperatureUnit, xMax);
+      return buildRows(buffer, curves, temperatureUnit, kind, positions);
     } catch (e) {
       console.error('failed to sample line profiles', e);
       return [];
@@ -324,8 +426,8 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
       try {
         const frame = getDecodedFrame(buf);
         frames.push(
-          lines.map((line) =>
-            sampleSeries(frame, line, temperatureUnit, xMax).map((t) => {
+          curves.map((curve) =>
+            sampleCurve(frame, curve, temperatureUnit, kind, positions).map((t) => {
               if (t < min) min = t;
               if (t > max) max = t;
               return t;
@@ -347,9 +449,9 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
     if (!traces || !sampled || data.length === 0) return data;
     return data.map((r, i) => {
       const row: Record<string, number> = { ...r };
-      sampled.frames.forEach((perLine, k) => {
-        lines.forEach((line, j) => {
-          if (Number.isFinite(perLine[j][i])) row[traceKey(k, line)] = perLine[j][i];
+      sampled.frames.forEach((perCurve, k) => {
+        curves.forEach((curve, j) => {
+          if (Number.isFinite(perCurve[j][i])) row[traceKey(k, curve.key)] = perCurve[j][i];
         });
       });
       return row;
@@ -370,17 +472,28 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   }
 
   // Y range from the current frame's data when the fixed clip range isn't ready.
-  const frameValues = data.flatMap((r) => lines.map((l) => r[seriesKey(l)]).filter((v) => Number.isFinite(v)));
+  const frameValues = data.flatMap((r) => curves.map((c) => r[c.key]).filter((v) => Number.isFinite(v)));
   const [yMin, yMax] = clipRange ?? [Math.min(...frameValues), Math.max(...frameValues)];
   const yAxis = noLines ? undefined : niceTemperatureAxis(yMin, yMax);
 
   const exportCSV = () =>
     downloadCSV(
-      timestampedName(angle ? 'temperature-thermoprotractor' : 'temperature-thermoruler', 'csv'),
+      timestampedName(
+        angle
+          ? 'temperature-thermoprotractor'
+          : radial
+            ? 'temperature-thermoprotractor-rings'
+            : 'temperature-thermoruler',
+        'csv',
+      ),
       data.map((r) => {
-        const row: Record<string, number> = angle ? { 'angle (deg)': r.pos } : { position: r.pos };
-        lines.forEach((line) => {
-          row[`${nameFor(line)} (${unit})`] = r[seriesKey(line)];
+        const row: Record<string, number> = angle
+          ? { 'angle (deg)': r.pos }
+          : radial
+            ? { 'radius (of the arc)': r.pos }
+            : { position: r.pos };
+        curves.forEach((curve) => {
+          row[`${curve.name} (${unit})`] = r[curve.key];
         });
         return row;
       }),
@@ -503,13 +616,16 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
             ? undefined
             : () =>
                 containerRef.current &&
-                exportElementToPNG(containerRef.current, timestampedName(angle ? 'angleprofile' : 'lineprofile', 'png'))
+                exportElementToPNG(
+                  containerRef.current,
+                  timestampedName(angle ? 'angleprofile' : radial ? 'radialprofile' : 'lineprofile', 'png'),
+                )
         }
         onExportCSV={noLines ? undefined : exportCSV}
         maximized={maximized}
         onToggleMaximize={toggleMaximize}
         gradientActive={gradientMode}
-        onToggleGradient={noLines || angle ? undefined : () => setGradientMode(!gradientMode)}
+        onToggleGradient={noLines || kind !== 'ruler' ? undefined : () => setGradientMode(!gradientMode)}
         tracesActive={traces}
         onToggleTraces={noLines ? undefined : () => patch({ traces: !traces })}
         overlay={overlay}
@@ -527,7 +643,9 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
         <ChartEmptyHint>
           {angle
             ? 'Add a thermoprotractor from the toolbar to plot temperature along its arc.'
-            : 'Add a thermoruler from the toolbar to plot temperature along it.'}
+            : radial
+              ? 'Give a thermoprotractor two or more rings (right-click it, Rings) to plot each ring’s mean against its radius.'
+              : 'Add a thermoruler from the toolbar to plot temperature along it.'}
         </ChartEmptyHint>
       )}
 
@@ -596,11 +714,19 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
               allowDataOverflow
               // An angle is read in whole steps of 30° (45° once the axis passes a half turn), as on the app.
               ticks={angle ? angleTicks(xMax) : undefined}
-              tickFormatter={(v: number) => (angle ? `${Math.round(v)}°` : v.toFixed(1))}
+              // (T(ρ)'s outermost ring is at 1, the axis's end: room for its dot.)
+              padding={radial ? { left: 0, right: 12 } : undefined}
+              tickFormatter={(v: number) => (angle ? `${Math.round(v)}°` : radial ? v.toFixed(2) : v.toFixed(1))}
               {...chrome.axis}
             >
               <Label
-                value={angle ? 'Angle along thermoprotractor (A→B)' : 'Position along thermoruler (A→B)'}
+                value={
+                  angle
+                    ? 'Angle along thermoprotractor (A→B)'
+                    : radial
+                      ? 'Radius of thermoprotractor ring (centre→arc)'
+                      : 'Position along thermoruler (A→B)'
+                }
                 offset={-5}
                 position="bottom"
                 {...chrome.text}
@@ -617,21 +743,24 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
             >
               <Label content={renderYAxisTitle(`T (${unit})`, chrome.text)} />
             </YAxis>
-            <Tooltip content={<ProfileTooltip unit={unit} angle={angle} />} />
-            {lines.length > 1 && <Legend verticalAlign="top" height={24} />}
+            <Tooltip content={<ProfileTooltip unit={unit} kind={kind} />} />
+            {curves.length > 1 && <Legend verticalAlign="top" height={24} />}
             {/* Traces: every sampled frame's curve, faint, behind the current frame's (the app's playback
                 Traces). Inert for the legend, the tooltip and hover; they fade with their line's emphasis. */}
             {traces &&
               sampled &&
               Array.from(sampled.frames.keys(), (k) =>
-                lines.map((line) => (
+                curves.map((curve) => (
                   <Line
-                    key={traceKey(k, line)}
-                    type="monotone"
-                    dataKey={traceKey(k, line)}
-                    stroke={colorOf(line)}
+                    key={traceKey(k, curve.key)}
+                    type={radial ? 'linear' : 'monotone'}
+                    dataKey={traceKey(k, curve.key)}
+                    stroke={colorOf(curve.line)}
                     strokeWidth={1}
-                    strokeOpacity={emphasis != null && !emphasis.has(line.id) ? 0.06 : 0.3}
+                    strokeDasharray={curve.dash}
+                    strokeOpacity={emphasis != null && !emphasis.has(curve.line.id) ? 0.06 : 0.3}
+                    // (T(ρ): a protractor has a point only at its own rings' radii.)
+                    connectNulls={radial}
                     dot={false}
                     activeDot={false}
                     legendType="none"
@@ -640,19 +769,22 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                   />
                 )),
               )}
-            {lines.map((line) => {
-              const emphasized = emphasis?.has(line.id) ?? false;
+            {curves.map((curve) => {
+              const emphasized = emphasis?.has(curve.line.id) ?? false;
               const opacity = emphasis != null && !emphasized ? 0.2 : 1;
               return (
                 <Line
-                  key={line.id}
-                  type="monotone"
-                  dataKey={seriesKey(line)}
-                  name={nameFor(line)}
-                  stroke={colorOf(line)}
+                  key={curve.key}
+                  // T(ρ) is a few rings' means: straight between them, a dot on each.
+                  type={radial ? 'linear' : 'monotone'}
+                  dataKey={curve.key}
+                  name={curve.name}
+                  stroke={colorOf(curve.line)}
                   strokeWidth={emphasized ? lineWidth + 1 : lineWidth}
+                  strokeDasharray={curve.dash}
                   strokeOpacity={opacity}
-                  dot={false}
+                  connectNulls={radial}
+                  dot={radial ? { r: 3, fill: colorOf(curve.line), strokeWidth: 0 } : false}
                   isAnimationActive={false}
                 />
               );

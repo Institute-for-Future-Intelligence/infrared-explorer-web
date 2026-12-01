@@ -78,6 +78,8 @@ const PlayerChartOverlay = ({
         return <TempHistogram expId={expId} buffer={buffer} thermalData={thermalData} />;
       case ExperimentGraphOption.angleProfile:
         return <ProfilePlot kind="arc" expId={expId} buffer={buffer} thermalData={thermalData} />;
+      case ExperimentGraphOption.radialProfile:
+        return <ProfilePlot kind="radial" expId={expId} buffer={buffer} thermalData={thermalData} />;
       case ExperimentGraphOption.colorTemp:
         return (
           <ColorTempPlot

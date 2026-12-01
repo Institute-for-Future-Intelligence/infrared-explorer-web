@@ -27,7 +27,7 @@ import ScaleBar from '../scaleBar/scaleBar';
 import DiffView from '../diffView/diffView';
 import Spotmeter from '../spotmeter/spotmeter';
 import ProfileLineOverlay from '../profileLine/profileLine';
-import { addShapedLine } from '../profileLine/addShapedLine';
+import { addRulerPoint, addShapedLine, deleteRulerPoint } from '../profileLine/addShapedLine';
 import ThermalSurface3D, { SURFACE3D_INLINE_SELECTOR } from '../surface3d/thermalSurface3D';
 import { useSurface3DState } from '../surface3d/useSurface3DState';
 import useCommonStore, {
@@ -791,6 +791,10 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // A thermoprotractor / a heat flow arrow, where the menu was opened.
   const onAddProtractorFromMenu = () => addShapedLine(experiment.id, 'arc', lastContextPos.current);
   const onAddHeatFlowFromMenu = () => addShapedLine(experiment.id, 'flow', lastContextPos.current);
+  // A thermoruler's Add Point / Delete Point: at, or nearest, where its menu was opened.
+  const onAddRulerPointFromMenu = (lineId: string) => addRulerPoint(experiment.id, lineId, lastContextPos.current);
+  const onDeleteRulerPointFromMenu = (lineId: string) =>
+    deleteRulerPoint(experiment.id, lineId, lastContextPos.current);
 
   // The thermometer the T(t) chart plots the others against (chartSettings.line.referenceId), null while
   // none is chosen — and undefined on a photo set, which has no T(t) chart: nothing about it is offered.
@@ -814,6 +818,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     onAddProfileLine: onAddProfileLineFromMenu,
     onAddProtractor: onAddProtractorFromMenu,
     onAddHeatFlow: onAddHeatFlowFromMenu,
+    onAddRulerPoint: onAddRulerPointFromMenu,
+    onDeleteRulerPoint: onDeleteRulerPointFromMenu,
     canAddAnnotation: canAnnotate,
     onAdd: onAddThermometerFromMenu,
     onAddAnnotation: onAddAnnotationFromMenu,

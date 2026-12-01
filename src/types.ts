@@ -1,6 +1,6 @@
 import type { GeoPoint, Timestamp } from 'firebase/firestore';
 import type { PhotoPictureAdjustDoc, PictureAdjustDoc } from './pictureAdjust/doc';
-import type { ArcShape, FlowShape } from './measure/core/probeShapes';
+import type { ArcShape, FlowShape, PathShape } from './measure/core/probeShapes';
 
 export interface User {
   displayName: string | null;
@@ -192,6 +192,11 @@ export interface ProfileLine {
   // region's centre and resize handle), so a reader that knows neither still has a line to draw.
   arc?: ArcShape | null;
   flow?: FlowShape | null;
+  // A thermoruler that has been FOLDED (Add Point in its menu puts a joint on it): the measure points
+  // run along these straight segments, from its end A through each joint to its end B (T(r) plots it with
+  // the straight thermorulers, against the position along its whole length). The app's
+  // ThermorulerProbe.path. x1,y1 / x2,y2 are its first and last points; absent / null = not folded.
+  path?: PathShape | null;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1053,6 +1058,9 @@ export enum ExperimentGraphOption {
   // frame's visible-light picture under it, the dot filled with that colour. A Charts-panel chip; it needs
   // a capture that kept its visible-light pictures (vis_N.jpg). The app's 'color'.
   colorTemp = 13,
+  // T(ρ): each ring of a thermoprotractor that has more than one (ArcShape.rings) — the ring's mean
+  // temperature against its radius, from the centre out to the arc. A Charts-panel chip. The app's 'rho'.
+  radialProfile = 14,
 }
 
 export interface ShowcasePreset {
