@@ -727,8 +727,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       if (thermometer) {
         thermometer.x = x;
         thermometer.y = y;
+        // Called on every move of a drag, so it can land on a frame whose thermal data hasn't arrived
+        // (dragging while the recording plays): the probe still moves and keeps its last reading until
+        // the next frame tick re-reads it.
         const arrayBuffer = cacheThermoArrayBufferRef.current[currFrameIdxRef.current];
-        thermometer.value = getThermometerValue(arrayBuffer, thermometer);
+        if (arrayBuffer) thermometer.value = getThermometerValue(arrayBuffer, thermometer);
       }
     });
   };

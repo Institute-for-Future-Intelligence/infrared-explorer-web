@@ -3,9 +3,9 @@ import { debounce } from 'lodash';
 import useCommonStore, { AnalysisEditSnapshot, analyzerSnapshotSig, buildAnalyzerSnapshot } from '../../stores/common';
 import { Experiment } from '../../types';
 
-// A settled continuous gesture (a measuring-area resize or a profile-line drag fires many store writes)
-// collapses into ONE undo entry once writes go quiet for this long. A position drag / discrete edit is a
-// single write, so it lands as its own entry immediately after the window.
+// A continuous gesture (a thermometer or profile-line drag, a measuring-area resize: a store write on every
+// move) collapses into ONE undo entry once the press is released and writes have gone quiet for this long.
+// A discrete edit is a single write, so it lands as its own entry immediately after the window.
 const COALESCE_MS = 300;
 
 /**
@@ -51,10 +51,25 @@ export function useAnalyzerHistory(experiment: Experiment, ready: boolean): void
     // The latest complete snapshot awaiting commit (set on each editing change; folded into history when
     // the debounce fires or is flushed by an undo/redo keypress).
     let latest: AnalysisEditSnapshot | null = null;
-    const commit = debounce(() => {
+    const commitNow = () => {
       if (!latest) return;
       store.getState().commitAnalyzerHistory(latest);
       latest = null;
+    };
+    // A drag writes on every move, and a hand that stops mid-drag (to read the chart following the probe)
+    // must not split the gesture into two undo steps: while a press is held the commit waits, and lands
+    // once it's released. Tracked on the window in the capture phase, so no layer can swallow it; a press
+    // whose release never reaches the page (the window lost focus under it) is dropped on blur.
+    let pressed = false;
+    const onPress = () => (pressed = true);
+    const onRelease = () => (pressed = false);
+    window.addEventListener('pointerdown', onPress, true);
+    window.addEventListener('pointerup', onRelease, true);
+    window.addEventListener('pointercancel', onRelease, true);
+    window.addEventListener('blur', onRelease);
+    const commit = debounce(() => {
+      if (pressed) commit();
+      else commitNow();
     }, COALESCE_MS);
 
     const unsubscribe = store.subscribe((state) => {
@@ -105,7 +120,9 @@ export function useAnalyzerHistory(experiment: Experiment, ready: boolean): void
       const el = document.activeElement as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
       e.preventDefault();
-      commit.flush(); // fold any in-flight edit into history before stepping through it
+      // Fold any in-flight edit into history before stepping through it (held press or not).
+      commit.cancel();
+      commitNow();
       const st = store.getState();
       if (isUndo) st.undoAnalyzer();
       else st.redoAnalyzer();
@@ -114,6 +131,10 @@ export function useAnalyzerHistory(experiment: Experiment, ready: boolean): void
 
     return () => {
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPress, true);
+      window.removeEventListener('pointerup', onRelease, true);
+      window.removeEventListener('pointercancel', onRelease, true);
+      window.removeEventListener('blur', onRelease);
       commit.cancel();
       unsubscribe();
     };

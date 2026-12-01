@@ -140,6 +140,10 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
   const wrapperRef = useRef<HTMLElement | null>(null);
   // Active document listeners during a handle drag; torn down on mouseup or on unmount.
   const resizeCleanup = useRef<(() => void) | null>(null);
+  // The player's current onUpdate, for a handle drag's document listeners: they outlive the render that
+  // started them, and the player's callback reads the frame that is on screen now (playback may be running).
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
 
   useLayoutEffect(() => {
     const wrapper = document.getElementById('thermometers-wrapper');
@@ -172,13 +176,13 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
   const onPointerEnter = () => useCommonStore.getState().hoverThermometer(id);
   const onPointerLeave = () => useCommonStore.getState().hoverThermometer(null);
 
-  const onDragStop = (e: DraggableEvent, data: DraggableData) => {
-    if (wrapperRef.current) {
-      const wrapper = wrapperRef.current;
-      const x = data.x / wrapper.clientWidth;
-      const y = data.y / wrapper.clientHeight;
-      onUpdate(id, x, y);
-    }
+  // Where the drag has the probe, written to the store on every move and again on release — not on release
+  // alone: onUpdate re-reads the probe from the frame on screen, so its own reading and every chart that
+  // plots it (T(t), T(x), T(y), colour against temperature) follow the probe while it is still being dragged.
+  const onDragMove = (_e: DraggableEvent, data: DraggableData) => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    onUpdate(id, data.x / wrapper.clientWidth, data.y / wrapper.clientHeight);
   };
 
   const showArea = measuringAreaType === MeasuringAreaType.Rectangle || measuringAreaType === MeasuringAreaType.Ellipse;
@@ -227,6 +231,9 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
         fields.measuringAreaHeight = hPx / wrapRect.height;
       }
       useCommonStore.getState().updateThermometer(id, fields);
+      // The reading is the average over the area, so it changes with the area's size: re-read it on every
+      // move (at the unchanged position), and the charts follow with it.
+      onUpdateRef.current(id, x, y);
     };
 
     const onMouseMove = (ev: MouseEvent) => apply(ev.clientX, ev.clientY);
@@ -246,7 +253,7 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
     };
     const onUp = () => {
       cleanup();
-      onUpdate(id, x, y); // refresh the reading from the current frame at the unchanged position
+      onUpdateRef.current(id, x, y); // refresh the reading from the current frame at the unchanged position
     };
 
     document.addEventListener('mousemove', onMouseMove);
@@ -279,7 +286,8 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
         if (isToggleClick(e)) return false; // toggled in onMouseDown; such a click doesn't drag the probe
         useCommonStore.getState().selectFrameItem('thermometers', id);
       }}
-      onStop={onDragStop}
+      onDrag={onDragMove}
+      onStop={onDragMove}
     >
       <div
         ref={nodeRef}

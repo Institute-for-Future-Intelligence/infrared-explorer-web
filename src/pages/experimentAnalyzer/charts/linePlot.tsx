@@ -13,7 +13,7 @@ import {
 import { CHART_MARGIN, FPS, PRESET_COLORS, Y_AXIS_WIDTH } from '../../../utils/constants';
 import useCommonStore, { DEFAULT_LINE_CHART_SETTINGS } from '../../../stores/common';
 import { ExperimentGraphOption, LineChartSettings, LineplotData, TemperatureUnit, Thermometer } from '../../../types';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { getThermometerValue } from '../../../utils/temperatureReader';
 import { getDecodedFrame } from '../../../utils/thermalFrame';
@@ -377,9 +377,6 @@ const Wrapper = ({ expId, thermometersId, thermalData, currFrameIndex, updateFra
 
 const LinePlot = React.memo(
   ({ expId, thermometers, thermalData, currFrameIndex, updateFrame, unit, alone }: Props) => {
-    // The sampled rows as measured ({ time, T1…Tn, frame envelope }, display unit) — what `data`, the rows
-    // the chart draws, is built from (below): the same rows, or their differences from the reference.
-    const [rawData, setRawData] = useState<any>(null);
     // Data index the mouse is currently over — drives the grey hover line + its live value labels.
     const [hoverIndex, setHoverIndex] = useState<number | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -450,7 +447,16 @@ const LinePlot = React.memo(
     // Time (seconds) where the current drag-select started; a ref so a drag doesn't re-render. Null = not dragging.
     const fitDragStartRef = useRef<number | null>(null);
 
-    const init = async () => {
+    // The sampled rows as measured ({ time, T1…Tn, frame envelope }, display unit) — what `data`, the rows
+    // the chart draws, is built from (below): the same rows, or their differences from the reference.
+    // Built during render, keyed on what a series is read from — where each probe sits and what it averages
+    // over — not in an effect after it: the chart is redrawn once per change, in the same paint as the probe,
+    // which is what lets it follow a thermometer being dragged. (A playback frame changes none of these, so
+    // it no longer rebuilds the rows.)
+    const positionsKey = thermometers
+      .map((t) => `${t.id}:${t.x},${t.y},${t.measuringAreaType},${t.measuringAreaWidth},${t.measuringAreaHeight}`)
+      .join('|');
+    const rawData = useMemo(() => {
       const data: any = [];
       thermalData.arrayBuffer.forEach((arrayBuffer, index) => {
         // A camera-timed recording's samples are unevenly spaced: its clock places each one (to the
@@ -478,12 +484,9 @@ const LinePlot = React.memo(
         }
         data.push(frameData);
       });
-      setRawData(data);
-    };
-
-    useEffect(() => {
-      init();
-    }, [thermometers, thermalData, unit, frameStats]);
+      return data;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [positionsKey, thermalData, unit, frameStats]);
 
     // The rows the chart draws: the measured ones, or — with a reference thermometer — each series as its
     // difference from the reference at the same row (the reference itself a flat 0), zeroed at the first
@@ -1023,6 +1026,13 @@ const LinePlot = React.memo(
       const nt = next.thermometers[i];
       // `name` drives the series label, so a rename must re-render to refresh the tooltip.
       if (pt.x !== nt.x || pt.y !== nt.y || pt.name !== nt.name) return false;
+      // The measuring area is what a probe averages over: its shape or size changing changes the series.
+      if (
+        pt.measuringAreaType !== nt.measuringAreaType ||
+        pt.measuringAreaWidth !== nt.measuringAreaWidth ||
+        pt.measuringAreaHeight !== nt.measuringAreaHeight
+      )
+        return false;
     }
     return true;
   },
