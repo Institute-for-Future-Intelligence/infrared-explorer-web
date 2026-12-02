@@ -195,3 +195,55 @@ another `photoCount` — by dropping strays and appending missed slots); the pla
   is kept as stored when the numbers are left untouched.
 - Clones carry `photoOrder` (and the cover as it stands). A failed write reverts the strip and says so.
 - Not covered by Ctrl+Z (like the chart settings).
+
+## Uploaded from the website (2026-12-01)
+
+My Recordings › **Upload Thermal Images** takes pictures saved by ANY FLIR camera — radiometric JPEGs,
+which carry every pixel's raw sensor reading and the camera's calibration — and puts them up as one photo
+set, without the app. Everything is done in the browser; the result is the contract above, so the photo
+browser, the thermometers, the charts and the AI take it as they take the app's. No rules or Functions
+change: the upload uses the app's own steps (`beginRecordingUpload`, create-only objects, the document
+last; `deleteRecording` if it fails on the way).
+
+- **Reading the file** — `src/utils/flirJpeg.ts` (pure): the FLIR APP1 segments → the "FFF" file → the raw
+  image (PNG, TIFF or bare uint16s; the byte order is taken from the picture itself, whichever reading of
+  it is smooth), the calibration, the visible-light picture and how the two overlap, the palette's name,
+  the camera's model and clock. Temperatures by the standard conversion, with the object parameters the
+  file carries (emissivity, reflected temperature, distance, humidity). Held to another implementation
+  (the Python package `flyr`) over pictures from three cameras — FLIR SC660 640 × 480, FLIR AX8 80 × 60, a
+  FLIR ONE 240 × 320: every cell within 0.0001 °C — and to the AX8 picture's own burned-in max / min / avg.
+  Not read: other makers' thermal JPEGs (DJI's R-JPEG among them), FLIR's radiometric video (.seq / .csq),
+  a visible-light picture stored as bare YCbCr, and EXIF orientation (the thermal picture is taken as the
+  file stores it).
+- **Onto the grid** — `src/utils/photoGrid.ts`: the site reads a 120 × 160 portrait grid, so a picture is
+  fitted to it with its own shape kept, by the nearest cell (as the app's importer resamples). A portrait
+  3 : 4 picture fills it. **A landscape picture is laid across the middle, not turned on its side** (user
+  decision, 2026-12-01): a 4 : 3 one takes 120 × 90 cells from row 35. The cells above and below hold the
+  picture's MEAN temperature — the format has no "nothing here", and the mean leaves the frame's coldest
+  and warmest cell inside the picture and its mean the picture's — and are black in the pictures. The doc
+  says which cells are the photo:
+
+  | field | value |
+  |---|---|
+  | `photoGridRects` | one entry a photo: `{ x, y, width, height }` in grid cells, `null` where the photo fills the grid. Absent when every photo does (all the app's do). |
+
+  Only the AI's overview reads it so far (`labProjects/overview.ts`, as `photoAreas`). The player, the
+  histogram N(T), the isotherms and the 3D surface still take the bands as cells like any other: a
+  thermometer dropped on a band reads the mean, and N(T) has a spike at it.
+- **What a frame file cannot hold**: its cells are 16-bit centi-kelvin, so anything above 382.2 °C is
+  written as 382.2 °C (the dialog says so for such a picture). And a 640 × 480 camera keeps 120 × 90 of its
+  cells: the hottest pixel can fall between them (the sample SC660 picture reads 35.25 °C at full size,
+  34.58 °C on the grid).
+- **The pictures** — `src/services/thermalImageUpload.ts`: `data_k.png` is painted from the file's
+  temperatures AT THEIR OWN SIZE (so the picture keeps the camera's detail) over the grid's coldest to
+  warmest (so a colour is the scale bar's), through the camera's palette where the site holds it, else
+  iron; 720 × 960. `vis_k.jpg`, where the file has a visible-light picture: the part of it the thermal
+  picture covers (the file's Real2IR and offsets), in the same place. No `mix_k.jpg` — Blended is
+  synthesized, as for a recording. The doc gets `photoTitles` (the file names), `photoCapturedAt` (the
+  camera's clock), `palette` / `photoPalettes`, and `cameraModel` / `emissivity` where the whole set agrees;
+  visibility is Link Only.
+- **The dialog** — `src/components/uploadThermalImages.tsx`: up to 50 pictures, listed in the order taken
+  with size, range and camera; a file that is not one of these is listed with the reason and left out.
+
+Not verified at the time of writing: the upload itself against the live project (it needs a signed-in
+browser), and the result opened in the analyzer.

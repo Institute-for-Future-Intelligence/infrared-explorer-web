@@ -221,6 +221,12 @@ export class CloudTake {
   /** Whose experiment it is (the query for its notes is shaped by it, as the sensors' is). */
   readonly ownerId: string;
   readonly sensors: CloudSensor[];
+  /**
+   * For a photo that does not fill the 120 × 160 grid (ExperimentDoc.photoGridRects — a picture of another
+   * shape, uploaded from the website): the cells that are the photo, by photo (index 0 = photo 1; null =
+   * the whole grid). Null when every photo fills it.
+   */
+  readonly photoGridRects: ({ x: number; y: number; width: number; height: number } | null)[] | null;
   /** Recording-frame numbers (1-based) of each player index: a clipped copy keeps only its segments' frames. */
   private readonly frames: number[] | null;
   /** A camera-timed take's clock (its frames' own times, through the clip mapping); null for a grid take. */
@@ -292,6 +298,12 @@ export class CloudTake {
     this.description = typeof d.description === 'string' && d.description.trim() ? d.description.trim() : null;
     this.ownerId = typeof d.ownerId === 'string' ? d.ownerId : '';
     this.sensors = sensors;
+    const whole = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+    const rects =
+      photos && Array.isArray(d.photoGridRects)
+        ? d.photoGridRects.map((r) => (r && whole(r.x) && whole(r.y) && r.width >= 1 && r.height >= 1 ? r : null))
+        : [];
+    this.photoGridRects = rects.some((r) => r != null) ? rects : null;
   }
 
   /** The take has temperature data to read. */

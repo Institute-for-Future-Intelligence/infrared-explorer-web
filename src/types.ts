@@ -548,6 +548,13 @@ export interface ExperimentDoc {
   // 0..photoCount-1 is repaired on read (utils/photoOrder.ts). The photos themselves never move —
   // data_k.*, the arrays above, annotation windows and the twin all keep counting in capture order.
   photoOrder?: number[];
+  // Which cells of the 120 × 160 grid are the photo, for a photo that does not fill it: a picture of
+  // another shape uploaded from the website (a landscape one sits across the middle, 120 × 90 cells from
+  // row 35, not turned on its side) — utils/photoGrid.ts. One entry a photo, null where the photo fills
+  // the grid; absent when every photo does (all the capture app's do). The cells outside hold the photo's
+  // mean temperature and are black in its pictures. Written by the website's own upload
+  // (services/thermalImageUpload.ts); read by the AI's overview (labProjects/overview.ts).
+  photoGridRects?: ({ x: number; y: number; width: number; height: number } | null)[];
   // The Process settings the capture was uploaded with (the app's Adjust panel: sliders and effects, a
   // set for each view that was processed) — `pictureAdjust` on a recording, `photoPictureAdjust` on a
   // photo set (one entry a photo, in capture order, null where a photo has none). Absent when nothing was
@@ -820,6 +827,7 @@ export interface Experiment {
   photoPalettes?: (string | null)[]; // photo set: palette per photo when not uniform; see ExperimentDoc.photoPalettes
   photoThermal?: boolean[]; // photo set: which photos carry temperature data; see ExperimentDoc.photoThermal
   photoOrder?: number[]; // photo set: the owner's viewing order; see ExperimentDoc.photoOrder
+  photoGridRects?: ({ x: number; y: number; width: number; height: number } | null)[]; // photo set: the cells a photo fills; see ExperimentDoc.photoGridRects
   pictureAdjust?: PictureAdjustDoc; // recording: the Process settings it was uploaded with; see ExperimentDoc.pictureAdjust
   photoPictureAdjust?: PhotoPictureAdjustDoc; // photo set: the same, a photo each; see ExperimentDoc.pictureAdjust
   timelapse?: {

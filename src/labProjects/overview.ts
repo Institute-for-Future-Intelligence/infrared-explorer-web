@@ -99,6 +99,27 @@ function userNotesJson(notes: CloudNote[], window: 'seconds' | 'photos' | 'none'
   }));
 }
 
+/**
+ * The photos that do not fill the frame's grid (a picture of another shape, uploaded from the website:
+ * utils/photoGrid.ts), and which of its cells each one is — so the AI knows the rest of such a frame is
+ * not something the camera measured.
+ */
+function photoAreasJson(d: CloudTake): Json | null {
+  const areas: Json[] = [];
+  (d.photoGridRects ?? []).forEach((r, i) => {
+    if (r && i < d.frameCount) {
+      areas.push({ photo: i + 1, columns: [r.x, r.x + r.width - 1], rows: [r.y, r.y + r.height - 1] });
+    }
+  });
+  if (areas.length === 0) {
+    return null;
+  }
+  return {
+    note: "These photos are not the frame's shape. A photo's temperatures are in the columns and rows given here (counted from 0, both ends included); the cells outside them are padding that holds the photo's mean temperature, and are black in its visible-light picture.",
+    areas,
+  };
+}
+
 /** What the website tells the AI about a take when it joins the conversation. */
 export async function takeOverview(
   take: Take,
@@ -135,6 +156,10 @@ export async function takeOverview(
     // what the user wrote on the picture(s)
     if (notes.length > 0) {
       out.userNotes = userNotesJson(notes, n === 1 ? 'none' : 'photos');
+    }
+    const photoAreas = photoAreasJson(d);
+    if (photoAreas) {
+      out.photoAreas = photoAreas;
     }
     if (!d.hasData) {
       out.note = 'This picture has no temperature data.';

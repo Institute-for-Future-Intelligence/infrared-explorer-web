@@ -453,6 +453,7 @@ function photoSetFields(src: {
   photoPalettes?: (string | null)[];
   photoThermal?: boolean[];
   photoOrder?: number[];
+  photoGridRects?: ({ x: number; y: number; width: number; height: number } | null)[];
 }): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (typeof src.photoCount === 'number') out.photoCount = src.photoCount;
@@ -462,6 +463,8 @@ function photoSetFields(src: {
   if (src.photoThermal) out.photoThermal = src.photoThermal;
   // The copy opens in the order the source was showing (its cover, thumbnailURL, is copied as is).
   if (src.photoOrder) out.photoOrder = src.photoOrder;
+  // A fact of the frames the copy shares: which cells of each are the photo.
+  if (src.photoGridRects) out.photoGridRects = src.photoGridRects;
   return out;
 }
 

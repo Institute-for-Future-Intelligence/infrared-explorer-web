@@ -11,6 +11,7 @@ import SortMenu, { SortValue, compareExperiments } from '../components/sortMenu'
 import ListSearch, { matchesSearch } from '../components/listSearch';
 import { SelectButton } from '../components/selectionBar';
 import BackToTop from '../components/backToTop';
+import UploadThermalImagesButton from '../components/uploadThermalImages';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { useOwnedExperiments } from '../hooks/useExperimentLists';
@@ -113,6 +114,7 @@ const MyExperimentsList = () => {
           </ScrollRow>
           <ListSearch value={term} onChange={setTerm} />
           <div className="list-toolbar-actions">
+            <UploadThermalImagesButton />
             <SelectButton onClick={sel.start} disabled={shown.length === 0} />
           </div>
         </div>
