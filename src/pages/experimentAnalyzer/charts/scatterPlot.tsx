@@ -16,6 +16,8 @@ import { CHART_MARGIN, PRESET_COLORS, SERIES_SHAPES, Y_AXIS_WIDTH, seriesIndex }
 import { displayTemp, niceTemperatureAxis, temperatureSymbol } from '../../../utils/helpers';
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
 import { getThermometerValue } from '../../../utils/temperatureReader';
+import { rotatePoint } from '../../../measure/core/pictureRotation';
+import { useFrameRotation } from '../../../measure/frameRotation';
 import ChartMenu from './chartMenu';
 import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
@@ -154,6 +156,8 @@ const ScatterTooltip = ({
 };
 
 const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }: Props) => {
+  // Which way up the frame on the player is: T(x) / T(y) plot the thermometers where they stand on it.
+  const frameRotation = useFrameRotation((s) => s.rotation);
   const thermometerMap = useCommonStore((state) => state.thermometerMap);
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
   // When thermometers are selected on the frame or one is hovered, dim the connecting line and the other
@@ -237,10 +241,12 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
       const y = displayTemp(thermometer.value ?? 0, temperatureUnit); // showcase thermometer may lack an initial value
       const error = stdDevById.get(id) ?? 0;
       const c = seriesIndex(thermometer, i);
+      // Where it stands on the frame as shown (a capture filed turned is shown upright).
+      const at = rotatePoint(thermometer.x, thermometer.y, frameRotation);
       if (type === 'X') {
-        return { id, x: thermometer.x, y, c, dimmed, error, name };
+        return { id, x: at.x, y, c, dimmed, error, name };
       } else {
-        return { id, x: 1 - thermometer.y, y, c, dimmed, error, name };
+        return { id, x: 1 - at.y, y, c, dimmed, error, name };
       }
     })
     .filter((d) => d.x !== -1);
@@ -252,7 +258,8 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
         const thermometer = thermometerMap.get(id);
         const values = tempsById.get(id);
         if (!thermometer || !values) return [];
-        const x = type === 'X' ? thermometer.x : 1 - thermometer.y;
+        const at = rotatePoint(thermometer.x, thermometer.y, frameRotation);
+        const x = type === 'X' ? at.x : 1 - at.y;
         const dimmed = emphasis != null && !emphasis.has(id);
         const c = seriesIndex(thermometer, i);
         return values.map((y) => ({ x, y, c, dimmed }));

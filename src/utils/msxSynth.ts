@@ -249,10 +249,35 @@ function canvas2d(w: number, h: number, read: boolean = false): Canvas2D {
   return { canvas, ctx };
 }
 
-/** The pixels of a decoded picture drawn at w×h (a visible frame of another size is stretched onto the infrared's grid). */
-function pixelsOf(picture: Decoded, w: number, h: number): Uint8ClampedArray {
+/**
+ * Where a capture's visible picture stands against its infrared one, set in the capture app after the
+ * capture (ExperimentDoc.visibleShift): fractions of the picture, x to the right and y down, in the frame
+ * as stored. The two lenses sit side by side, so the outlines land on their objects at one subject
+ * distance only; this is the owner's correction.
+ */
+export interface VisibleShift {
+  x: number;
+  y: number;
+}
+
+/** A document's `visibleShift` as a shift; null when it has none (or it is not two finite numbers). */
+export function visibleShiftOf(raw: unknown): VisibleShift | null {
+  const r = raw as Partial<VisibleShift> | null | undefined;
+  const one = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-0.12, Math.min(0.12, v)) : 0);
+  const x = one(r?.x);
+  const y = one(r?.y);
+  return x === 0 && y === 0 ? null : { x, y };
+}
+
+/**
+ * The pixels of a decoded picture drawn at w×h (a visible frame of another size is stretched onto the
+ * infrared's grid). `shift` moves it (see VisibleShift); the strip it leaves keeps the picture as it was
+ * there, so no hard edge is drawn for the blend to find.
+ */
+function pixelsOf(picture: Decoded, w: number, h: number, shift?: VisibleShift | null): Uint8ClampedArray {
   const { ctx } = canvas2d(w, h, true);
   ctx.drawImage(picture, 0, 0, w, h);
+  if (shift && (shift.x !== 0 || shift.y !== 0)) ctx.drawImage(picture, shift.x * w, shift.y * h, w, h);
   return ctx.getImageData(0, 0, w, h).data;
 }
 
@@ -281,12 +306,13 @@ export async function synthesizeBlended(
   ir: Blob | string,
   vis: Blob | string,
   params: MsxParams = DEFAULT_MSX_PARAMS,
+  shift?: VisibleShift | null,
 ): Promise<Blob> {
   const [irPic, visPic] = await Promise.all([decode(ir), decode(vis)]);
   try {
     const { w, h } = sizeOf(irPic);
     if (!w || !h) throw new Error('The infrared frame is empty.');
-    const blended = blendPixels(pixelsOf(irPic, w, h), pixelsOf(visPic, w, h), w, h, params);
+    const blended = blendPixels(pixelsOf(irPic, w, h), pixelsOf(visPic, w, h, shift), w, h, params);
     return await encode(blended, w, h);
   } finally {
     release(irPic);
@@ -305,11 +331,12 @@ export async function synthesizeBlendedOver(
   h: number,
   vis: Blob | string,
   params: MsxParams = DEFAULT_MSX_PARAMS,
+  shift?: VisibleShift | null,
 ): Promise<Blob> {
   if (!w || !h) throw new Error('The infrared frame is empty.');
   const visPic = await decode(vis);
   try {
-    return await encode(blendPixels(irPixels, pixelsOf(visPic, w, h), w, h, params), w, h);
+    return await encode(blendPixels(irPixels, pixelsOf(visPic, w, h, shift), w, h, params), w, h);
   } finally {
     release(visPic);
   }

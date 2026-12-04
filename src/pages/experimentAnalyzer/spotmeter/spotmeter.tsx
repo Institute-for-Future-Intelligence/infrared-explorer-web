@@ -2,6 +2,7 @@ import { CSSProperties, RefObject, useEffect, useState } from 'react';
 import { TemperatureUnit } from '../../../types';
 import useCommonStore from '../../../stores/common';
 import { getTemperatureAtPosition } from '../../../utils/temperatureReader';
+import { inverseRotation, rotatePoint, type PictureRotation } from '../../../measure/core/pictureRotation';
 import { displayTemp, displayTempDelta, temperatureSymbol } from '../../../utils/helpers';
 
 interface Props {
@@ -9,6 +10,11 @@ interface Props {
   // [0,1) against this box — the same coordinate system the thermometers and isotherms use, so the
   // reading names the pixel under the cursor.
   containerRef: RefObject<HTMLElement | null>;
+  // A frame shown turned (measure/core/pictureRotation.ts): the box the turned picture is drawn in, and
+  // the turn. The cursor's place in THAT box, turned back, names the stored pixel; the readout stays
+  // where the cursor is in the container. Absent = the container is the frame, as stored.
+  frameRef?: RefObject<HTMLElement | null>;
+  rotation?: PictureRotation;
   // Latest decoded-frame buffer for the DISPLAYED frame, read fresh on each render (so a ref-held buffer
   // that swaps without its own re-render is still picked up). Undefined until the frame's thermal data lands.
   getBuffer: () => ArrayBuffer | undefined;
@@ -63,7 +69,15 @@ const label: CSSProperties = {
 // while the cursor is over a thermometer or annotation (those carry their own readings). Only the cursor
 // POSITION is stored; the reading is computed at render from the current frame + unit, so it tracks
 // playback and flips on a °C/°F toggle like the sibling overlays (which store Celsius, convert at render).
-const Spotmeter = ({ containerRef, getBuffer, ensureBuffer, showDiff, getRefBuffer }: Props) => {
+const Spotmeter = ({
+  containerRef,
+  frameRef,
+  rotation = 0,
+  getBuffer,
+  ensureBuffer,
+  showDiff,
+  getRefBuffer,
+}: Props) => {
   const unit = useCommonStore((s) => s.temperatureUnit);
   const [pos, setPos] = useState<CursorPos | null>(null);
 
@@ -91,22 +105,32 @@ const Spotmeter = ({ containerRef, getBuffer, ensureBuffer, showDiff, getRefBuff
       }
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return;
-      const fx = (e.clientX - rect.left) / rect.width;
-      const fy = (e.clientY - rect.top) / rect.height;
+      // The frame's own box on screen: the container, or the turned picture inside it (its bounding box
+      // IS the upright picture — the turns are quarter turns).
+      const frame = frameRef?.current?.getBoundingClientRect() ?? rect;
+      if (frame.width === 0 || frame.height === 0) return;
+      const ux = (e.clientX - frame.left) / frame.width;
+      const uy = (e.clientY - frame.top) / frame.height;
       // Valid domain is [0,1): fx/fy at exactly 1 index one pixel past the grid (the -273.15 sentinel),
       // matching the area reader's `>= 1` exclusion.
-      if (fx < 0 || fx >= 1 || fy < 0 || fy >= 1) {
+      if (ux < 0 || ux >= 1 || uy < 0 || uy >= 1) {
         setPos(null);
         return;
       }
+      // …turned back to the frame as stored, which is what the buffer is read in.
+      const stored = rotatePoint(ux, uy, inverseRotation(rotation));
+      const fx = Math.min(stored.x, 1 - 1e-9);
+      const fy = Math.min(stored.y, 1 - 1e-9);
       if (!getBuffer()) ensureBuffer?.(); // fetch now; the value is computed at render once it lands
+      const cx = (e.clientX - rect.left) / rect.width;
+      const cy = (e.clientY - rect.top) / rect.height;
       setPos({
         xPx: e.clientX - rect.left,
         yPx: e.clientY - rect.top,
         fx,
         fy,
-        flipX: fx > 0.8, // keep the label inside the frame near the right edge
-        flipY: fy < 0.12, // and below the cursor near the top edge
+        flipX: cx > 0.8, // keep the label inside the frame near the right edge
+        flipY: cy < 0.12, // and below the cursor near the top edge
       });
     };
     const onLeave = () => setPos(null);
@@ -117,7 +141,7 @@ const Spotmeter = ({ containerRef, getBuffer, ensureBuffer, showDiff, getRefBuff
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerleave', onLeave);
     };
-  }, [containerRef, getBuffer, ensureBuffer]);
+  }, [containerRef, frameRef, rotation, getBuffer, ensureBuffer]);
 
   if (!pos) return null;
 

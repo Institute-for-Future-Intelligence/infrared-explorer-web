@@ -1,5 +1,6 @@
 import { getBlob, getBytes, getMetadata, ref } from 'firebase/storage';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Button, Dropdown, Input, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { firebaseStorage } from '../../../services/firebase';
@@ -19,6 +20,8 @@ import {
 } from '../../../types';
 import { useMappingIndex } from '../hooks';
 import { getThermometerValue } from '../../../utils/temperatureReader';
+import { cleanRotation, nextRotation, type PictureRotation } from '../../../measure/core/pictureRotation';
+import { useFrameRotation } from '../../../measure/frameRotation';
 import Thermometers from '../thermometers/thermometers';
 import { buildPlayerContextMenu, clickFraction, sameMenuTarget } from '../thermometers/playerContextMenu';
 import Annotations, { AnnotationsHandle } from '../annotations/annotations';
@@ -60,7 +63,7 @@ import { paintedFrameBlob } from '../../../utils/thermalPaintDom';
 import { formatDuration } from '../../../utils/helpers';
 import { sampleFrameIndices } from '../../../utils/sampleFrames';
 import { useNavigate } from 'react-router-dom';
-import { cloneExperiment, savePhotoOrder, savePictureAdjust } from '../../../services/experiments';
+import { cloneExperiment, savePhotoOrder, savePictureAdjust, saveRotation } from '../../../services/experiments';
 import { coverAfterReorder, normalizePhotoOrder, photoPlaces } from '../../../utils/photoOrder';
 import { useAnalysisPersistence } from '../useAnalysisPersistence';
 import { useAnalyzerHistory } from '../useAnalyzerHistory';
@@ -77,6 +80,7 @@ import { detectPaletteFromImageSource } from '../../../utils/paletteDetect';
 import { useLongPressContextMenu } from '../../../hooks/useLongPressContextMenu';
 import { playerRegistry, PlayerController } from '../../../components/aiChat/playerRegistry';
 import { blendedFrameBlob } from '../../../utils/blendedFrame';
+import { visibleShiftOf } from '../../../utils/msxSynth';
 import { adjustedFrameBlob, adjustedFramesYet, canAdjustFrames } from '../../../pictureAdjust/adjustFrame';
 import { hidesScale, NO_ADJUST, PictureAdjust } from '../../../pictureAdjust/core/pictureAdjustParams';
 import {
@@ -146,6 +150,29 @@ interface Props {
   // analyzer page (it re-fetches + remounts this player); we just surface it on the toolbar.
   onReset?: () => void;
 }
+
+/**
+ * The layers that are OF the stored frame, on a frame that is shown turned: one box, turned as a whole
+ * (App.css `.frame-turn`), so each layer is laid out in the frame it was stored in — the picture, the
+ * isotherms, every sensor at its own fractions — and lands upright. Upright as stored it is nothing at
+ * all: the layers are the frame box's own children, as they always were.
+ */
+const FrameTurn = ({
+  rotation,
+  boxRef,
+  children,
+}: {
+  rotation: PictureRotation;
+  boxRef?: Ref<HTMLDivElement>;
+  children: ReactNode;
+}) =>
+  rotation === 0 ? (
+    <>{children}</>
+  ) : (
+    <div ref={boxRef} className={`frame-turn frame-turn-${rotation}`}>
+      {children}
+    </div>
+  );
 
 const ImagePlayer = ({ experiment, onReset }: Props) => {
   const { recordingId, currentFrameNumber = 1, duration, segments, graphsOptions, thermometersId } = experiment;
@@ -423,6 +450,31 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // the playhead would draw the NEW frame's contours over the OLD frame's still-displayed image, so
   // the overlay (and the arrival bump in loadThermalDataOnFrame) key off this instead.
   const imgFrameIdxRef = useRef(currFrameIdxRef.current);
+  // Which way up the picture on the frame is: the capture app files a capture as the sensor saw it and
+  // says how to stand it (ExperimentDoc.rotation; a photo set says it photo by photo). The frame box
+  // shows it upright (FrameTurn below); everything that reads the frame — the buffers, the sensors'
+  // fractions — stays in the stored frame. Told to the charts beside the frame (useFrameRotation).
+  const storedRotation: PictureRotation = isPhotoSet
+    ? cleanRotation(experiment.photoRotations?.[imgFrameIdxRef.current])
+    : cleanRotation(experiment.rotation);
+  // …or the way up being tried in the Process panel (its Rotate key): of the recording, or of the one
+  // photo of a set the panel is open on. Kept on Done, dropped on Cancel.
+  const [rotationDraft, setRotationDraft] = useState<{ slot: number; rotation: PictureRotation } | null>(null);
+  const draftSlot = isPhotoSet ? imgFrameIdxRef.current : 0;
+  const frameRotation: PictureRotation =
+    rotationDraft && rotationDraft.slot === draftSlot ? rotationDraft.rotation : storedRotation;
+  const frameTurnRef = useRef<HTMLDivElement>(null);
+  // Where the visible picture stands against the infrared one, when its owner aligned it in the app
+  // (ExperimentDoc.visibleShift): Blended's outlines are drawn there, and the Visible view is shown moved
+  // by the same, so a thermometer set by eye on it reads the thing it is on.
+  const visibleShift = useMemo(
+    () => (isPhotoSet ? null : visibleShiftOf(experiment.visibleShift)),
+    [isPhotoSet, experiment.visibleShift],
+  );
+  useEffect(() => {
+    useFrameRotation.setState({ rotation: frameRotation });
+    return () => useFrameRotation.setState({ rotation: 0 });
+  }, [frameRotation]);
   // The frame updateFrame was last asked to show. Frames download in parallel and land in any order — a
   // drag along the bar asks for every frame it passes — so one that lands after the playhead has moved
   // on is checked against this before it goes up (showFrame).
@@ -952,10 +1004,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       return blendedFrameBlob({
         ir: { kind: 'temps', dat, palette: experiment.palette, scale: frameScaleOf(frames, mappedIndex) },
         vis: visBlob,
+        shift: visibleShift,
       });
     }
     const [ir, visBlob] = await Promise.all([madeInfraredCached(index) ?? at(VIEW_MODE_FILE.ir(mappedIndex)), vis]);
-    return blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob });
+    return blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift: visibleShift });
   };
 
   // The painted infrared frames kept as pictures, oldest first (PAINTED_FRAMES_KEPT). The frame on screen
@@ -1246,6 +1299,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const closeProcess = () => {
     workingRef.current = null;
     setWorking(null);
+    setRotationDraft(null);
     peekProcess(false);
   };
 
@@ -1264,7 +1318,28 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const doneProcess = async () => {
     const next = workingRef.current;
     if (!next || savingProcess) return;
-    if (sameAdjusts(next, adjustsRef.current)) {
+    // The way up, when Rotate changed it: the capture's own, beside the settings (ExperimentDoc.rotation).
+    const turn =
+      rotationDraft &&
+      rotationDraft.rotation !==
+        (isPhotoSet
+          ? cleanRotation(experiment.photoRotations?.[rotationDraft.slot])
+          : cleanRotation(experiment.rotation))
+        ? rotationDraft
+        : null;
+    let turnFields: { rotation?: number | null; photoRotations?: number[] | null } | null = null;
+    if (turn) {
+      if (isPhotoSet) {
+        const all = Array.from({ length: photoCount }, (_, i) =>
+          i === turn.slot ? turn.rotation : cleanRotation(experiment.photoRotations?.[i]),
+        );
+        turnFields = { photoRotations: all.some((r) => r !== 0) ? all : null };
+      } else {
+        turnFields = { rotation: turn.rotation !== 0 ? turn.rotation : null };
+      }
+    }
+    const adjusted = !sameAdjusts(next, adjustsRef.current);
+    if (!adjusted && !turnFields) {
       cancelProcess();
       return;
     }
@@ -1272,7 +1347,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     if (isOwner) {
       setSavingProcess(true);
       try {
-        await savePictureAdjust(experiment.id, fields);
+        if (turnFields) await saveRotation(experiment.id, turnFields);
+        if (adjusted) await savePictureAdjust(experiment.id, fields);
       } catch (e) {
         console.error('failed to save the Process settings', e);
         message.error('Couldn’t save the Process settings. Check your connection and try again.');
@@ -1289,6 +1365,16 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       delete kept.photoPictureAdjust;
       if (fields.pictureAdjust) kept.pictureAdjust = fields.pictureAdjust;
       if (fields.photoPictureAdjust) kept.photoPictureAdjust = fields.photoPictureAdjust;
+      if (turnFields) {
+        if ('rotation' in turnFields) {
+          if (turnFields.rotation) kept.rotation = turnFields.rotation;
+          else delete kept.rotation;
+        }
+        if ('photoRotations' in turnFields) {
+          if (turnFields.photoRotations) kept.photoRotations = turnFields.photoRotations;
+          else delete kept.photoRotations;
+        }
+      }
       s.experimentMap.set(experiment.id, kept);
     });
     // (The cached pictures were made with these very settings: nothing is made again.)
@@ -2072,6 +2158,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             // (its steps start over; the working copy keeps what the last one did).
             key={`${viewMode}:${processSlot}`}
             initial={frameAdjust(working, viewMode, processSlot) ?? NO_ADJUST}
+            onRotate={() => setRotationDraft({ slot: draftSlot, rotation: nextRotation(frameRotation) })}
             subject={
               isPhotoSet
                 ? `Photo ${placeOfFrame(processSlot) + 1} · ${VIEW_MODE_LABEL[viewMode]}`
@@ -2110,12 +2197,64 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             menu={{ items: contextMenuItems }}
             trigger={['contextMenu']}
             rootClassName="player-context-menu"
-            open={menuOpen}
+            open={menuOpen && frameRotation === 0}
             onOpenChange={setMenuOpen}
           >
-            <div className="image-wrapper" ref={imageWrapperRef} onContextMenu={onWrapperContextMenu}>
-              {/* (The Process panel's compare key lays the frame as made in the picture's place.) */}
-              <img className="current-frame-image" src={peekSrc ?? currFrameImg} />
+            <div
+              className={`image-wrapper${frameRotation !== 0 ? ' is-turned' : ''}${
+                visibleShift && viewMode === 'visible' ? ' is-shifted' : ''
+              }`}
+              ref={imageWrapperRef}
+              onContextMenu={onWrapperContextMenu}
+            >
+              {/* A capture filed turned (measure/core/pictureRotation.ts) is shown upright: the layers that are
+                  OF the stored frame — the picture, the Δ view, the isotherms, and further down the sensors,
+                  notes and lines — sit in a box turned as one (FrameTurn), letterboxed in the frame box, which
+                  keeps its shape. The box in the flow is then gone, so a hidden copy of the picture keeps the
+                  frame box's width. Upright as stored, FrameTurn is nothing and the layers are as they were. */}
+              {frameRotation !== 0 && (
+                <img
+                  className="current-frame-image frame-turn-sizer"
+                  src={peekSrc ?? currFrameImg}
+                  alt=""
+                  aria-hidden
+                />
+              )}
+              <FrameTurn rotation={frameRotation}>
+                {/* (The Process panel's compare key lays the frame as made in the picture's place.) */}
+                <img
+                  className="current-frame-image"
+                  src={peekSrc ?? currFrameImg}
+                  // (The Visible view stands where its owner aligned it; see visibleShift.)
+                  style={
+                    visibleShift && viewMode === 'visible'
+                      ? { transform: `translate(${visibleShift.x * 100}%, ${visibleShift.y * 100}%)` }
+                      : undefined
+                  }
+                />
+
+                {showDiff && (
+                  <DiffView
+                    buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
+                    refBuffer={cacheThermoArrayBufferRef.current[diffRefIndex]}
+                    refLabel={
+                      isPhotoSet
+                        ? `photo ${placeOfFrame(diffRefIndex) + 1}`
+                        : isTimelapse(experiment)
+                          ? formatDuration(clock.timeOf(diffRefIndex))
+                          : `${clock.timeOf(diffRefIndex).toFixed(1)}s`
+                    }
+                    onSetReference={() => setDiffRefIndex(imgFrameIdxRef.current)}
+                  />
+                )}
+
+                {/* Isotherms / the scale bar describe the ABSOLUTE image; the Δ view replaces it with a
+                  difference image, so they're suppressed while Δ is on (their saved toggles are untouched —
+                  they reappear when Δ is turned off). The toolbar greys these buttons too. */}
+                {showIsotherms && !showDiff && (
+                  <Isotherms buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]} expId={experiment.id} />
+                )}
+              </FrameTurn>
 
               {/* A picture-only photo: the thermal tools have nothing to read here, and a probe placed on
                   it would read 0 — say why up front instead of leaving the readouts to look broken. */}
@@ -2123,28 +2262,6 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                 <div className="photo-nodata-pill" role="status">
                   No temperature data for this photo
                 </div>
-              )}
-
-              {showDiff && (
-                <DiffView
-                  buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
-                  refBuffer={cacheThermoArrayBufferRef.current[diffRefIndex]}
-                  refLabel={
-                    isPhotoSet
-                      ? `photo ${placeOfFrame(diffRefIndex) + 1}`
-                      : isTimelapse(experiment)
-                        ? formatDuration(clock.timeOf(diffRefIndex))
-                        : `${clock.timeOf(diffRefIndex).toFixed(1)}s`
-                  }
-                  onSetReference={() => setDiffRefIndex(imgFrameIdxRef.current)}
-                />
-              )}
-
-              {/* Isotherms / the scale bar describe the ABSOLUTE image; the Δ view replaces it with a
-                  difference image, so they're suppressed while Δ is on (their saved toggles are untouched —
-                  they reappear when Δ is turned off). The toolbar greys these buttons too. */}
-              {showIsotherms && !showDiff && (
-                <Isotherms buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]} expId={experiment.id} />
               )}
 
               {scaleBarDrawn && (
@@ -2181,8 +2298,19 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                 </div>
               )}
 
+              {/* Turned, the frame's layers take no pointer (a press in a turned box lands where the eye does
+                  not expect): the sensors and notes are read here and moved in the app, and this says so. */}
+              {frameRotation !== 0 && (
+                <div className="frame-turn-note" role="status" data-html2canvas-ignore>
+                  Shown turned: sensors and notes can be moved in the app.
+                </div>
+              )}
+
               <Spotmeter
                 containerRef={imageWrapperRef}
+                // (A frame shown turned: the cursor is read in the turned picture, back in the stored frame.)
+                frameRef={frameRotation !== 0 ? frameTurnRef : undefined}
+                rotation={frameRotation}
                 getBuffer={() => cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
                 // In Δ mode the spotmeter reads the reference frame too and shows the difference.
                 showDiff={showDiff}
@@ -2195,39 +2323,41 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                 }}
               />
 
-              <Thermometers
-                thermometersId={hiddenOnFrame?.includes('thermometers') ? NO_IDS : thermometersId}
-                onUpdate={updateThermoemterByPosition}
-                onAdd={addThermometerAt}
-                showDiff={showDiff}
-                refBuffer={cacheThermoArrayBufferRef.current[diffRefIndex]}
-                referenceId={timeReferenceId}
-              />
-              <Annotations
-                ref={annotationsRef}
-                expId={experiment.id}
-                ownerId={experiment.ownerId}
-                visibility={experiment.visibility}
-                pinned={isOwner ? undefined : experiment.presentation?.annotations}
-                // A photo set's note window counts photos (1-based capture numbers, so a note stays on its
-                // photo when the set is reordered), not seconds; the dialog shows them as strip places.
-                currentTime={isPhotoSet ? currFrameIdxRef.current + 1 : clock.timeOf(currFrameIdxRef.current)}
-                duration={isPhotoSet ? photoCount : clock.timeOf(lastFrameIndex)}
-                timeUnit={isPhotoSet ? 'photos' : 'seconds'}
-                photoOrder={isPhotoSet ? photoOrder : undefined}
-                onCountChange={setAnnotationCount}
-                onCloseContextMenu={() => setMenuOpen(false)}
-              />
+              <FrameTurn rotation={frameRotation} boxRef={frameTurnRef}>
+                <Thermometers
+                  thermometersId={hiddenOnFrame?.includes('thermometers') ? NO_IDS : thermometersId}
+                  onUpdate={updateThermoemterByPosition}
+                  onAdd={addThermometerAt}
+                  showDiff={showDiff}
+                  refBuffer={cacheThermoArrayBufferRef.current[diffRefIndex]}
+                  referenceId={timeReferenceId}
+                />
+                <Annotations
+                  ref={annotationsRef}
+                  expId={experiment.id}
+                  ownerId={experiment.ownerId}
+                  visibility={experiment.visibility}
+                  pinned={isOwner ? undefined : experiment.presentation?.annotations}
+                  // A photo set's note window counts photos (1-based capture numbers, so a note stays on its
+                  // photo when the set is reordered), not seconds; the dialog shows them as strip places.
+                  currentTime={isPhotoSet ? currFrameIdxRef.current + 1 : clock.timeOf(currFrameIdxRef.current)}
+                  duration={isPhotoSet ? photoCount : clock.timeOf(lastFrameIndex)}
+                  timeUnit={isPhotoSet ? 'photos' : 'seconds'}
+                  photoOrder={isPhotoSet ? photoOrder : undefined}
+                  onCountChange={setAnnotationCount}
+                  onCloseContextMenu={() => setMenuOpen(false)}
+                />
 
-              {/* Topmost so its endpoint/line hit-shapes win over the full-frame #thermometers-wrapper (a
+                {/* Topmost so its endpoint/line hit-shapes win over the full-frame #thermometers-wrapper (a
                   desktop pointer-events:auto drop target). The rest of the layer is pointer-events:none, so
                   clicks fall through to the thermometers/annotations below except on the handles. */}
-              {(hasProfileLines || profileLineDrawMode) && (
-                <ProfileLineOverlay
-                  expId={experiment.id}
-                  buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
-                />
-              )}
+                {(hasProfileLines || profileLineDrawMode) && (
+                  <ProfileLineOverlay
+                    expId={experiment.id}
+                    buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
+                  />
+                )}
+              </FrameTurn>
 
               {/* Charts sent to the player, over everything else on the frame. Starts under the scale bar
                   whenever that is drawn. */}

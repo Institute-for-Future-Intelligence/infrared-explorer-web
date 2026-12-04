@@ -83,6 +83,12 @@ export interface ProcessPanelProps {
    * cannot be made: the tiles are plain.
    */
   onEffectPreviews: (sliders: PictureAdjust) => Promise<EffectPreviews | null>;
+  /**
+   * Rotate: the page turns the picture a quarter clockwise (which way up a capture is belongs to the
+   * capture, not to this view's settings — measure/core/pictureRotation.ts: it is not a step here, Reset
+   * leaves it, Cancel puts back the way up the panel opened with). Absent = no Rotate key.
+   */
+  onRotate?: () => void;
   /** Under the keys: whose the settings are once Done keeps them. */
   note: string;
   /** Done is being saved: the panel waits. */
@@ -152,6 +158,7 @@ const ProcessPanel = ({
   onEffectPreviews,
   note,
   saving = false,
+  onRotate,
   onCancel,
   onDone,
 }: ProcessPanelProps) => {
@@ -450,6 +457,15 @@ const ProcessPanel = ({
           </div>
         ))}
       </div>
+
+      {onRotate && (
+        <div className="process-section">
+          <span className="process-section-name">Transform</span>
+          <button type="button" className="process-auto" onClick={onRotate} disabled={saving}>
+            Rotate
+          </button>
+        </div>
+      )}
 
       <div className="process-foot">
         <p className="process-note">{note}</p>

@@ -109,6 +109,22 @@ export async function savePhotoOrder(expId: string, photoOrder: number[], thumbn
 }
 
 /**
+ * Save which way up the owner's capture is (ExperimentDoc.rotation): what the Process panel's Rotate
+ * leaves on Done. `rotation` for a recording, `photoRotations` (one entry a photo) for a photo set; null
+ * takes the key off — upright as stored. The capture app writes the same keys; the frames are never touched.
+ */
+export async function saveRotation(
+  expId: string,
+  fields: { rotation?: number | null; photoRotations?: number[] | null },
+): Promise<void> {
+  await updateDoc(doc(firebaseDatabase, `experiments/${expId}`), {
+    ...('rotation' in fields ? { rotation: fields.rotation ?? deleteField() } : {}),
+    ...('photoRotations' in fields ? { photoRotations: fields.photoRotations ?? deleteField() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/**
  * Save the owner's Process settings on the experiment (pictureAdjust/doc.ts adjustDocFields has the two
  * keys' values, null where a key is to go): what the Process panel's Done keeps. The same keys, in the
  * same shape, the capture app writes with an upload — the frames in Storage are never touched.

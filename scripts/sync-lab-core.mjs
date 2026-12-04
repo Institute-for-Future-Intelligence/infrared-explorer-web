@@ -77,7 +77,7 @@ const PICTURE_FILES = ['pictureAdjustParams.ts', 'pictureEffectParams.ts', 'adju
  * colour-against-temperature arithmetic with the region mean it averages a
  * patch by (colorTemp.ts imports regionSample.ts, which imports nothing).
  */
-const MEASURE_FILES = ['probeShapes.ts', 'regionSample.ts', 'colorTemp.ts'];
+const MEASURE_FILES = ['probeShapes.ts', 'regionSample.ts', 'colorTemp.ts', 'pictureRotation.ts'];
 
 /** The files copied as they are (all pure TypeScript: no React Native import). */
 const FILES = [

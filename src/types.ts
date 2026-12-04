@@ -562,6 +562,18 @@ export interface ExperimentDoc {
   // processed view from them. Written by the capture app; read through pictureAdjust/doc.ts.
   pictureAdjust?: PictureAdjustDoc;
   photoPictureAdjust?: PhotoPictureAdjustDoc;
+  // Which way up the capture is: the clockwise turn (90 / 180 / 270) that stands the stored frames
+  // upright — `rotation` on a recording, `photoRotations` on a photo set (one entry a photo, in capture
+  // order). The frames, the 120×160 temperature grid and every sensor's and note's coordinates are stored
+  // as the sensor saw them, whichever way the camera was held; only what shows the picture turns it
+  // (measure/core/pictureRotation.ts). Absent = upright as stored. Written by the capture app.
+  rotation?: number;
+  photoRotations?: number[];
+  // Where a recording's visible picture stands against its infrared one, set in the capture app after
+  // the take (Process ▸ Transform ▸ Align): fractions of the stored picture, x right and y down. The
+  // player moves the Visible view by it and draws Blended's outlines there (utils/msxSynth
+  // VisibleShift). Absent = as captured.
+  visibleShift?: { x: number; y: number };
   // The cloud copy of a photo that belongs to an AI experiment (a lab project), sent up by the capture
   // app because that experiment is on the cloud — not an upload its owner asked for. It is the
   // experiment's alone: the owner's lists (My Recordings, their own profile, the capture picker, the
@@ -830,6 +842,9 @@ export interface Experiment {
   photoGridRects?: ({ x: number; y: number; width: number; height: number } | null)[]; // photo set: the cells a photo fills; see ExperimentDoc.photoGridRects
   pictureAdjust?: PictureAdjustDoc; // recording: the Process settings it was uploaded with; see ExperimentDoc.pictureAdjust
   photoPictureAdjust?: PhotoPictureAdjustDoc; // photo set: the same, a photo each; see ExperimentDoc.pictureAdjust
+  rotation?: number; // recording: which way up it is; see ExperimentDoc.rotation
+  photoRotations?: number[]; // photo set: the same, a photo each; see ExperimentDoc.rotation
+  visibleShift?: { x: number; y: number }; // recording: where its visible picture stands; see ExperimentDoc.visibleShift
   timelapse?: {
     intervalSec: number;
     plannedSec?: number;
