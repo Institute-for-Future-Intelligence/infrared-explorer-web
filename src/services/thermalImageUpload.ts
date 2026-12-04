@@ -6,12 +6,18 @@
  *
  * Per picture, under recordings/{recordingId}/ (k = its place, from 1):
  *
- *   data_k.dat   its temperatures on the 120 × 160 grid (utils/photoGrid.ts: a landscape picture sits
- *                across the middle, not turned)
+ *   data_k.dat   its temperatures on the 120 × 160 grid (utils/photoGrid.ts). A LANDSCAPE picture is
+ *                turned a quarter clockwise first, so it lies in the portrait grid at the grid's full
+ *                size, and the document says which way up it is (`photoRotations`, 270 — the capture
+ *                app's own rule for a landscape picture it imports; measure/core/pictureRotation.ts).
+ *                It used to sit across the middle of the grid, not turned, at three quarters of the
+ *                grid's detail and between two bands of made-up cells (until 2026-12-02).
  *   data_k.png   the infrared picture, painted here from the file's own full-size temperatures over the
  *                grid's range, through the palette the camera showed it in — 720 × 960, the bands black
  *   vis_k.jpg    the visible-light picture, where the file carries one: the part of it the thermal
- *                picture covers, in the same place on the same 720 × 960
+ *                picture covers, in the same place on the same 720 × 960 (turned with it)
+ *   thumb.jpg    only when the first picture is turned: its infrared picture stood upright, for the
+ *                experiment's card (which is data_1.png otherwise)
  *
  * No mix_k.jpg: the player makes Blended from the other two (utils/msxSynth), as it does for a recording.
  *
@@ -26,6 +32,7 @@ import { TemperatureUnit, User } from '../types';
 import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from '../utils/constants';
 import { FlirThermalImage, FlirVisibleImage, parseFlirJpeg } from '../utils/flirJpeg';
 import { GridFrame, GridRect, encodeDatFrame, resampleToGrid } from '../utils/photoGrid';
+import { rotateGrid } from '../measure/core/pictureRotation';
 import { THERMAL_PAINT_SCALE, paintRamp, paintThermalRgba } from '../utils/thermalPaint';
 import { UploadedPhoto, buildUploadedPhotoSetDoc, paintPaletteOf } from '../utils/uploadedPhotoSet';
 import { firebaseDatabase, firebaseFunctions, firebaseStorage } from './firebase';
@@ -42,6 +49,12 @@ export interface PreparedThermalImage extends UploadedPhoto {
   dat: Uint8Array;
   infrared: Blob;
   visible: Blob | null;
+  /**
+   * The infrared picture stood upright, when it is stored turned (`rotation`): what a person is shown of
+   * it before it goes up, and the experiment's card when it is the first of the set. Null = `infrared`
+   * is upright as it is.
+   */
+  upright: Blob | null;
   /** The thermal picture's own size in the file. */
   sourceWidth: number;
   sourceHeight: number;
@@ -108,7 +121,12 @@ function paintInfrared(image: FlirThermalImage, grid: GridFrame, palette: string
  * file's own account of how the two overlap; without one, its middle at the thermal picture's shape)
  * drawn where the infrared picture is.
  */
-async function makeVisible(visible: FlirVisibleImage, image: FlirThermalImage, rect: GridRect): Promise<Blob> {
+async function makeVisible(
+  visible: FlirVisibleImage,
+  image: FlirThermalImage,
+  rect: GridRect,
+  turned: boolean,
+): Promise<Blob> {
   const bitmap = await createImageBitmap(new Blob([visible.bytes], { type: visible.type }));
   try {
     let part = visible.footprint;
@@ -129,8 +147,36 @@ async function makeVisible(visible: FlirVisibleImage, image: FlirThermalImage, r
     const { canvas, ctx } = blackCanvas();
     ctx.imageSmoothingQuality = 'high';
     // (Where the part reaches past the picture's edge the canvas draws what there is, in its place.)
-    ctx.drawImage(bitmap, part.x, part.y, part.width, part.height, place.x, place.y, place.width, place.height);
+    if (turned) {
+      // A quarter clockwise about the place's top right corner, like the temperatures (`image` is the
+      // file's own, not turned: `part` is found in it; `rect` is the turned picture's cells).
+      ctx.translate(place.x + place.width, place.y);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(bitmap, part.x, part.y, part.width, part.height, 0, 0, place.height, place.width);
+    } else {
+      ctx.drawImage(bitmap, part.x, part.y, part.width, part.height, place.x, place.y, place.width, place.height);
+    }
     return await blobOf(canvas, 'image/jpeg', 0.88);
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** A picture stored a quarter turn clockwise (`rect`: its cells), stood back upright, as a JPEG. */
+async function uprightOf(infrared: Blob, rect: GridRect): Promise<Blob> {
+  const bitmap = await createImageBitmap(infrared);
+  try {
+    const place = placeOf(rect);
+    const canvas = document.createElement('canvas');
+    canvas.width = place.height;
+    canvas.height = place.width;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('The picture could not be drawn.');
+    // A quarter counter-clockwise about the canvas's bottom left corner.
+    ctx.translate(0, canvas.height);
+    ctx.rotate(-Math.PI / 2);
+    ctx.drawImage(bitmap, place.x, place.y, place.width, place.height, 0, 0, place.width, place.height);
+    return await blobOf(canvas, 'image/jpeg', 0.9);
   } finally {
     bitmap.close();
   }
@@ -147,12 +193,24 @@ const modelOf = (model: string | null) => (model && /[a-z0-9]{2}/i.test(model) ?
  */
 export async function prepareThermalImage(file: File): Promise<PreparedThermalImage> {
   if (file.size > MAX_THERMAL_FILE_BYTES) throw new Error('This file is too large to be a thermal picture.');
-  const image = parseFlirJpeg(new Uint8Array(await file.arrayBuffer()));
+  const file0 = parseFlirJpeg(new Uint8Array(await file.arrayBuffer()));
+  // A landscape picture is laid in the portrait grid a quarter turn clockwise (see the header), and
+  // says so; everything below is made of the turned picture.
+  const turned = file0.width > file0.height;
+  const image: FlirThermalImage = turned
+    ? {
+        ...file0,
+        celsius: rotateGrid({ nx: file0.width, ny: file0.height, data: file0.celsius }, 90).data,
+        width: file0.height,
+        height: file0.width,
+      }
+    : file0;
   const grid = resampleToGrid(image.celsius, image.width, image.height);
   const palette = paintPaletteOf(image.paletteName);
   const infrared = await paintInfrared(image, grid, palette);
   // The thermal picture is what the upload is for: one whose visible-light half will not decode goes up without it.
-  const visible = image.visible ? await makeVisible(image.visible, image, grid.rect).catch(() => null) : null;
+  const visible = file0.visible ? await makeVisible(file0.visible, file0, grid.rect, turned).catch(() => null) : null;
+  const upright = turned ? await uprightOf(infrared, grid.rect).catch(() => null) : null;
   return {
     title: withoutExtension(file.name),
     capturedAtMs: image.capturedAtMs,
@@ -160,11 +218,13 @@ export async function prepareThermalImage(file: File): Promise<PreparedThermalIm
     rect: grid.rect,
     cameraModel: modelOf(image.cameraModel),
     emissivity: image.emissivity,
+    ...(turned ? { rotation: 270 } : {}),
     dat: encodeDatFrame(grid.celsius),
     infrared,
     visible,
-    sourceWidth: image.width,
-    sourceHeight: image.height,
+    upright,
+    sourceWidth: file0.width,
+    sourceHeight: file0.height,
     min: grid.min,
     max: grid.max,
     clipped: grid.clipped,
@@ -202,6 +262,11 @@ export async function uploadThermalImages(
       objects.push({ path: `data_${k}.png`, data: photo.infrared, contentType: 'image/png' });
       if (photo.visible) objects.push({ path: `vis_${k}.jpg`, data: photo.visible, contentType: 'image/jpeg' });
     });
+    // The card shows the first picture; stored turned, it goes up once more standing upright.
+    const card = photos[0].upright ? 'thumb.jpg' : 'data_1.png';
+    if (photos[0].upright) {
+      objects.push({ path: 'thumb.jpg', data: photos[0].upright, contentType: 'image/jpeg' });
+    }
     let next = 0;
     let done = 0;
     // The first failure stops every worker at its next object, and is thrown once they have all come to
@@ -223,7 +288,7 @@ export async function uploadThermalImages(
     };
     await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, objects.length) }, worker));
     if (failure) throw (failure as { error: unknown }).error;
-    const thumbnailURL = await getDownloadURL(ref(firebaseStorage, `recordings/${recordingId}/data_1.png`));
+    const thumbnailURL = await getDownloadURL(ref(firebaseStorage, `recordings/${recordingId}/${card}`));
     const doc = buildUploadedPhotoSetDoc({
       recordingId,
       ownerId: user.id,

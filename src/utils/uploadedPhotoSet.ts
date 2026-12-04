@@ -50,6 +50,12 @@ export interface UploadedPhoto {
   rect: GridRect;
   cameraModel: string | null;
   emissivity: number;
+  /**
+   * Which way up it is (ExperimentDoc.rotation): the clockwise turn, 90 / 180 / 270, that stands the
+   * picture as it is stored upright. A landscape picture is stored a quarter turn clockwise, to lie in
+   * the portrait grid, and says 270. Absent / 0 = upright as stored.
+   */
+  rotation?: number;
 }
 
 /** In the order they were taken; those that do not say when go last; ties by name. */
@@ -145,5 +151,8 @@ export function buildUploadedPhotoSetDoc(input: UploadedPhotoSetInput): Record<s
   if (photos.some((p) => !fillsGrid(p.rect))) {
     doc.photoGridRects = photos.map((p) => (fillsGrid(p.rect) ? null : { ...p.rect }));
   }
+  // Which way up each is, as the capture app writes it for its own photo sets: a key only when one is turned.
+  const rotations = photos.map((p) => (p.rotation === 90 || p.rotation === 180 || p.rotation === 270 ? p.rotation : 0));
+  if (rotations.some((r) => r !== 0)) doc.photoRotations = rotations;
   return doc;
 }

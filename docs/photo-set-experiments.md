@@ -217,8 +217,14 @@ last; `deleteRecording` if it fails on the way).
   file stores it).
 - **Onto the grid** — `src/utils/photoGrid.ts`: the site reads a 120 × 160 portrait grid, so a picture is
   fitted to it with its own shape kept, by the nearest cell (as the app's importer resamples). A portrait
-  3 : 4 picture fills it. **A landscape picture is laid across the middle, not turned on its side** (user
-  decision, 2026-12-01): a 4 : 3 one takes 120 × 90 cells from row 35. The cells above and below hold the
+  3 : 4 picture fills it. **A landscape picture is turned a quarter clockwise first, and the document says
+  which way up it is** (user decision, 2026-12-02 — `photoRotations`, 270 for such a picture; the capture
+  app's rule for a capture filed turned, `measure/core/pictureRotation.ts`, and the player stands it back
+  up): it then lies in the grid at the grid's full size, a 4 : 3 one filling it. Its card is `thumb.jpg`,
+  the first picture standing upright, when that picture is turned. (For a day, 2026-12-01, a landscape
+  picture was laid across the middle, not turned: a 4 : 3 one took 120 × 90 cells from row 35 between
+  bands of made-up cells. Sets uploaded that day keep that layout and read as before.) A picture of
+  another shape still does not fill the grid: the cells beside it hold the
   picture's MEAN temperature — the format has no "nothing here", and the mean leaves the frame's coldest
   and warmest cell inside the picture and its mean the picture's — and are black in the pictures. The doc
   says which cells are the photo:

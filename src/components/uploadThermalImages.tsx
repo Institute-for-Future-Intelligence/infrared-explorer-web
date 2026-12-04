@@ -96,7 +96,8 @@ const UploadThermalImagesButton = () => {
       let patch: Partial<Item>;
       try {
         const prepared = await prepareThermalImage(file);
-        patch = { prepared, previewUrl: URL.createObjectURL(prepared.infrared) };
+        // (A landscape picture is stored turned: the preview is of it standing upright.)
+        patch = { prepared, previewUrl: URL.createObjectURL(prepared.upright ?? prepared.infrared) };
       } catch (e) {
         patch = { problem: problemOf(e) };
       }

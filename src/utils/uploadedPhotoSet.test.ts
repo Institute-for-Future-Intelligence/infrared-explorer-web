@@ -107,6 +107,9 @@ describe('buildUploadedPhotoSetDoc', () => {
 
   it('says which cells are the photo only for a set with a photo that does not fill the grid', () => {
     assert.equal('photoGridRects' in build([photo(), photo()]), false);
+    // which way up each photo is: a key only when one is turned, an entry a photo
+    assert.equal('photoRotations' in build([photo(), photo()]), false);
+    assert.deepEqual(build([photo(), photo({ rotation: 270 }), photo({ rotation: 45 })]).photoRotations, [0, 270, 0]);
     assert.deepEqual(build([photo(), photo({ rect: ACROSS })]).photoGridRects, [null, ACROSS]);
   });
 
