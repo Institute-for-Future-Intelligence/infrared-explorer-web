@@ -38,14 +38,15 @@ const ClockSVG: IconSVG = (props) => (
   </svg>
 );
 
-// Inline glyph for the Process key: three sliders, each with its knob somewhere else along it — the
-// panel it opens (pictureAdjust/processPanel.tsx, the capture app's Process).
+// Inline glyph for the Process key, which opens pictureAdjust/processPanel.tsx: the capture app's own
+// Process glyph (material: photo_filter, its MENU_ICONS.process in src/theme/icons.ts — a frame with two
+// sparkles), so the key carries the same sign on the phone and here (user's call, 2026-12-04).
 const ProcessedSVG: IconSVG = (props) => (
   <svg viewBox="0 0 24 24" {...props}>
-    <path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17" fill="none" strokeWidth="1.8" strokeLinecap="round" />
-    <circle cx="9" cy="6.5" r="2.4" stroke="none" />
-    <circle cx="15.5" cy="12" r="2.4" stroke="none" />
-    <circle cx="7" cy="17.5" r="2.4" stroke="none" />
+    <path
+      stroke="none"
+      d="M19 10v9H4.98V5h9V3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-9h-2zm-2.94-2.06L17 10l.94-2.06L20 7l-2.06-.94L17 4l-.94 2.06L14 7zM12 8l-1.25 2.75L8 12l2.75 1.25L12 16l1.25-2.75L16 12l-2.75-1.25z"
+    />
   </svg>
 );
 
@@ -139,37 +140,39 @@ const HeatFlowSVG: IconSVG = (props) => (
 // Inline glyphs for the view-mode cycle button — one per mode, so the button shows
 // the CURRENT view (same convention as the °C/°F toggle). ToolBarIcon paints the
 // root svg's fill+stroke; each shape opts out of the one it doesn't want.
+//
+// The three drawings are the capture app's own (its src/components/ModeGlyph.tsx, the mode key on the
+// camera, the player and a still's page), shape for shape, so the same view carries the same sign on the
+// phone and here (user's call, 2026-12-04). Change one there and it changes here.
 
-// Infrared: heat shimmer — three wavy plumes rising off a hot surface (the ♨ sign), i.e. the warmth the
-// thermal view shows. The plumes run vertically over a base bar, so it does not read as the isotherm
-// button (horizontal contour lines, no bar).
+// Infrared: a sun — a disc with eight rays.
 const InfraredViewSVG: IconSVG = (props) => (
   <svg viewBox="0 0 24 24" {...props}>
-    <path d="M7 3.5c-2.2 2.4-2.2 4.6 0 7s2.2 4.6 0 7" fill="none" strokeWidth="2" strokeLinecap="round" />
-    <path d="M12 3.5c-2.2 2.4-2.2 4.6 0 7s2.2 4.6 0 7" fill="none" strokeWidth="2" strokeLinecap="round" />
-    <path d="M17 3.5c-2.2 2.4-2.2 4.6 0 7s2.2 4.6 0 7" fill="none" strokeWidth="2" strokeLinecap="round" />
-    <path d="M4.5 21h15" fill="none" strokeWidth="2" strokeLinecap="round" />
+    <circle cx="12" cy="12" r="5.5" stroke="none" />
+    <path
+      d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"
+      fill="none"
+      strokeWidth="1.6"
+    />
   </svg>
 );
 
-// Visible light: an eye.
+// Visible light: an eye (material: visibility).
 const VisibleViewSVG: IconSVG = (props) => (
   <svg viewBox="0 0 24 24" {...props}>
     <path
       stroke="none"
-      fillRule="evenodd"
-      d="M12 5.5C7.3 5.5 3.4 8.4 1.5 12c1.9 3.6 5.8 6.5 10.5 6.5s8.6-2.9 10.5-6.5C20.6 8.4 16.7 5.5 12 5.5zm0 10.7a4.2 4.2 0 1 1 0-8.4 4.2 4.2 0 0 1 0 8.4z"
+      d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"
     />
-    <circle cx="12" cy="12" r="2.1" stroke="none" />
   </svg>
 );
 
-// Blended (MSX): two overlapping circles with the shared lens filled.
+// Blended: two overlapping circles, one a faint disc and one a ring (the thermal picture and the visible
+// one, laid over each other).
 const BlendedViewSVG: IconSVG = (props) => (
   <svg viewBox="0 0 24 24" {...props}>
-    <circle cx="9" cy="12" r="6" fill="none" strokeWidth="2" />
-    <circle cx="15" cy="12" r="6" fill="none" strokeWidth="2" />
-    <path stroke="none" d="M12 6.8a6 6 0 0 1 0 10.4 6 6 0 0 1 0-10.4z" />
+    <circle cx="9.5" cy="12" r="6" stroke="none" opacity="0.55" />
+    <circle cx="14.5" cy="12" r="6" fill="none" strokeWidth="1.8" />
   </svg>
 );
 
