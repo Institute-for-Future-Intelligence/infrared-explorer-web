@@ -2176,13 +2176,9 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                 .then((picture) => effectPreviews(picture.blob, sliders))
                 .catch(() => null)
             }
-            note={
-              isOwner
-                ? isPhotoSet
-                  ? 'Done saves this to the photo: everyone who opens it sees the picture processed. The photo’s data is not changed.'
-                  : 'Done saves this to the recording: everyone who opens it sees this view processed. The recording’s data is not changed.'
-                : 'Done keeps this for your visit only. The owner’s copy is not changed.'
-            }
+            // The owner is told nothing under the keys: Done saves, as it reads. Only a visitor is, whose
+            // Done does not.
+            note={isOwner ? undefined : 'Done keeps this for your visit only. The owner’s copy is not changed.'}
             saving={savingProcess}
             onCancel={cancelProcess}
             onDone={doneProcess}

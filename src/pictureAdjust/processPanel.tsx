@@ -22,7 +22,8 @@
  *  - Hold the compare key to see the picture as it was made; let go to have the settings back.
  *  - Undo / Redo walk the steps taken since the panel opened on this picture (steps.ts). Reset is a step.
  *  - Done keeps the settings; Cancel keeps nothing. Whose they are once kept is the player's to say, and
- *    to tell the reader (`note`): the owner's go on the experiment, a visitor's stay in their session.
+ *    to tell the reader when it is not the plain thing (`note`): the owner's go on the experiment,
+ *    unsaid; a visitor's stay in their session, and they are told.
  *
  * The panel owns the settings of ONE picture while it is up and tells the player of every change
  * (`onChange`); the player repaints the frame and holds the latest set. It is mounted again (keyed) when
@@ -89,8 +90,11 @@ export interface ProcessPanelProps {
    * leaves it, Cancel puts back the way up the panel opened with). Absent = no Rotate key.
    */
   onRotate?: () => void;
-  /** Under the keys: whose the settings are once Done keeps them. */
-  note: string;
+  /**
+   * Beside the keys, when Done does not do what it says: a visitor's settings stay in their session.
+   * The owner's are saved and nothing is said.
+   */
+  note?: string;
   /** Done is being saved: the panel waits. */
   saving?: boolean;
   onCancel: () => void;
@@ -468,6 +472,7 @@ const ProcessPanel = ({
       )}
 
       <div className="process-foot">
+        {/* Always there, said or not: it is what holds the two keys to the right. */}
         <p className="process-note">{note}</p>
         <Button onClick={onCancel} disabled={saving}>
           Cancel
