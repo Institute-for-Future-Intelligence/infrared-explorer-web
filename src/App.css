@@ -2711,9 +2711,13 @@ body {
    a quarter turn the box is three quarters of the frame box each way, which turned is exactly the frame
    box's width (3:4 turned is 4:3, and 0.75 × the height IS the width). A hidden copy of the picture
    (.frame-turn-sizer) stays in the flow to give the frame box the width the picture always gave it.
-   The box takes no pointer: a press in a turned box does not land where the eye puts it (the sensors
-   are read here, and moved in the app — .frame-turn-note says so). Words in it are stood back upright:
-   the SVG labels about their own centres, a thermometer about the pixel it measures. */
+   The layers take the pointer as they do on a frame that is not turned — each reads a press in its own
+   box, the frame as stored (measure/framePointer.ts) — and the box itself takes none: it is only there
+   to turn them, and a press between them goes on to the frame box as it always did. Words in it are
+   stood back upright: the SVG labels about their own centres, a thermometer about the pixel it
+   measures. A text marked .frame-turn-own is left alone here — what draws it turns it itself: a note's
+   text about the end of its line (annotations.tsx), a shape's label block as one with its plate
+   (shapedLine.tsx LabelBlock), and a thermoruler's label, which reads along the ruler. */
 .image-wrapper.is-turned {
   background: #000;
 }
@@ -2729,8 +2733,10 @@ body {
   transform-origin: center;
   pointer-events: none;
 }
-.image-wrapper .frame-turn * {
-  pointer-events: none !important;
+/* (pointer-events is inherited: each layer gets back what it has as the frame box's own child. With no
+   weight of its own — :where — so a layer that sets it, by a rule or inline, keeps what it set.) */
+:where(.image-wrapper .frame-turn) > * {
+  pointer-events: auto;
 }
 .image-wrapper .frame-turn-90,
 .image-wrapper .frame-turn-270 {
@@ -2754,45 +2760,31 @@ body {
 .image-wrapper .frame-turn-sizer {
   visibility: hidden;
 }
-.image-wrapper .frame-turn svg text {
+.image-wrapper .frame-turn svg text:not(.frame-turn-own) {
   transform-box: fill-box;
   transform-origin: center;
 }
 .image-wrapper .frame-turn .thermometer-component {
   transform-origin: 0 0;
 }
-.image-wrapper .frame-turn-90 svg text {
+.image-wrapper .frame-turn-90 svg text:not(.frame-turn-own) {
   transform: rotate(-90deg);
 }
 .image-wrapper .frame-turn-90 .thermometer-component {
   transform: rotate(-90deg) translateX(-50%) translateY(-22px);
 }
-.image-wrapper .frame-turn-180 svg text {
+.image-wrapper .frame-turn-180 svg text:not(.frame-turn-own) {
   transform: rotate(180deg);
 }
 .image-wrapper .frame-turn-180 .thermometer-component {
   transform: rotate(180deg) translateX(-50%) translateY(-22px);
 }
-.image-wrapper .frame-turn-270 svg text {
+.image-wrapper .frame-turn-270 svg text:not(.frame-turn-own) {
   transform: rotate(90deg);
 }
 .image-wrapper .frame-turn-270 .thermometer-component {
   transform: rotate(90deg) translateX(-50%) translateY(-22px);
 }
-.frame-turn-note {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  z-index: 5;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.62);
-  color: #fff;
-  font-size: 11px;
-  line-height: 1.3;
-  pointer-events: none;
-}
-
 /* Two rows: a transport row (step / play / step / time / speed) and the playhead slider on its OWN
    full-width row below it. The player column is as narrow as the (often portrait) frame, so a single row
    would starve the scrubber — giving it a dedicated row keeps it full-width no matter how many buttons the

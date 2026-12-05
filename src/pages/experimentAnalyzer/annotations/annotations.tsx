@@ -12,7 +12,9 @@ import { windowFromPlaces, windowToPlaces } from '../../../utils/photoOrder';
 import { confirmDelete as confirmDeleteShared, deleteSelectedLabel } from '../thermometers/playerContextMenu';
 import { confirmDeleteFrameItems, isToggleClick } from '../frameItemSelection';
 import { annotationColorOf } from './annotationColor';
-import { placeAnnotationText } from './annotationPlacement';
+import { placeTurnedAnnotationText } from './annotationPlacement';
+import { framePointAt } from '../../../measure/framePointer';
+import { inverseRotation, rotateVector, type PictureRotation } from '../../../measure/core/pictureRotation';
 import { AnnotationColorRow } from './annotationColorRow';
 
 const WRAPPER_ID = 'annotations-wrapper';
@@ -69,7 +71,19 @@ interface Props {
   // player can shut its own right-click menu — which rc-dropdown would otherwise leave open, since it
   // only auto-hides a contextMenu menu on a left click and the callout stops propagation.
   onCloseContextMenu?: () => void;
+  // Which way up the frame is shown (measure/core/pictureRotation.ts; the image player's FrameTurn turns
+  // this overlay with the picture). The notes are stored, laid out and dragged in the frame as stored;
+  // what is said in the picture AS SEEN goes through this: a note's text stands upright and is fitted
+  // into the picture as seen, an arrow key nudges the way it points, a new note's text starts below-left.
+  // Absent = upright (the video player).
+  rotation?: PictureRotation;
 }
+
+// Where a note's text stands from its anchor when nothing says: below-left of it in the picture as seen
+// (a new note, and — a little nearer — a note from before offsets were stored), as fractions of the frame
+// as stored.
+const offsetAsStored = (dx: number, dy: number, rotation: PictureRotation) =>
+  rotateVector(dx, dy, inverseRotation(rotation));
 
 // id === null means the dialog is creating a new annotation (telelab's "Add Annotation" flow).
 // x/y are the [0,1] anchor for a new note (from a right-click); absent → centre default on save.
@@ -137,6 +151,7 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
       photoOrder,
       onCountChange,
       onCloseContextMenu,
+      rotation = 0,
     },
     ref,
   ) => {
@@ -446,15 +461,17 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
         const selected = items.filter((a) => selectedIds.includes(a.id));
         if (selected.length === 0) return;
         const step = 0.01;
+        // (The way the arrow points in the picture as seen, in the frame as stored.)
+        const d = rotateVector(dir[0], dir[1], inverseRotation(rotation));
         selected.forEach((a) =>
-          persist(a.id, dir[0] ? { x: clamp(a.x + dir[0] * step, 0, 1) } : { y: clamp(a.y + dir[1] * step, 0, 1) }),
+          persist(a.id, d.dx ? { x: clamp(a.x + d.dx * step, 0, 1) } : { y: clamp(a.y + d.dy * step, 0, 1) }),
         );
         e.preventDefault();
       };
       window.addEventListener('keydown', onKey);
       return () => window.removeEventListener('keydown', onKey);
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [interactive, selectedIds, draft, items]);
+    }, [interactive, selectedIds, draft, items, rotation]);
 
     // Drag a callout part. `mode` = 'note' moves the offset (dx,dy); 'anchor' moves the point (x,y).
     const startDrag = (e: React.PointerEvent, a: Annotation, mode: 'note' | 'anchor') => {
@@ -484,12 +501,11 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
         }
       }
 
+      // (The overlay's own fractions — the frame as stored, whichever way up it is shown:
+      // measure/framePointer.ts.)
       const toFrac = (clientX: number, clientY: number) => {
-        const rect = svg.getBoundingClientRect();
-        return {
-          fx: clamp((clientX - rect.left) / rect.width, 0, 1),
-          fy: clamp((clientY - rect.top) / rect.height, 0, 1),
-        };
+        const at = framePointAt(svg, clientX, clientY);
+        return { fx: clamp(at.fx, 0, 1), fy: clamp(at.fy, 0, 1) };
       };
 
       // The text's offset for a pointer at (fx, fy): the place the text is DRAWN at there — fitted into
@@ -499,7 +515,14 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
         if (!textSize || !f || f.width <= 0 || f.height <= 0) {
           return { dx: clamp(fx - a.x, -1, 1), dy: clamp(fy - a.y, -1, 1) };
         }
-        const at = placeAnnotationText(a.x * f.width, { x: fx * f.width, y: fy * f.height }, textSize, f, TEXT_LIFT);
+        const at = placeTurnedAnnotationText(
+          { x: a.x * f.width, y: a.y * f.height },
+          { x: fx * f.width, y: fy * f.height },
+          textSize,
+          f,
+          rotation,
+          TEXT_LIFT,
+        );
         return { dx: at.x / f.width - a.x, dy: at.y / f.height - a.y };
       };
 
@@ -592,13 +615,14 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
         // A new note shows the notes again if they were hidden.
         useCommonStore.getState().setHiddenOnFrame(expId, ['annotations'], false);
         // New annotation: anchor where the user right-clicked (draft.x/y) or near the centre by
-        // default; note offset below-left so the connector shows. A picked colour goes along; the
-        // default is left off the doc, as on every note made before colours existed.
+        // default; note offset below-left (as the picture is seen) so the connector shows. A picked
+        // colour goes along; the default is left off the doc, as on every note made before colours existed.
+        const offset = offsetAsStored(-0.08, 0.14, rotation);
         const drafted = {
           x: draft.x ?? 0.5,
           y: draft.y ?? 0.4,
-          dx: -0.08,
-          dy: 0.14,
+          dx: offset.dx,
+          dy: offset.dy,
           note,
           time,
           ...(draft.color ? { color: draft.color } : {}),
@@ -637,6 +661,7 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
               selected={selectedIds.includes(a.id)}
               interactive={interactive}
               frame={frame}
+              rotation={rotation}
               onPointerDownNote={(e) => startDrag(e, a, 'note')}
               onPointerDownAnchor={(e) => startDrag(e, a, 'anchor')}
               onContextMenu={(e) => openContextMenu(e, a.id)}
@@ -766,6 +791,8 @@ interface CalloutProps {
   interactive: boolean;
   // The overlay's size in px, once measured: the text is fitted into it.
   frame: { width: number; height: number } | null;
+  // Which way up the frame is shown (see Props.rotation): the text is stood upright about its line's end.
+  rotation: PictureRotation;
   onPointerDownNote: (e: React.PointerEvent) => void;
   onPointerDownAnchor: (e: React.PointerEvent) => void;
   onContextMenu: (e: React.MouseEvent) => void;
@@ -795,6 +822,7 @@ const Callout = ({
   selected,
   interactive,
   frame,
+  rotation,
   onPointerDownNote,
   onPointerDownAnchor,
   onContextMenu,
@@ -808,8 +836,9 @@ const Callout = ({
   const isMobile = useIsMobile();
   // Legacy notes (created before offsets existed) have no dx/dy — give them a visible offset so the
   // connector + anchor still read as a callout. An explicit 0 (note dragged onto the dot) is kept.
-  const dx = data.dx ?? -0.06;
-  const dy = data.dy ?? 0.1;
+  const legacy = offsetAsStored(-0.06, 0.1, rotation);
+  const dx = data.dx ?? legacy.dx;
+  const dy = data.dy ?? legacy.dy;
   // The text's own size, as the browser laid it out — it does not depend on where the text stands, so it
   // is measured once per text (and again when the frame resizes, in case the font did). Measured before
   // the paint, so a note whose offset points outside the frame is never shown there first.
@@ -833,24 +862,35 @@ const Callout = ({
       // Not rendered (a hidden player): the next layout measures it.
     }
   }, [note, frameWidth, frameHeight]);
+  const measured = frameWidth > 0 && frameHeight > 0;
   const placed =
-    textSize && frameWidth > 0 && frameHeight > 0
-      ? placeAnnotationText(
-          x * frameWidth,
+    textSize && measured
+      ? placeTurnedAnnotationText(
+          { x: x * frameWidth, y: y * frameHeight },
           { x: (x + dx) * frameWidth, y: (y + dy) * frameHeight },
           textSize,
           { width: frameWidth, height: frameHeight },
+          rotation,
           TEXT_LIFT,
         )
       : null;
   const ax = `${x * 100}%`;
   const ay = `${y * 100}%`;
-  const nx = placed ? placed.x : `${(x + dx) * 100}%`;
-  const ny = placed ? placed.y : `${(y + dy) * 100}%`;
+  // On a frame shown turned the text is turned about the end of its line, which takes that end in px:
+  // the overlay's measured size gives it even before the text itself has been measured.
+  const turnedEnd = rotation !== 0 && measured ? { x: (x + dx) * frameWidth, y: (y + dy) * frameHeight } : null;
+  const nx = placed ? placed.x : turnedEnd ? turnedEnd.x : `${(x + dx) * 100}%`;
+  const ny = placed ? placed.y : turnedEnd ? turnedEnd.y : `${(y + dy) * 100}%`;
+  // The frame's box is turned with the picture (imagePlayer.tsx FrameTurn); the text is turned back about
+  // the end of its line, so it reads upright from there. An attribute, not a class: a screenshot
+  // serialises the SVG on its own (see the colours below).
+  const upright =
+    rotation !== 0 && typeof nx === 'number' && typeof ny === 'number' ? `rotate(${-rotation} ${nx} ${ny})` : undefined;
   const cursor = interactive ? 'move' : 'default';
   const grab = interactive ? 'auto' : 'none';
-  // The text runs away from the anchor — on the side the fit chose, when it had to choose.
-  const anchorEnd = placed ? placed.toLeft : dx < 0;
+  // The text runs away from the anchor — on the side the fit chose, when it had to choose. (As seen: on a
+  // turned frame "left" is the upright picture's.)
+  const anchorEnd = placed ? placed.toLeft : rotateVector(dx, dy, rotation).dx < 0;
   const anchorHitStroke = isMobile ? 28 : 0; // transparent ring widening the dot's tap target
   const noteHitStroke = isMobile ? 28 : 14;
 
@@ -871,6 +911,8 @@ const Callout = ({
           />
           {/* Amber halo behind the text: the same glyph drawn once more underneath with a fat stroke. */}
           <text
+            className="frame-turn-own"
+            transform={upright}
             x={nx}
             y={ny}
             dy={-6}
@@ -906,6 +948,8 @@ const Callout = ({
       />
       <text
         ref={textRef}
+        className="frame-turn-own"
+        transform={upright}
         x={nx}
         y={ny}
         dy={-6}

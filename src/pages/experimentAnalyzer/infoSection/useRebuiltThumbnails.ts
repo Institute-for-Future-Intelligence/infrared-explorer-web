@@ -4,6 +4,8 @@ import useCommonStore from '../../../stores/common';
 import { experimentAdjusts, frameAdjust } from '../../../pictureAdjust/doc';
 import { fetchRecordingFrameDataUrl, paintedInfraredOf } from '../../../utils/recordingFrame';
 import { renderThermalFrameThumbnail } from '../../../utils/thermalThumbnail';
+import { uprightDataUrl } from '../../../utils/uprightPicture';
+import { cleanRotation } from '../../../measure/core/pictureRotation';
 
 /**
  * Rebuild thumbnails for persisted moments that hydrate with only a frame index (no image) — the Q&A
@@ -14,7 +16,8 @@ import { renderThermalFrameThumbnail } from '../../../utils/thermalThumbnail';
  *  - Recordings fetch the server-rendered data_N.png through the Storage SDK (CORS-safe); a camera-timed
  *    recording has none, and its frame is painted from data_N.dat instead (utils/recordingFrame). Where
  *    the Infrared view was processed in the capture app, the thumbnail is too: it is the frame as the
- *    player shows it.
+ *    player shows it — and where the capture is filed turned (`rotation`, a photo set's `photoRotations`),
+ *    it is stood upright, as the player's frame box stands it.
  *  - Videos have no per-frame image, but their .vir thermal frames are already in the player's showcase
  *    cache, so the frame is colourised (renderThermalFrameThumbnail) instead of fetched.
  *
@@ -32,9 +35,14 @@ export function useRebuiltThumbnails(
 
   // A navigation to another experiment must not carry this one's thumbnails over (keyed by frame index,
   // which another clip reuses).
+  // …nor may a thumbnail outlive the way up it was made for (the Process panel's Rotate, saved).
+  const turnKey =
+    experiment.sourceType === ExperimentType.Photos
+      ? (experiment.photoRotations ?? []).join(',')
+      : String(cleanRotation(experiment.rotation));
   useEffect(() => {
     setThumbs({});
-  }, [experiment.id]);
+  }, [experiment.id, turnKey]);
 
   // Recordings: fetch the server-rendered data_N.png for each moment still missing a thumbnail.
   const needRec =
@@ -56,6 +64,12 @@ export function useRebuiltThumbnails(
         paintedInfraredOf(experiment),
         frameAdjust(adjusts, 'ir', ri - 1),
       )
+        .then((url) =>
+          uprightDataUrl(
+            url,
+            isPhotoSet ? cleanRotation(experiment.photoRotations?.[ri - 1]) : cleanRotation(experiment.rotation),
+          ),
+        )
         .then((url) => !cancelled && setThumbs((t) => ({ ...t, [ri]: url })))
         .catch(() => !cancelled && setThumbs((t) => ({ ...t, [ri]: '' })));
     });
@@ -63,7 +77,7 @@ export function useRebuiltThumbnails(
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needRecKey, recordingId]);
+  }, [needRecKey, recordingId, turnKey]);
 
   // Videos: colourise each moment's .vir frame once the thermal data has loaded into the player's cache.
   // Synchronous (a 120×160 canvas), so no cancellation needed; a frame index out of range is skipped.

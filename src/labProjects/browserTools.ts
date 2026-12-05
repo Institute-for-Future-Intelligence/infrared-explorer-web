@@ -12,6 +12,13 @@
  * A take with no copy in the cloud (captured on the phone and not uploaded)
  * answers `ok: false` with PHONE_ONLY_TEXT: the model is told where the
  * capture is, and nothing is made up.
+ *
+ * A take made with the camera turned reaches both tools upright, as on the
+ * phone (takeShape.ts; cloudTake.ts turns it at its door): look's pictures
+ * and marks, and run_code's frames (re-ordered as they are packed for the
+ * page), sensors, visible-light pictures and `take.width` / `take.height`.
+ * The page lays a run's frames on one grid, so takes of two shapes are not
+ * given to one run.
  */
 
 import { firebaseAuth } from '../services/firebase';
@@ -22,7 +29,7 @@ import { PHONE_ONLY_TEXT, TakeUnavailable, marksOf, openCloudTake, takeSpan, typ
 import { cameraOf } from './overview';
 import { renderContactSheet, renderThermalJpeg, renderVisibleJpeg, type SheetTile } from './render';
 import { runInSandbox } from './sandboxHost';
-import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from './recordingFormat';
+import { mixedShapeRefusal } from './takeShape';
 
 /** The client tools this website can run — sent with every turn (the app sends core/types PHONE_TOOLS). */
 export const BROWSER_TOOLS = ['look', 'run_code'] as const;
@@ -171,7 +178,10 @@ async function look(call: PendingCall, takes: Take[]): Promise<PhoneToolResult> 
   const sheetOf = (kind: 'thermal' | 'visible light', tiles: SheetTile[], scale?: { min: number; max: number }) => {
     images.push({
       mime: 'image/jpeg',
-      b64: renderContactSheet(tiles, `${take.name} · ${kind} · ${tiles.length} moments`, scale ? { scale } : {}),
+      b64: renderContactSheet(tiles, `${take.name} · ${kind} · ${tiles.length} moments`, {
+        ...(scale ? { scale } : {}),
+        landscape: d.width > d.height,
+      }),
       caption: `${take.name}: ${kind}, ${tiles.length} moments on one sheet: ${tiles.map((t) => t.label).join(', ')}`,
       takeId: take.takeId,
     });
@@ -249,8 +259,9 @@ async function takeMeta(take: Take, d: CloudTake): Promise<TakeMeta> {
     name: take.name,
     kind: d.kind === 'photo' ? 'photo' : d.timelapse ? 'time-lapse recording' : 'recording',
     frameCount: d.frameCount,
-    width: IR_ARRAY_WIDTH,
-    height: IR_ARRAY_HEIGHT,
+    // The take's own frame, upright (cloudTake `rotation`): 160 × 120 for a take made with the camera on its side.
+    width: d.width,
+    height: d.height,
     times,
     secondsPerFrame: d.kind === 'photo' ? 0 : r3(d.secondsPerFrame),
     emissivity: d.emissivity,
@@ -300,6 +311,12 @@ async function runCode(call: PendingCall, takes: Take[], projectId: string): Pro
   if (opened.length === 0) {
     return fail(call.id, notes.join(' '));
   }
+  // The page lays every frame of a run on ONE grid (its helpers take a bare
+  // array of 19,200 values): takes of two shapes cannot share a run.
+  const refusal = mixedShapeRefusal(opened.map((o) => ({ name: o.take.name, width: o.d.width, height: o.d.height })));
+  if (refusal) {
+    return fail(call.id, refusal);
+  }
   const metas: TakeMeta[] = [];
   for (const o of opened) {
     metas.push(await takeMeta(o.take, o.d));
@@ -347,7 +364,8 @@ async function runCode(call: PendingCall, takes: Take[], projectId: string): Pro
             missing.push(k);
           }
         });
-        deliver(start, encodeFrames(raws), missing);
+        // (as stored in the file; stood upright as they are packed)
+        deliver(start, encodeFrames(raws, d.pixelOrder), missing);
         await yieldJs();
       }
     },

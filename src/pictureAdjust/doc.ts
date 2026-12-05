@@ -72,6 +72,7 @@ export interface AdjustedExperiment {
   rotation?: unknown;
   photoRotations?: unknown;
   visibleShift?: unknown;
+  photoVisibleShifts?: unknown;
 }
 
 /** An experiment's settings, read once: a recording's views, or a photo set's by photo. */
@@ -104,8 +105,9 @@ export function anyAdjusted(all: ExperimentAdjusts): boolean {
 
 /**
  * The fields a copy of the experiment carries so that it opens as its source does: processed where the
- * source is, and the same way up (ExperimentDoc.rotation — the copy shares the source's frames, which
- * are stored as the sensor saw them).
+ * source is, the same way up (ExperimentDoc.rotation — the copy shares the source's frames, which are
+ * stored as the sensor saw them), and its visible picture where its owner aligned it
+ * (ExperimentDoc.visibleShift).
  */
 export function adjustFieldsOf(src: AdjustedExperiment): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -116,6 +118,7 @@ export function adjustFieldsOf(src: AdjustedExperiment): Record<string, unknown>
   if (src.rotation === 90 || src.rotation === 180 || src.rotation === 270) out.rotation = src.rotation;
   if (Array.isArray(src.photoRotations)) out.photoRotations = src.photoRotations;
   if (src.visibleShift && typeof src.visibleShift === 'object') out.visibleShift = src.visibleShift;
+  if (Array.isArray(src.photoVisibleShifts)) out.photoVisibleShifts = src.photoVisibleShifts;
   return out;
 }
 

@@ -16,23 +16,45 @@ type Grid = readonly number[] | Float32Array;
 
 // This module imports three.js and is code-split (loaded lazily on first modal open).
 
-// Plane footprint (keeps the 120x160 sensor aspect ratio) and how tall the relief stands.
-const PLANE_W = 1.2;
-const PLANE_H = 1.6;
+// Plane footprint (keeps the grid's aspect ratio: 1.2 × 1.6 for the sensor's own 120 × 160, the other
+// way about for a capture shown on its side) and how tall the relief stands.
+const PLANE_LONG = 1.6;
 const RELIEF = 0.6;
+
+/**
+ * The world-space box the surface stands in, for a grid of `nx` × `ny` cells (the mesh is a
+ * PlaneGeometry rotated flat): X = image width, Y = temperature (height), Z = image height. The grid's
+ * longer side is PLANE_LONG, so the sensor's 120 × 160 is the 1.2 × 1.6 it always was, and a capture
+ * stood upright from its side (160 × 120, see thermalSurface3D) is 1.6 × 1.2.
+ */
+interface Box {
+  w: number; // plane width (X)
+  h: number; // plane height (Z)
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+const boxOf = (nx: number, ny: number): Box => {
+  const long = Math.max(nx, ny, 1);
+  const w = (PLANE_LONG * nx) / long;
+  const h = (PLANE_LONG * ny) / long;
+  return { w, h, x0: -w / 2, x1: w / 2, z0: -h / 2, z1: h / 2 };
+};
 
 interface SurfaceMeshProps {
   grid: Grid;
+  nx: number;
+  ny: number;
   min: number;
   max: number;
 }
 
 /** A displaced, vertex-colored plane: height = temperature, color = blue→red ramp. */
-const SurfaceMesh = forwardRef<THREE.Mesh, SurfaceMeshProps>(({ grid, min, max }, ref) => {
+const SurfaceMesh = forwardRef<THREE.Mesh, SurfaceMeshProps>(({ grid, nx, ny, min, max }, ref) => {
   const geometry = useMemo(() => {
-    const w = IR_ARRAY_WIDTH;
-    const h = IR_ARRAY_HEIGHT;
-    const geo = new THREE.PlaneGeometry(PLANE_W, PLANE_H, w - 1, h - 1);
+    const box = boxOf(nx, ny);
+    const geo = new THREE.PlaneGeometry(box.w, box.h, nx - 1, ny - 1);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     const span = max - min || 1;
@@ -48,7 +70,7 @@ const SurfaceMesh = forwardRef<THREE.Mesh, SurfaceMeshProps>(({ grid, min, max }
     pos.needsUpdate = true;
     geo.computeVertexNormals();
     return geo;
-  }, [grid, min, max]);
+  }, [grid, nx, ny, min, max]);
 
   // Dispose the previous geometry when it changes or the mesh unmounts.
   useEffect(() => () => geometry.dispose(), [geometry]);
@@ -62,23 +84,20 @@ const SurfaceMesh = forwardRef<THREE.Mesh, SurfaceMeshProps>(({ grid, min, max }
 });
 SurfaceMesh.displayName = 'SurfaceMesh';
 
-// World-space extent of the surface volume (the mesh is a PlaneGeometry rotated flat):
-//   X = image width, Y = temperature (height), Z = image height.
-const X0 = -PLANE_W / 2;
-const X1 = PLANE_W / 2;
+// The surface volume's vertical extent (its footprint is the grid's: boxOf).
 const Y0 = 0;
 const Y1 = RELIEF;
-const Z0 = -PLANE_H / 2;
-const Z1 = PLANE_H / 2;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** Floor + two far walls of gridlines forming a 3-axis coordinate box around the surface. */
-const GridLines = () => {
+const GridLines = ({ box }: { box: Box }) => {
   const geometry = useMemo(() => {
-    const nx = 6;
+    const { x0: X0, x1: X1, z0: Z0, z1: Z1 } = box;
+    // One gridline every 0.2 world units along each side: 6 × 8 under the sensor's 1.2 × 1.6.
+    const nx = Math.round(box.w / 0.2);
     const ny = 5;
-    const nz = 8;
+    const nz = Math.round(box.h / 0.2);
     const p: number[] = [];
     // floor (Y = Y0)
     for (let i = 0; i <= nx; i++) {
@@ -110,7 +129,7 @@ const GridLines = () => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     return g;
-  }, []);
+  }, [box]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <lineSegments geometry={geometry}>
@@ -135,12 +154,14 @@ interface LabelProps {
   unit: TemperatureUnit;
   // The surface mesh to depth-test labels against, so a tick hides when the relief is in front of it.
   occludeRef: RefObject<THREE.Mesh>;
+  box: Box;
 }
 
 const TICKS = [0, 0.5, 1];
 
 /** Numeric tick values on all three axes (temperature + image pixel coordinates) and axis titles. */
-const AxesLabels = ({ min, max, unit, occludeRef }: LabelProps) => {
+const AxesLabels = ({ min, max, unit, occludeRef, box }: LabelProps) => {
+  const { x0: X0, x1: X1, z0: Z0, z1: Z1 } = box;
   const sym = temperatureSymbol(unit);
   // drei raycasts toward each <Html> and hides it whenever this mesh sits between it and the camera.
   const occlude = useMemo(() => [occludeRef], [occludeRef]);
@@ -193,9 +214,10 @@ const AxesLabels = ({ min, max, unit, occludeRef }: LabelProps) => {
  * Isotherm contour lines traced on the surface. Because height encodes temperature, an isotherm at
  * temperature T is a horizontal slice at constant world-Y — classic topographic contours.
  */
-const Isotherms3D = ({ grid, min, max }: { grid: Grid; min: number; max: number }) => {
+const Isotherms3D = ({ grid, nx, ny, min, max }: { grid: Grid; nx: number; ny: number; min: number; max: number }) => {
   const geometry = useMemo(() => {
-    const lines = computeIsotherms(grid, IR_ARRAY_WIDTH, IR_ARRAY_HEIGHT, ISO_LEVELS);
+    const { x0: X0, x1: X1, z0: Z0, z1: Z1 } = boxOf(nx, ny);
+    const lines = computeIsotherms(grid, nx, ny, ISO_LEVELS);
     const span = max - min || 1;
     const p: number[] = [];
     const c: number[] = [];
@@ -212,7 +234,7 @@ const Isotherms3D = ({ grid, min, max }: { grid: Grid; min: number; max: number 
     g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
     return g;
-  }, [grid, min, max]);
+  }, [grid, nx, ny, min, max]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   // Unlit (lineBasicMaterial) so the contours stay bright against the shaded surface.
   return (
@@ -224,6 +246,10 @@ const Isotherms3D = ({ grid, min, max }: { grid: Grid; min: number; max: number 
 
 interface Props {
   grid: Grid;
+  // The grid's size, when it is not the sensor's own 120 × 160: a capture filed on its side is handed
+  // over stood upright, 160 × 120 (thermalSurface3D), and the surface is that much wider than deep.
+  nx?: number;
+  ny?: number;
   min: number;
   max: number;
   unit: TemperatureUnit;
@@ -258,8 +284,19 @@ const FitCamera = () => {
   return null;
 };
 
-const Surface3DScene = ({ grid, min, max, unit, showGrid, showIsotherms, glRef }: Props) => {
+const Surface3DScene = ({
+  grid,
+  nx = IR_ARRAY_WIDTH,
+  ny = IR_ARRAY_HEIGHT,
+  min,
+  max,
+  unit,
+  showGrid,
+  showIsotherms,
+  glRef,
+}: Props) => {
   const meshRef = useRef<THREE.Mesh>(null);
+  const box = useMemo(() => boxOf(nx, ny), [nx, ny]);
   return (
     <Canvas
       style={{ display: 'block' }}
@@ -273,10 +310,10 @@ const Surface3DScene = ({ grid, min, max, unit, showGrid, showIsotherms, glRef }
       <ambientLight intensity={0.7} />
       <directionalLight position={[3, 5, 2]} intensity={1.1} />
       <directionalLight position={[-3, 2, -2]} intensity={0.35} />
-      <SurfaceMesh ref={meshRef} grid={grid} min={min} max={max} />
-      {showGrid && <GridLines />}
-      {showGrid && <AxesLabels min={min} max={max} unit={unit} occludeRef={meshRef} />}
-      {showIsotherms && <Isotherms3D grid={grid} min={min} max={max} />}
+      <SurfaceMesh ref={meshRef} grid={grid} nx={nx} ny={ny} min={min} max={max} />
+      {showGrid && <GridLines box={box} />}
+      {showGrid && <AxesLabels min={min} max={max} unit={unit} occludeRef={meshRef} box={box} />}
+      {showIsotherms && <Isotherms3D grid={grid} nx={nx} ny={ny} min={min} max={max} />}
       <FitCamera />
       <OrbitControls enablePan={false} minDistance={1.2} maxDistance={6} target={ORBIT_TARGET.toArray()} />
     </Canvas>

@@ -8,6 +8,8 @@ import { displayTemp, formatDuration, temperatureSymbol } from '../../../utils/h
 import { downloadDataURL, timestampedName } from '../../../utils/exporters';
 import useCommonStore from '../../../stores/common';
 import { readViewerPref, writeViewerPref } from '../../../utils/viewerPrefs';
+import { useFrameRotation } from '../../../measure/frameRotation';
+import { rotateGrid } from '../../../measure/core/pictureRotation';
 
 // The miniplayer's resting corner (its fixed top-left before any drag), and where its drag offset and
 // size are remembered in this browser (viewerPrefs).
@@ -217,6 +219,10 @@ const ThermalSurface3D = ({
   hostTransport,
 }: Props) => {
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
+  // Which way up the capture on the player is (measure/frameRotation.ts — the image player's own word,
+  // its Process panel's Rotate being tried included; 0 on a video and wherever no player says otherwise).
+  // The frames come as the sensor saw them; the surface is of the scene as the frame box shows it.
+  const frameRotation = useFrameRotation((s) => s.rotation);
   const nodeRef = useRef<HTMLDivElement>(null);
 
   // The miniplayer is always compact; in place it depends on how wide the player box is (measured below).
@@ -425,14 +431,18 @@ const ThermalSurface3D = ({
   const data = useMemo(() => {
     if (!frameBuffer) return null;
     try {
-      const { temps, min, max } = getDecodedFrame(frameBuffer); // per-pixel Celsius + frame stats, decoded once
+      const { temps, width, height, min, max } = getDecodedFrame(frameBuffer); // per-pixel Celsius + frame stats, decoded once
       if (!isFinite(min) || !isFinite(max)) return null;
-      return { grid: temps, min, max };
+      if (frameRotation === 0) return { grid: temps, nx: width, ny: height, min, max };
+      // A capture filed turned: the grid stood upright (a new array — the decoded one is shared), wider
+      // than tall after a quarter turn. The stats are of the same values either way.
+      const upright = rotateGrid({ nx: width, ny: height, data: temps }, frameRotation);
+      return { grid: upright.data, nx: upright.nx, ny: upright.ny, min, max };
     } catch (e) {
       console.error('failed to decode frame for 3D surface', e);
       return null;
     }
-  }, [frameBuffer]);
+  }, [frameBuffer, frameRotation]);
 
   const sym = temperatureSymbol(temperatureUnit);
   // The surface's own transport: whenever the host's isn't on screen (see Props.hostTransport).
@@ -489,6 +499,8 @@ const ThermalSurface3D = ({
         <Suspense fallback={<div style={centered}>Loading 3D…</div>}>
           <Surface3DScene
             grid={data.grid}
+            nx={data.nx}
+            ny={data.ny}
             min={data.min}
             max={data.max}
             unit={temperatureUnit}

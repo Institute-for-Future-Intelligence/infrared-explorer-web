@@ -121,12 +121,20 @@ function bytesToBase64(bytes: Uint8Array): string {
  * page's temperatures are the app's. A null frame (unreadable) is sent as
  * zeros and named in `missing`, which the page fills with NaN.
  */
-export function encodeFrames(raws: (Uint8Array | null)[]): string {
+export function encodeFrames(
+  raws: (Uint8Array | null)[],
+  /**
+   * For each pixel sent, the index of the stored pixel it is: a take made
+   * with the camera turned goes to the page stood upright (the phone's
+   * takeData.uprightPixelOrder). None = as stored.
+   */
+  order?: ArrayLike<number> | null,
+): string {
   const out = new Uint8Array(raws.length * FRAME_BYTES);
   let p = 0;
   for (const raw of raws) {
     for (let i = 0; i < IR_ARRAY_LENGTH; i++) {
-      const off = i * INTSIZE + 2;
+      const off = (order ? order[i] : i) * INTSIZE + 2;
       if (raw && off + 2 <= raw.length) {
         out[p++] = raw[off];
         out[p++] = raw[off + 1];
@@ -586,6 +594,12 @@ __LIBRARY__
       current = {runId: runId, printedLen: 0, truncated: false, dropped: 0, pictures: 0};
       saved = {};
       if (savedNow && typeof savedNow === 'object') { for (var sk in savedNow) { if (typeof savedNow[sk] === 'string') { saved[sk] = savedNow[sk]; } } }
+      // The grid this run's frames are on: the takes' own (all of one shape — the host sees to it),
+      // 120 × 160 unless they were made with the camera turned.
+      W = __W__; H = __H__;
+      if (takesMeta.length > 0 && takesMeta[0].width > 0 && takesMeta[0].height > 0 && takesMeta[0].width * takesMeta[0].height === N) {
+        W = takesMeta[0].width; H = takesMeta[0].height;
+      }
       var takes = [];
       for (var i = 0; i < takesMeta.length; i++) { takes.push(makeTake(takesMeta[i], i)); }
       runTakes = takes;
@@ -1151,8 +1165,8 @@ const LIBRARY = `
 
 /** The sandbox page: a content-security policy that allows nothing from outside, and the runtime. */
 export function sandboxHtml(): string {
-  const script = RUNTIME.replace('__W__', String(IR_ARRAY_WIDTH))
-    .replace('__H__', String(IR_ARRAY_HEIGHT))
+  const script = RUNTIME.replace(/__W__/g, String(IR_ARRAY_WIDTH))
+    .replace(/__H__/g, String(IR_ARRAY_HEIGHT))
     .replace('__PALETTE__', JSON.stringify(ironPalette()))
     .replace('__PRINT_LIMIT__', String(PRINT_LIMIT))
     .replace('__PICTURE_LIMIT__', String(PICTURE_LIMIT))

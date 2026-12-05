@@ -1,10 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import Draggable, { DraggableData, DraggableEvent, DraggableProps } from 'react-draggable';
+import { DraggableCore, DraggableCoreProps, DraggableData, DraggableEvent } from 'react-draggable';
 import React from 'react';
 
 // react-draggable is a class component whose props are all flagged required under the
 // resolved @types/react; cast to partial so JSX defaults apply (runtime behavior unchanged).
-const DraggableBox = Draggable as unknown as React.ComponentType<Partial<DraggableProps>>;
+// Its CORE, which only follows the press (mouse and touch alike, `cancel`, the Ctrl-press rule) and keeps
+// no position of its own: the probe stands where the store has it, and a drag writes the store on every
+// move. The full Draggable moved the node by the pointer's travel ON SCREEN, which is not the node's own
+// frame once the frame is shown turned (measure/framePointer.ts) — a probe dragged right went down.
+const DraggableBox = DraggableCore as unknown as React.ComponentType<Partial<DraggableCoreProps>>;
 import { MeasuringAreaType, Thermometer } from '../../../types';
 import useCommonStore from '../../../stores/common';
 import { displayTemp, displayTempDelta, temperatureSymbol } from '../../../utils/helpers';
@@ -12,6 +16,8 @@ import { getThermometerValue } from '../../../utils/temperatureReader';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { seriesColor as seriesColorOf } from '../../../utils/constants';
 import { isToggleClick } from '../frameItemSelection';
+import { framePointAt, turnedCursor } from '../../../measure/framePointer';
+import { useFrameRotation } from '../../../measure/frameRotation';
 
 const DEFAULT_AREA = 0.15; // fractional default size when switching to a measuring area
 const HANDLE_SIZE = 8; // px – measuring-area resize handle
@@ -159,11 +165,15 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
 
   // Tear down any in-flight handle-drag listeners if the thermometer unmounts mid-resize.
   useEffect(() => () => resizeCleanup.current?.(), []);
+  // A drag of the whole probe: how far the probe point stood from the pointer when it was pressed (px of
+  // the wrapper's own box), and whether the pointer has moved since.
+  const dragRef = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
+  // Which way up the frame is shown: the handles' cursors point the way they pull on screen.
+  const frameTurn = useFrameRotation((s) => s.rotation);
 
   if (!wrapperSize || wrapperSize.w === 0) return null;
-  // Controlled position: react-draggable re-renders here whenever wrapperSize changes (no remount). It
-  // uses its own drag state while dragging and snaps back to this on stop, where onDragStop has just
-  // written the new fraction to the store — so `position` recomputes to the same spot and there's no jump.
+  // Where the probe stands, from the store alone: re-projected whenever wrapperSize changes (no remount),
+  // and following a drag because the drag writes the store on every move.
   const position = { x: x * wrapperSize.w, y: y * wrapperSize.h };
 
   // State accent for the glyph outline + measuring-area border: the selected amber wins over hover teal
@@ -177,13 +187,39 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
   const onPointerEnter = () => useCommonStore.getState().hoverThermometer(id);
   const onPointerLeave = () => useCommonStore.getState().hoverThermometer(null);
 
+  // The pointer of a drag, as a point of the wrapper's own box — the frame as stored, whichever way up it
+  // is shown (measure/framePointer.ts). The core reports it in px from its offset parent's box on screen
+  // (mouse or the touch it is following); that is put back into a point of the screen first.
+  const pointerOf = (data: DraggableData) => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return null;
+    const parent = (data.node.offsetParent as HTMLElement | null) ?? wrapper;
+    const from = parent.getBoundingClientRect();
+    return framePointAt(wrapper, data.x + from.left - parent.scrollLeft, data.y + from.top - parent.scrollTop);
+  };
+  const onDragStart = (data: DraggableData) => {
+    const p = pointerOf(data);
+    dragRef.current = p ? { dx: p.x - x * p.width, dy: p.y - y * p.height, moved: false } : null;
+  };
   // Where the drag has the probe, written to the store on every move and again on release — not on release
   // alone: onUpdate re-reads the probe from the frame on screen, so its own reading and every chart that
   // plots it (T(t), T(x), T(y), colour against temperature) follow the probe while it is still being dragged.
+  // The probe keeps the offset from the pointer it was pressed at, and stays inside the frame (its last
+  // pixel: a fraction of exactly 1 is one past the grid).
   const onDragMove = (_e: DraggableEvent, data: DraggableData) => {
-    const wrapper = wrapperRef.current;
-    if (!wrapper) return;
-    onUpdate(id, data.x / wrapper.clientWidth, data.y / wrapper.clientHeight);
+    const drag = dragRef.current;
+    const p = pointerOf(data);
+    if (!drag || !p || p.width <= 0 || p.height <= 0) return;
+    drag.moved = true;
+    const px = Math.min(Math.max(p.x - drag.dx, 0), Math.max(0, p.width - 1));
+    const py = Math.min(Math.max(p.y - drag.dy, 0), Math.max(0, p.height - 1));
+    onUpdate(id, px / p.width, py / p.height);
+  };
+  const onDragStop = (e: DraggableEvent, data: DraggableData) => {
+    // A press that never moved leaves the probe exactly where it is (and re-reads it, as a drop does).
+    if (dragRef.current?.moved) onDragMove(e, data);
+    else onUpdate(id, x, y);
+    dragRef.current = null;
   };
 
   const showArea = measuringAreaType === MeasuringAreaType.Rectangle || measuringAreaType === MeasuringAreaType.Ellipse;
@@ -210,26 +246,28 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
 
     // Re-read the wrapper + node rects on EVERY move (not once at drag start): the analyzer page now
     // scrolls, so a wheel mid-resize would otherwise compare live cursor coords against stale rects and
-    // jump the measuring area. (Mirrors annotations.tsx's per-move getBoundingClientRect.)
+    // jump the measuring area. (Mirrors annotations.tsx's per-move getBoundingClientRect.) Both points are
+    // taken in the wrapper's own box — the frame as stored — so a handle that widens the area widens it
+    // whichever way up the frame is shown (measure/framePointer.ts).
     const apply = (clientX: number, clientY: number) => {
-      const wrapRect = wrapper.getBoundingClientRect();
       const c = node.getBoundingClientRect(); // 1px node → its centre is the thermometer point
-      const centerX = c.left + c.width / 2;
-      const centerY = c.top + c.height / 2;
+      const center = framePointAt(wrapper, c.left + c.width / 2, c.top + c.height / 2);
+      const at = framePointAt(wrapper, clientX, clientY);
+      if (at.width <= 0 || at.height <= 0) return;
       const fields: Partial<Thermometer> = {};
       if (dx !== 0) {
         const wPx = Math.min(
-          Math.max(2 * Math.abs(clientX - centerX), MIN_AREA_PX),
-          2 * Math.min(centerX - wrapRect.left, wrapRect.right - centerX),
+          Math.max(2 * Math.abs(at.x - center.x), MIN_AREA_PX),
+          2 * Math.min(center.x, at.width - center.x),
         );
-        fields.measuringAreaWidth = wPx / wrapRect.width;
+        fields.measuringAreaWidth = wPx / at.width;
       }
       if (dy !== 0) {
         const hPx = Math.min(
-          Math.max(2 * Math.abs(clientY - centerY), MIN_AREA_PX),
-          2 * Math.min(centerY - wrapRect.top, wrapRect.bottom - centerY),
+          Math.max(2 * Math.abs(at.y - center.y), MIN_AREA_PX),
+          2 * Math.min(center.y, at.height - center.y),
         );
-        fields.measuringAreaHeight = hPx / wrapRect.height;
+        fields.measuringAreaHeight = hPx / at.height;
       }
       useCommonStore.getState().updateThermometer(id, fields);
       // The reading is the average over the area, so it changes with the area's size: re-read it on every
@@ -268,8 +306,6 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
   return (
     <DraggableBox
       nodeRef={nodeRef}
-      position={position}
-      bounds={'parent'}
       // Don't start a whole-thermometer drag when the gesture begins on a resize handle. This is the
       // only thing that stops it on touch: react-draggable binds its touchstart listener natively in
       // the capture phase, so a handle's synthetic stopPropagation can't reach it — `cancel` (checked
@@ -283,16 +319,19 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
         e.preventDefault(); // a Shift-click would otherwise extend a text selection across the page
         useCommonStore.getState().selectFrameItem('thermometers', id, 'toggle');
       }}
-      onStart={(e) => {
+      onStart={(e, data) => {
         if (isToggleClick(e)) return false; // toggled in onMouseDown; such a click doesn't drag the probe
         useCommonStore.getState().selectFrameItem('thermometers', id);
+        onDragStart(data);
       }}
       onDrag={onDragMove}
-      onStop={onDragMove}
+      onStop={onDragStop}
     >
       <div
         ref={nodeRef}
         className={`draggable-div${selected ? ' draggable-div--selected' : ''}`}
+        // Where the store has the probe, in the wrapper's own px (see `position`).
+        style={{ transform: `translate(${position.x}px, ${position.y}px)` }}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
         // Right-click selects this thermometer — keeping a multi-selection it's part of, so the menu can
@@ -339,7 +378,7 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
                       boxShadow: '0 1px 3px rgba(0, 0, 0, 0.35)',
                       pointerEvents: 'auto',
                       touchAction: 'none',
-                      cursor: h.cursor,
+                      cursor: turnedCursor(h.cursor, frameTurn),
                       zIndex: 101,
                     }}
                   />

@@ -2,7 +2,8 @@
 // offset says: pushed in from an edge, moved to the anchor's other side when it has no room on its own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeAnnotationText, type AnnotationTextPlacement } from './annotationPlacement';
+import { placeAnnotationText, placeTurnedAnnotationText, type AnnotationTextPlacement } from './annotationPlacement';
+import { PICTURE_ROTATIONS, rotatePx, uprightSize } from '../../../measure/core/pictureRotation';
 
 // A 400 × 300 frame, a text 100 wide and 20 tall, standing 2 px above the line's end.
 const frame = { width: 400, height: 300 };
@@ -56,6 +57,55 @@ test('every text is inside, wherever the anchor and the offset are, and the answ
         assert.ok(inside(once), `anchor ${ax}, end ${ex},${ey}`);
         // what a drag of the text stores is drawn where it was stored
         assert.deepEqual(place(ax, { x: once.x, y: once.y }), once);
+      }
+    }
+  }
+});
+
+// A frame shown turned: the overlay is laid out in the frame as stored (300 × 400 here) and shown turned,
+// and the upright text has to fit the picture as it is seen.
+test('on a frame that is not turned, the turned placement is the plain one', () => {
+  for (const [ax, ex, ey] of [
+    [300, 250, 150],
+    [20, -12, 190],
+    [390, 430, 5],
+  ]) {
+    assert.deepEqual(
+      placeTurnedAnnotationText({ x: ax, y: 77 }, { x: ex, y: ey }, text, frame, 0, 2),
+      placeAnnotationText(ax, { x: ex, y: ey }, text, frame, 2),
+    );
+  }
+});
+
+test('on a turned frame the upright text is inside the picture as seen, and the answer is stable', () => {
+  const stored = { width: 300, height: 400 };
+  for (const r of PICTURE_ROTATIONS) {
+    const seen = uprightSize(stored.width, stored.height, r);
+    for (let ax = 0; ax <= 300; ax += 60) {
+      for (let ay = 0; ay <= 400; ay += 80) {
+        for (const [ex, ey] of [
+          [-50, -30],
+          [10, 390],
+          [150, 200],
+          [340, 20],
+          [295, 430],
+        ]) {
+          const anchor = { x: ax, y: ay };
+          const once = placeTurnedAnnotationText(anchor, { x: ex, y: ey }, text, stored, r, 2);
+          // The end of the line, where the picture as seen has it: the text runs from there, upright.
+          const up = rotatePx(once.x, once.y, stored.width, stored.height, r);
+          const left = once.toLeft ? up.x - text.width : up.x;
+          const top = up.y - 2 - text.height;
+          const eps = 1e-6;
+          assert.ok(
+            left >= -eps && left + text.width <= seen.width + eps && top >= -eps && up.y - 2 <= seen.height + eps,
+            `turn ${r}, anchor ${ax},${ay}, end ${ex},${ey}`,
+          );
+          // what a drag of the text stores is drawn where it was stored
+          const again = placeTurnedAnnotationText(anchor, { x: once.x, y: once.y }, text, stored, r, 2);
+          assert.ok(Math.abs(again.x - once.x) < eps && Math.abs(again.y - once.y) < eps, `stable at turn ${r}`);
+          assert.equal(again.toLeft, once.toLeft);
+        }
       }
     }
   }

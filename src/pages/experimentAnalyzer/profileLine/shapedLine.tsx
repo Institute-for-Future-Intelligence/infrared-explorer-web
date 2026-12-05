@@ -53,6 +53,9 @@ import { sampleArcProfile, sampleHeatFlow, sampleHeatFlowArrows } from '../../..
 import { DecodedFrame } from '../../../utils/thermalFrame';
 import { displayTemp, displayTempDelta, temperatureSymbol } from '../../../utils/helpers';
 import { TemperatureUnit } from '../../../types';
+import { turnedCursor } from '../../../measure/framePointer';
+import type { PictureRotation } from '../../../measure/core/pictureRotation';
+import { useFrameRotation } from '../../../measure/frameRotation';
 
 // The line probes whose measure points are not on one segment — the thermoprotractor, the heat flow arrow
 // and a thermoruler that has been folded — drawn over the frame in the thermoruler's
@@ -138,6 +141,11 @@ const hole = (x: number, y: number) =>
 // The label pill, and under it (when there is one) the readout line — centred on x, the pill's top at y.
 // The pill is part of the marker to the pointer, as a thermometer's is: it moves the marker, and a
 // right-click on it opens the marker's menu (the name is what one reaches for to act on a thing).
+// `turn`: the frame is shown turned (measure/core/pictureRotation.ts) and the block hangs off a shape at
+// (x, y), on the side that is DOWN in the frame as stored — it is stood upright as one, plate and text
+// together, and hung off the same point on that same side of the shape as it is seen (to its left a
+// quarter turn clockwise, above it upside down, to its right the other quarter). A block that reads
+// along its line (a folded thermoruler's) is given none: it turns with the line.
 const LabelBlock = ({
   x,
   y,
@@ -147,6 +155,7 @@ const LabelBlock = ({
   selected,
   onGrab,
   onMenu,
+  turn = 0,
 }: {
   x: number;
   y: number;
@@ -156,14 +165,26 @@ const LabelBlock = ({
   selected: boolean;
   onGrab: (e: ReactPointerEvent, mode: GrabMode) => void;
   onMenu: () => void;
+  turn?: PictureRotation;
 }) => {
   const labelW = textWidth(label, LABEL_FONT_CSS);
   const statsW = stats ? textWidth(stats, LABEL_FONT_CSS) : 0;
   const labelCy = y + PILL_H / 2;
   const statsH = LINE_H + 2 * STATS_PAD;
   const statsCy = labelCy + LINE_H + STATS_GAP;
+  // The block's own box: as wide as its wider line, from the pill's top to the foot of its last line.
+  const blockW = Math.max(labelW + 2 * PILL_PAD_X, stats ? statsW + 2 * STATS_PAD : 0);
+  const blockH = stats ? statsCy + statsH / 2 - y : PILL_H;
+  const stood =
+    turn === 90
+      ? `rotate(-90 ${f(x)} ${f(y)}) translate(${f(-blockW / 2)} ${f(-blockH / 2)})`
+      : turn === 180
+        ? `rotate(180 ${f(x)} ${f(y)}) translate(0 ${f(-blockH)})`
+        : turn === 270
+          ? `rotate(90 ${f(x)} ${f(y)}) translate(${f(blockW / 2)} ${f(-blockH / 2)})`
+          : undefined;
   return (
-    <g style={{ pointerEvents: 'none' }}>
+    <g style={{ pointerEvents: 'none' }} transform={stood}>
       <rect
         className="profile-line-hit"
         x={x - labelW / 2 - PILL_PAD_X}
@@ -177,6 +198,8 @@ const LabelBlock = ({
         onContextMenu={onMenu}
       />
       <text
+        // (Its turn is its block's — App.css `.frame-turn svg text`.)
+        className="frame-turn-own"
         x={x}
         y={labelCy}
         dominantBaseline="central"
@@ -197,6 +220,7 @@ const LabelBlock = ({
             fill={LABEL_BG}
           />
           <text
+            className="frame-turn-own"
             x={x}
             y={statsCy}
             dominantBaseline="central"
@@ -277,6 +301,8 @@ export const ArcMarker = ({
   onEnter,
   onLeave,
 }: MarkerProps & { arc: ArcShape }) => {
+  // Which way up the frame is shown, for where its label stands.
+  const frameTurn = useFrameRotation((s) => s.rotation);
   const cx = arc.cx * w;
   const cy = arc.cy * h;
   const rx = arc.rx * w;
@@ -395,6 +421,7 @@ export const ArcMarker = ({
         selected={selected}
         onGrab={onGrab}
         onMenu={onMenu}
+        turn={frameTurn}
       />
 
       {/* The centre: always marked (it is what the angles are measured about), and a grab of its own. */}
@@ -504,6 +531,8 @@ export const FlowMarker = ({
   onEnter,
   onLeave,
 }: MarkerProps & { flow: FlowShape }) => {
+  // Which way up the frame is shown, for its handles' cursors and where its label stands.
+  const frameTurn = useFrameRotation((s) => s.rotation);
   const cx = flow.cx * w;
   const cy = flow.cy * h;
   const rx = flow.rx * w;
@@ -621,6 +650,7 @@ export const FlowMarker = ({
         selected={selected}
         onGrab={onGrab}
         onMenu={onMenu}
+        turn={frameTurn}
       />
 
       {/* The resize handles, a thermometer's measuring area's: eight of them on the region's box — the
@@ -648,7 +678,12 @@ export const FlowMarker = ({
                 cy={hy}
                 r={AREA_HANDLE_HIT}
                 fill="transparent"
-                style={{ pointerEvents: 'all', cursor: AREA_HANDLE_CURSOR[i], touchAction: 'none' }}
+                style={{
+                  pointerEvents: 'all',
+                  // (The way it pulls ON SCREEN: the frame may be shown turned.)
+                  cursor: turnedCursor(AREA_HANDLE_CURSOR[i], frameTurn),
+                  touchAction: 'none',
+                }}
                 onPointerDown={(e) => onGrab(e, `h${i}` as GrabMode)}
                 onContextMenu={onMenu}
               />

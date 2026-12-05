@@ -9,6 +9,12 @@
  * temperature lines in the analyzer, and their notes (`userNotes`, the app's
  * field) are its annotations — what the user wrote on the picture, where,
  * and for which stretch of the take.
+ *
+ * A take made with the camera turned is told upright, as the phone tells it
+ * (takeShape.ts): `frame` says its size and why, the sheets and pictures are
+ * of the scene as it stood, and a sensor's or a note's place is its place on
+ * that picture. Each sensor is still READ off the stored frames
+ * (CloudTake.sensorValue).
  */
 
 import { compressSeries, seriesStats, type SeriesPoint } from './core/compress';
@@ -26,6 +32,7 @@ import {
   type CloudTake,
 } from './cloudTake';
 import { renderContactSheet, renderThermalJpeg, renderVisibleJpeg, type SheetTile } from './render';
+import { photoTurnsNote, turnedFrameNote } from './takeShape';
 
 type Json = Record<string, unknown>;
 
@@ -141,9 +148,17 @@ export async function takeOverview(
     title: d.title,
     description: d.description,
   };
+  // (As they stand on the upright picture; sensor k is read by its number: d.sensorValue(k, frame).)
   const sensors = d.sensors;
   const notes = await readUserNotes(d);
   const images: OutImage[] = [];
+  // a take wider than tall gets sheets whose cells are (render.ts)
+  const landscape = d.width > d.height;
+  // what the frame is, when it is not the usual one, or which photos of a set lie turned
+  const shapeNotes: Json = {
+    ...(turnedFrameNote(d) ?? {}),
+    ...(photoTurnsNote(d) ? { photoTurns: photoTurnsNote(d) } : {}),
+  };
 
   if (d.kind === 'photo') {
     const n = d.frameCount;
@@ -152,6 +167,7 @@ export async function takeOverview(
       kind: n === 1 ? 'photo' : 'photo set',
       ...(n === 1 ? {} : { photos: n }),
       conditions,
+      ...shapeNotes,
     };
     // what the user wrote on the picture(s)
     if (notes.length > 0) {
@@ -167,9 +183,9 @@ export async function takeOverview(
       const celsius = await d.celsius(0);
       // No whole-frame statistics here: run_code reads them when the AI wants them.
       out.sensors = await Promise.all(
-        sensors.map(async (s) => ({
+        sensors.map(async (s, k) => ({
           ...sensorPlace(s),
-          ...(s.kind === 'line' ? { maxC: r2(await d.sensorValue(s, 0)) } : { valueC: r2(await d.sensorValue(s, 0)) }),
+          ...(s.kind === 'line' ? { maxC: r2(await d.sensorValue(k, 0)) } : { valueC: r2(await d.sensorValue(k, 0)) }),
         })),
       );
       const span = await takeSpan(d);
@@ -203,10 +219,10 @@ export async function takeOverview(
       out.note = `Each photo is a frame of its own, with no time axis. In look, give a photo by its number (1 to ${n}) in \`times\`; in run_code, photo k is frame index k − 1.`;
       const all = Array.from({ length: n }, (_, i) => i);
       out.sensors = await Promise.all(
-        sensors.map(async (s) => ({
+        sensors.map(async (s, k) => ({
           ...sensorPlace(s),
           [s.kind === 'line' ? 'maxCPerPhoto' : 'valueCPerPhoto']: await Promise.all(
-            all.map((i) => d.sensorValue(s, i).then(r2, () => null)),
+            all.map((i) => d.sensorValue(k, i).then(r2, () => null)),
           ),
         })),
       );
@@ -236,7 +252,7 @@ export async function takeOverview(
           const part = pages.length > 1 ? ` · sheet ${i + 1} of ${pages.length}` : '';
           images.push({
             mime: 'image/jpeg',
-            b64: renderContactSheet(page, `${take.name} · ${kind}${part}`, scale ? { scale } : {}),
+            b64: renderContactSheet(page, `${take.name} · ${kind}${part}`, { ...(scale ? { scale } : {}), landscape }),
             caption: `${take.name}: ${kind}, ${page.length} of ${tiles.length} photos, ${page[0].label} to ${page[page.length - 1].label}${part}`,
             takeId: take.takeId,
           });
@@ -298,6 +314,7 @@ export async function takeOverview(
   };
   const visibleKept = await d.visibleLightKept();
   out.visibleLightKept = visibleKept;
+  Object.assign(out, shapeNotes);
   // the user's sensors, over the whole take (in a stride when the take is long)
   if (sensors.length > 0 && d.hasData) {
     onStatus?.('sensors');
@@ -306,7 +323,7 @@ export async function takeOverview(
       if (!buf) {
         return sensors.map(() => NaN);
       }
-      return Promise.all(sensors.map((s) => d.sensorValue(s, i).catch(() => NaN)));
+      return Promise.all(sensors.map((_s, k) => d.sensorValue(k, i).catch(() => NaN)));
     });
     out.sensors = sensors.map((s, k) => {
       const pts: SeriesPoint[] = indexes.map((i, r) => ({ t: d.timeOf(i), v: rows[r][k] }));
@@ -349,7 +366,10 @@ export async function takeOverview(
       const part = pages.length > 1 ? ` · sheet ${i + 1} of ${pages.length}` : '';
       images.push({
         mime: 'image/jpeg',
-        b64: renderContactSheet(page, `${take.name} · ${kind} over time${part}`, scale ? { scale } : {}),
+        b64: renderContactSheet(page, `${take.name} · ${kind} over time${part}`, {
+          ...(scale ? { scale } : {}),
+          landscape,
+        }),
         caption: `${take.name}: ${kind}, ${page.length} of ${tiles.length} frames across the take, ${page[0].label} to ${page[page.length - 1].label}${part}`,
         takeId: take.takeId,
       });

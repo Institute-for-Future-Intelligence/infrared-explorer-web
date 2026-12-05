@@ -14,6 +14,23 @@ export function modelNameOf(turn: Turn): string | undefined {
 }
 
 /**
+ * The line under a reply that another model wrote because the project's
+ * first gave up: who did not answer, why (the last one's reason, cut short),
+ * and who did. Null for a reply the first model wrote. English until the
+ * i18n pass (CLAUDE.md).
+ */
+export function fallbackNote(turns: Turn[]): string | null {
+  const turn = turns.find(t => t.role === 'assistant' && (t.fallbacks?.length ?? 0) > 0);
+  if (!turn) {
+    return null;
+  }
+  const failed = turn.fallbacks ?? [];
+  const names = failed.map(f => f.label ?? f.model.slice(f.model.indexOf('/') + 1)).join(', ');
+  const why = failed[failed.length - 1]?.error.slice(0, 120);
+  return `${names} did not answer${why ? ` (${why})` : ''}; ${modelNameOf(turn) ?? 'another model'} answered instead.`;
+}
+
+/**
  * What the model that wrote the project's report is called: the one whose
  * reply made the write_report call the report came from. Each call replaces
  * the report, so it is the last one; a call the server refused (an empty

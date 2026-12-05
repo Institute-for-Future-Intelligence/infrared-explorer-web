@@ -22,6 +22,7 @@ import { useMappingIndex } from '../hooks';
 import { getThermometerValue } from '../../../utils/temperatureReader';
 import { cleanRotation, nextRotation, type PictureRotation } from '../../../measure/core/pictureRotation';
 import { useFrameRotation } from '../../../measure/frameRotation';
+import { FRAME_TURN_ATTR } from '../../../measure/framePointer';
 import Thermometers from '../thermometers/thermometers';
 import { buildPlayerContextMenu, clickFraction, sameMenuTarget } from '../thermometers/playerContextMenu';
 import Annotations, { AnnotationsHandle } from '../annotations/annotations';
@@ -80,7 +81,7 @@ import { detectPaletteFromImageSource } from '../../../utils/paletteDetect';
 import { useLongPressContextMenu } from '../../../hooks/useLongPressContextMenu';
 import { playerRegistry, PlayerController } from '../../../components/aiChat/playerRegistry';
 import { blendedFrameBlob } from '../../../utils/blendedFrame';
-import { visibleShiftOf } from '../../../utils/msxSynth';
+import { VisibleShift, visibleShiftOf } from '../../../utils/msxSynth';
 import { adjustedFrameBlob, adjustedFramesYet, canAdjustFrames } from '../../../pictureAdjust/adjustFrame';
 import { hidesScale, NO_ADJUST, PictureAdjust } from '../../../pictureAdjust/core/pictureAdjustParams';
 import {
@@ -169,7 +170,9 @@ const FrameTurn = ({
   rotation === 0 ? (
     <>{children}</>
   ) : (
-    <div ref={boxRef} className={`frame-turn frame-turn-${rotation}`}>
+    // (The turn is said on the box too: what reads a pointer over one of its layers finds it there —
+    // measure/framePointer.ts.)
+    <div ref={boxRef} className={`frame-turn frame-turn-${rotation}`} {...{ [FRAME_TURN_ATTR]: rotation }}>
       {children}
     </div>
   );
@@ -465,12 +468,18 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     rotationDraft && rotationDraft.slot === draftSlot ? rotationDraft.rotation : storedRotation;
   const frameTurnRef = useRef<HTMLDivElement>(null);
   // Where the visible picture stands against the infrared one, when its owner aligned it in the app
-  // (ExperimentDoc.visibleShift): Blended's outlines are drawn there, and the Visible view is shown moved
-  // by the same, so a thermometer set by eye on it reads the thing it is on.
-  const visibleShift = useMemo(
+  // (ExperimentDoc.visibleShift; a photo set says it photo by photo, photoVisibleShifts): Blended's
+  // outlines are drawn there, and the Visible view is shown moved by the same, so a thermometer set by eye
+  // on it reads the thing it is on. `shiftOfFrame`: of any frame (a photo of a set is frame = capture slot);
+  // `visibleShift`: of the frame on screen.
+  const recordingShift = useMemo(
     () => (isPhotoSet ? null : visibleShiftOf(experiment.visibleShift)),
     [isPhotoSet, experiment.visibleShift],
   );
+  const photoShifts = experiment.photoVisibleShifts;
+  const shiftOfFrame = (index: number): VisibleShift | null =>
+    isPhotoSet ? visibleShiftOf(Array.isArray(photoShifts) ? photoShifts[index] : null) : recordingShift;
+  const visibleShift = shiftOfFrame(imgFrameIdxRef.current);
   useEffect(() => {
     useFrameRotation.setState({ rotation: frameRotation });
     return () => useFrameRotation.setState({ rotation: 0 });
@@ -979,6 +988,21 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     const at = (file: string) => getBlob(ref(firebaseStorage, `recordings/${recordingId}/${file}`));
     if (mode === 'ir' && cameraTimed) return paintInfrared(index);
     if (mode !== 'blended') return at(VIEW_MODE_FILE[mode](mappedIndex));
+    // A photo whose visible picture was aligned in the app: the stored blend has its outlines where the
+    // camera put them, so this one is made here, with the outlines moved — as the app shows it. One that
+    // cannot be made (no visible picture after all) falls back to the stored blend below.
+    const shift = shiftOfFrame(index);
+    if (isPhotoSet && shift) {
+      try {
+        const [ir, visBlob] = await Promise.all([
+          madeInfraredCached(index) ?? at(VIEW_MODE_FILE.ir(mappedIndex)),
+          at(VIEW_MODE_FILE.visible(mappedIndex)),
+        ]);
+        return await blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift });
+      } catch {
+        // The stored blend, then.
+      }
+    }
     if (mixFramesRef.current !== false) {
       try {
         const mix = await at(VIEW_MODE_FILE.blended(mappedIndex));
@@ -1004,11 +1028,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       return blendedFrameBlob({
         ir: { kind: 'temps', dat, palette: experiment.palette, scale: frameScaleOf(frames, mappedIndex) },
         vis: visBlob,
-        shift: visibleShift,
+        shift,
       });
     }
     const [ir, visBlob] = await Promise.all([madeInfraredCached(index) ?? at(VIEW_MODE_FILE.ir(mappedIndex)), vis]);
-    return blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift: visibleShift });
+    return blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift });
   };
 
   // The painted infrared frames kept as pictures, oldest first (PAINTED_FRAMES_KEPT). The frame on screen
@@ -1347,7 +1371,12 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     if (isOwner) {
       setSavingProcess(true);
       try {
-        if (turnFields) await saveRotation(experiment.id, turnFields);
+        if (turnFields) {
+          await saveRotation(experiment.id, turnFields);
+          // The AI's opened copy of this recording stood it the old way up (cloudTake keeps one for
+          // a few minutes): dropped, so the next question reads the new one.
+          void import('../ai/recordingAiRunner').then((m) => m.forgetRecording(experiment.id)).catch(() => {});
+        }
         if (adjusted) await savePictureAdjust(experiment.id, fields);
       } catch (e) {
         console.error('failed to save the Process settings', e);
@@ -2193,7 +2222,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             menu={{ items: contextMenuItems }}
             trigger={['contextMenu']}
             rootClassName="player-context-menu"
-            open={menuOpen && frameRotation === 0}
+            open={menuOpen}
             onOpenChange={setMenuOpen}
           >
             <div
@@ -2206,7 +2235,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
               {/* A capture filed turned (measure/core/pictureRotation.ts) is shown upright: the layers that are
                   OF the stored frame — the picture, the Δ view, the isotherms, and further down the sensors,
                   notes and lines — sit in a box turned as one (FrameTurn), letterboxed in the frame box, which
-                  keeps its shape. The box in the flow is then gone, so a hidden copy of the picture keeps the
+                  keeps its shape. They are worked with the pointer as on any frame: each reads a press in its
+                  own box, the frame as stored (measure/framePointer.ts). The box in the flow is then gone, so a hidden copy of the picture keeps the
                   frame box's width. Upright as stored, FrameTurn is nothing and the layers are as they were. */}
               {frameRotation !== 0 && (
                 <img
@@ -2294,14 +2324,6 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                 </div>
               )}
 
-              {/* Turned, the frame's layers take no pointer (a press in a turned box lands where the eye does
-                  not expect): the sensors and notes are read here and moved in the app, and this says so. */}
-              {frameRotation !== 0 && (
-                <div className="frame-turn-note" role="status" data-html2canvas-ignore>
-                  Shown turned: sensors and notes can be moved in the app.
-                </div>
-              )}
-
               <Spotmeter
                 containerRef={imageWrapperRef}
                 // (A frame shown turned: the cursor is read in the turned picture, back in the stored frame.)
@@ -2342,6 +2364,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                   photoOrder={isPhotoSet ? photoOrder : undefined}
                   onCountChange={setAnnotationCount}
                   onCloseContextMenu={() => setMenuOpen(false)}
+                  rotation={frameRotation}
                 />
 
                 {/* Topmost so its endpoint/line hit-shapes win over the full-frame #thermometers-wrapper (a

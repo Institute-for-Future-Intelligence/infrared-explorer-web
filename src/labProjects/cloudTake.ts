@@ -15,6 +15,15 @@
  * them (utils/frameTime playerClock) — the mean rate when the file could
  * not be read.
  *
+ * THE AI IS GIVEN EVERY TAKE UPRIGHT, as on the phone (takeShape.ts; the
+ * app's takeData `rotation`): a take made with the camera turned is stored as
+ * the sensor saw it, with its way up on the document (`rotation`,
+ * `photoRotations`), and what leaves here for the AI is turned at this door —
+ * `celsius` and the frames `readFrames` hands over, `visible`, `sensors`, the
+ * notes, `photoGridRects`. What reads the stored frames directly
+ * (`sensorValue`, `inflated` with `pixelOrder`) keeps the stored coordinates
+ * (`storedSensors`).
+ *
  * Everything reads through the website's own decoders (utils/thermalFrame.ts,
  * utils/temperatureReader.ts), so a number the AI is given is the number the
  * analyzer shows. A frame is one HTTP request: at most 8 are in flight at
@@ -42,7 +51,17 @@ import { getTemperatureAtPosition, getThermometerValue } from '../utils/temperat
 import { getDecodedFrame } from '../utils/thermalFrame';
 import { parseFrameStats, type FrameStatsFile } from './core/frameSelection';
 import type { Take } from './core/types';
-import type { Mark } from './render';
+import { turnPicture, type Mark } from './render';
+import {
+  takeShapeOf,
+  uprightCells,
+  uprightFrame,
+  uprightPixelOrder,
+  uprightPoint,
+  uprightSensor,
+  type PictureRotation,
+  type TakeFrame,
+} from './takeShape';
 
 /** A frame could not be read (missing from the cloud copy, or not a frame). */
 export class FrameUnreadable extends Error {}
@@ -220,11 +239,24 @@ export class CloudTake {
   readonly description: string | null;
   /** Whose experiment it is (the query for its notes is shaped by it, as the sensors' is). */
   readonly ownerId: string;
+  /**
+   * Which way up the take is, and the size of its frames stood upright (takeShape.ts): the clockwise turn
+   * that stands the stored frames upright, 0 for a take given as stored. Everything this take hands to the
+   * AI is turned by it.
+   */
+  readonly rotation: PictureRotation;
+  readonly width: number;
+  readonly height: number;
+  /** A photo set whose photos were not all held the same way (given as stored): each photo's own turn. Else null. */
+  readonly photoTurns: PictureRotation[] | null;
+  /** The experiment's sensors as they stand on the UPRIGHT picture: what is told of them and drawn. */
   readonly sensors: CloudSensor[];
+  /** The same sensors, one for one, where the document keeps them: in the stored frame, for `sensorValue`. */
+  readonly storedSensors: CloudSensor[];
   /**
    * For a photo that does not fill the 120 × 160 grid (ExperimentDoc.photoGridRects — a picture of another
    * shape, uploaded from the website): the cells that are the photo, by photo (index 0 = photo 1; null =
-   * the whole grid). Null when every photo fills it.
+   * the whole grid) — cells of the UPRIGHT grid. Null when every photo fills it.
    */
   readonly photoGridRects: ({ x: number; y: number; width: number; height: number } | null)[] | null;
   /** Recording-frame numbers (1-based) of each player index: a clipped copy keeps only its segments' frames. */
@@ -234,8 +266,9 @@ export class CloudTake {
   /** A camera-timed take's capture times by recording frame (ms; index 0 = frame 1), when they were read. */
   private readonly captureMs: readonly number[] | null;
   private visibleBlobs = new Map<number, Promise<Blob | null>>();
-  private visibleImages = new Map<number, Promise<HTMLImageElement | null>>();
+  private visibleImages = new Map<number, Promise<HTMLImageElement | HTMLCanvasElement | null>>();
   private stats: Promise<FrameStatsFile | null> | null = null;
+  private order: Int32Array | null | undefined;
 
   constructor(
     readonly take: Take,
@@ -297,11 +330,19 @@ export class CloudTake {
     this.title = typeof d.displayName === 'string' && d.displayName.trim() ? d.displayName.trim() : null;
     this.description = typeof d.description === 'string' && d.description.trim() ? d.description.trim() : null;
     this.ownerId = typeof d.ownerId === 'string' ? d.ownerId : '';
-    this.sensors = sensors;
+    const shape = takeShapeOf(d, photos, this.frameCount);
+    this.rotation = shape.rotation;
+    this.width = shape.width;
+    this.height = shape.height;
+    this.photoTurns = shape.photoTurns;
+    this.storedSensors = sensors;
+    this.sensors = sensors.map((s) => uprightSensor(s, shape.rotation));
     const whole = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
     const rects =
       photos && Array.isArray(d.photoGridRects)
-        ? d.photoGridRects.map((r) => (r && whole(r.x) && whole(r.y) && r.width >= 1 && r.height >= 1 ? r : null))
+        ? d.photoGridRects.map((r) =>
+            r && whole(r.x) && whole(r.y) && r.width >= 1 && r.height >= 1 ? uprightCells(r, shape.rotation) : null,
+          )
         : [];
     this.photoGridRects = rects.some((r) => r != null) ? rects : null;
   }
@@ -371,7 +412,10 @@ export class CloudTake {
     return buf;
   }
 
-  /** The inflated .dat body of frame `i` (four bytes a cell), as the sandbox's frame codec takes it. */
+  /**
+   * The inflated .dat body of frame `i` (four bytes a cell), as the sandbox's frame codec takes it — the
+   * frame AS STORED; `pixelOrder` is what stands it upright there.
+   */
   async inflated(i: number): Promise<Uint8Array> {
     const buf = await this.deflated(i);
     try {
@@ -381,18 +425,42 @@ export class CloudTake {
     }
   }
 
-  /** Frame `i`'s temperatures (°C, 120 × 160 row-major). */
-  async celsius(i: number): Promise<Float32Array> {
+  /**
+   * For each pixel of the take's upright frame, the index of that pixel in the frame as stored
+   * (core/sandboxPage.ts encodeFrames' `order`); null for a take that is upright as stored.
+   */
+  get pixelOrder(): Int32Array | null {
+    if (this.order === undefined) {
+      this.order = uprightPixelOrder(this.rotation);
+    }
+    return this.order;
+  }
+
+  /** A decoded stored frame as the AI is given it: stood upright, on the take's own grid. */
+  upright(stored: Float32Array): TakeFrame {
+    return uprightFrame(stored, this.rotation);
+  }
+
+  /** Frame `i`'s temperatures (°C, row-major over the take's upright grid: `width` × `height`). */
+  async celsius(i: number): Promise<TakeFrame> {
     const buf = await this.deflated(i);
     try {
-      return getDecodedFrame(buf).temps;
+      return this.upright(getDecodedFrame(buf).temps);
     } catch {
       throw new FrameUnreadable(`Frame ${i} is not a thermal frame.`);
     }
   }
 
-  /** One sensor's reading on frame `i`, as the analyzer reads it: a spot's value, a line's highest reading. */
-  async sensorValue(s: CloudSensor, i: number): Promise<number> {
+  /**
+   * Sensor `k`'s reading on frame `i` (`k` counts `sensors` and `storedSensors` alike), as the analyzer
+   * reads it: a spot's value, a line's highest reading. Read off the stored frame, where the document
+   * keeps the sensor.
+   */
+  async sensorValue(k: number, i: number): Promise<number> {
+    const s = this.storedSensors[k];
+    if (!s) {
+      return NaN;
+    }
     const buf = await this.deflated(i);
     if (s.thermometer) {
       return getThermometerValue(buf, s.thermometer);
@@ -437,13 +505,18 @@ export class CloudTake {
     return p;
   }
 
-  /** Frame `i`'s visible-light picture, decoded for a canvas; null when the take kept none (a 404, remembered). */
-  visible(i: number): Promise<HTMLImageElement | null> {
+  /**
+   * Frame `i`'s visible-light picture, decoded for a canvas and stood upright; null when the take kept
+   * none (a 404, remembered).
+   */
+  visible(i: number): Promise<HTMLImageElement | HTMLCanvasElement | null> {
     const hit = this.visibleImages.get(i);
     if (hit) {
       return hit;
     }
-    const p = this.visibleBlob(i).then((blob) => (blob ? loadImage(blob) : null));
+    const p = this.visibleBlob(i)
+      .then((blob) => (blob ? loadImage(blob) : null))
+      .then((img) => (img ? turnPicture(img, this.rotation) : null));
     this.visibleImages.set(i, p);
     if (this.visibleImages.size > 120) {
       const oldest = this.visibleImages.keys().next().value;
@@ -454,8 +527,15 @@ export class CloudTake {
     return p;
   }
 
-  /** Frame `i`'s visible-light picture as a data URL (what the sandbox's `visible(i)` is answered with); null when none. */
+  /**
+   * Frame `i`'s visible-light picture, upright, as a data URL (what the sandbox's `visible(i)` is answered
+   * with); null when none.
+   */
   async visibleDataUrl(i: number): Promise<string | null> {
+    if (this.rotation !== 0) {
+      const img = await this.visible(i);
+      return img instanceof HTMLCanvasElement ? img.toDataURL('image/jpeg', 0.9) : null;
+    }
     const blob = await this.visibleBlob(i);
     return blob ? blobToDataUrl(blob) : null;
   }
@@ -600,7 +680,9 @@ export async function readUserNotes(d: CloudTake): Promise<CloudNote[]> {
       if (!text || typeof a.x !== 'number' || typeof a.y !== 'number') {
         continue;
       }
-      const note: CloudNote = { text: text.slice(0, NOTE_TEXT_MAX), x: r3(a.x), y: r3(a.y) };
+      // (Where it points on the upright picture: the take's `rotation`.)
+      const at = uprightPoint(a.x, a.y, d.rotation);
+      const note: CloudNote = { text: text.slice(0, NOTE_TEXT_MAX), x: r3(at.x), y: r3(at.y) };
       const t = a.time;
       if (t && Number.isFinite(t.start) && Number.isFinite(t.end)) {
         note.from = t.start;
@@ -617,7 +699,7 @@ export async function readUserNotes(d: CloudTake): Promise<CloudNote[]> {
   }
 }
 
-/** The sensors as marks for the pictures (render.ts). */
+/** The sensors as marks for the pictures (render.ts): where they stand on the upright picture. */
 export function marksOf(d: CloudTake): Mark[] {
   return d.sensors.map((s) =>
     s.kind === 'line'
@@ -739,12 +821,13 @@ export function takeSpan(d: CloudTake): Promise<{ min: number; max: number }> {
 /**
  * Read frames `indexes` (player indexes) through `fn`, in order, at most
  * CONCURRENCY in flight; a frame that cannot be read gives `fn` null.
- * `onProgress` hears how many are done.
+ * `celsius` is the frame upright (the take's `rotation`); `deflated` is the
+ * stored file's body. `onProgress` hears how many are done.
  */
 export async function readFrames<T>(
   d: CloudTake,
   indexes: readonly number[],
-  fn: (i: number, celsius: Float32Array | null, deflated: ArrayBuffer | null) => T | Promise<T>,
+  fn: (i: number, celsius: TakeFrame | null, deflated: ArrayBuffer | null) => T | Promise<T>,
   onProgress?: (done: number) => void,
 ): Promise<T[]> {
   const out: T[] = new Array(indexes.length);
@@ -754,10 +837,10 @@ export async function readFrames<T>(
     await Promise.all(
       slice.map(async (i, k) => {
         let buf: ArrayBuffer | null = null;
-        let c: Float32Array | null = null;
+        let c: TakeFrame | null = null;
         try {
           buf = await d.deflated(i);
-          c = getDecodedFrame(buf).temps;
+          c = d.upright(getDecodedFrame(buf).temps);
         } catch {
           buf = null;
           c = null;

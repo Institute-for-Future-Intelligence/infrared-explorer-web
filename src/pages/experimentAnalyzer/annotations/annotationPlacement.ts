@@ -20,6 +20,8 @@
 // seen. The app draws by the same rule (infrared-explorer-app src/lib/annotations.ts
 // placeAnnotationText) — keep the two alike.
 
+import { inverseRotation, rotatePx, uprightSize, type PictureRotation } from '../../../measure/core/pictureRotation';
+
 export interface AnnotationTextPlacement {
   // The end of the note's line, in the frame's pixels: the bottom corner of the text on the anchor's side.
   x: number;
@@ -61,4 +63,28 @@ export function placeAnnotationText(
     return { x: clamp(wantsLeft ? end.x : anchorX - 1, tw, W), y, toLeft: true };
   }
   return { x: clamp(wantsLeft ? anchorX : end.x, 0, W - tw), y, toLeft: false };
+}
+
+/**
+ * The same on a frame that is SHOWN TURNED (measure/core/pictureRotation.ts): the note's overlay is laid
+ * out in the frame as stored and turned as one box, and its text is stood back upright about the end of
+ * its line — so the text runs across the picture as it is seen, and it is in that picture that it has to
+ * fit. `anchor`, `end` and `frame` are in the overlay's own px (the stored frame); so is the answer's
+ * (x, y). `toLeft` is as seen: the upright text runs to the left of the line's end.
+ */
+export function placeTurnedAnnotationText(
+  anchor: { x: number; y: number },
+  end: { x: number; y: number },
+  text: { width: number; height: number },
+  frame: { width: number; height: number },
+  rotation: PictureRotation,
+  lift = 0,
+): AnnotationTextPlacement {
+  if (rotation === 0) return placeAnnotationText(anchor.x, end, text, frame, lift);
+  const seen = uprightSize(frame.width, frame.height, rotation);
+  const a = rotatePx(anchor.x, anchor.y, frame.width, frame.height, rotation);
+  const e = rotatePx(end.x, end.y, frame.width, frame.height, rotation);
+  const placed = placeAnnotationText(a.x, e, text, seen, lift);
+  const back = rotatePx(placed.x, placed.y, seen.width, seen.height, inverseRotation(rotation));
+  return { x: back.x, y: back.y, toLeft: placed.toLeft };
 }

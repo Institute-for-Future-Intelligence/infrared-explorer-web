@@ -37,6 +37,11 @@ export function statusLabel(status: string | null, tr?: Wording<RunStatusKey>): 
     const caption = status.slice(8);
     return caption ? w('lab_status_drawing_named', {caption}) : w('lab_status_drawing');
   }
+  if (status.startsWith('fallback:')) {
+    // English until the i18n pass (CLAUDE.md): "<model> did not answer; trying <next>…"
+    const [from, to] = status.slice(9).split('|');
+    return `${from || 'The model'} did not answer; trying ${to || 'the next model'}…`;
+  }
   switch (status) {
     case 'sending':
     case 'thinking':

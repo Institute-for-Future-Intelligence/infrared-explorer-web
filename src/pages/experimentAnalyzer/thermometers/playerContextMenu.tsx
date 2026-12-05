@@ -7,6 +7,7 @@ import { arcSubmenuItems, flowSubmenuItems, measuringAreaSubmenuItem } from './m
 import { MENU_ICONS } from '../../../components/menuIcons';
 import { LINE_NOUN, arcOf, flowOf, isRuler, lineKind, lineLabel, pathOf } from '../../../utils/lineProfile';
 import { PATH_MAX_POINTS } from '../../../measure/core/probeShapes';
+import { framePointAt } from '../../../measure/framePointer';
 import { setArcRings, setFlowOption } from '../profileLine/addShapedLine';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
@@ -167,16 +168,18 @@ export const sameMenuTarget = (a: Thermometer | undefined, b: Thermometer | unde
 /**
  * Convert a right-click's clientX/clientY to a [0,1] fraction within the overlay element `elementId`,
  * so a new thermometer / annotation lands where the user clicked instead of at the centre. Returns
- * null when the element is missing or not laid out yet (caller then falls back to the centre).
+ * null when the element is missing or not laid out yet (caller then falls back to the centre). The
+ * fraction is of the element's own box — the frame as stored — whichever way up the frame is shown
+ * (measure/framePointer.ts).
  */
 export const clickFraction = (elementId: string, clientX: number, clientY: number) => {
   const el = document.getElementById(elementId);
   if (!el) return null;
-  const rect = el.getBoundingClientRect();
-  if (!rect.width || !rect.height) return null;
+  const at = framePointAt(el, clientX, clientY);
+  if (!at.width || !at.height) return null;
   return {
-    x: Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)),
-    y: Math.min(1, Math.max(0, (clientY - rect.top) / rect.height)),
+    x: Math.min(1, Math.max(0, at.fx)),
+    y: Math.min(1, Math.max(0, at.fy)),
   };
 };
 

@@ -572,8 +572,11 @@ export interface ExperimentDoc {
   // Where a recording's visible picture stands against its infrared one, set in the capture app after
   // the take (Process ▸ Transform ▸ Align): fractions of the stored picture, x right and y down. The
   // player moves the Visible view by it and draws Blended's outlines there (utils/msxSynth
-  // VisibleShift). Absent = as captured.
+  // VisibleShift). Absent = as captured. A photo set says it photo by photo: `photoVisibleShifts`, one
+  // entry a photo in capture order, null where a photo was not aligned — a photo with one is shown
+  // with Blended made here (its stored blend has the outlines where the camera put them).
   visibleShift?: { x: number; y: number };
+  photoVisibleShifts?: ({ x: number; y: number } | null)[];
   // The cloud copy of a photo that belongs to an AI experiment (a lab project), sent up by the capture
   // app because that experiment is on the cloud — not an upload its owner asked for. It is the
   // experiment's alone: the owner's lists (My Recordings, their own profile, the capture picker, the
@@ -845,6 +848,7 @@ export interface Experiment {
   rotation?: number; // recording: which way up it is; see ExperimentDoc.rotation
   photoRotations?: number[]; // photo set: the same, a photo each; see ExperimentDoc.rotation
   visibleShift?: { x: number; y: number }; // recording: where its visible picture stands; see ExperimentDoc.visibleShift
+  photoVisibleShifts?: ({ x: number; y: number } | null)[]; // photo set: the same, a photo each; see ExperimentDoc.visibleShift
   timelapse?: {
     intervalSec: number;
     plannedSec?: number;

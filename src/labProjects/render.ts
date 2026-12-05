@@ -7,11 +7,15 @@
  * scale bar and JPEG quality, because the model compares these pictures
  * across turns and devices. The chart (renderChartPng) is not here: the
  * chart tool is not on the website.
+ *
+ * A take made with the camera turned comes here upright (takeShape.ts): its
+ * frames say their own grid (TakeFrame — 160 × 120 on its side), and its
+ * visible-light pictures are turned with turnPicture before they are drawn.
  */
 
 import { SHEET_COLUMNS } from './core/overviewTiles';
 import { paletteRgba } from './heatmap';
-import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from './recordingFormat';
+import { gridSizeOf, type PictureRotation } from './takeShape';
 
 /** The Skia build names 'sans-serif' (Android) or Helvetica (iOS); the browser's sans-serif is the nearest. */
 const FONT_FAMILY = 'sans-serif';
@@ -45,22 +49,47 @@ function canvasOf(w: number, h: number): { canvas: HTMLCanvasElement; ctx: Canva
   return { canvas, ctx };
 }
 
-/** The frame's pixels through the palette, as a 120 × 160 canvas to scale from; null for an unknown palette. */
+/**
+ * The frame's pixels through the palette, as a canvas of the frame's own grid
+ * to scale from (120 × 160; 160 × 120 for a take made with the camera on its
+ * side, which comes upright — takeShape.TakeFrame); null for an unknown palette.
+ */
 function thermalImage(celsius: Float32Array | readonly number[], min: number, max: number): HTMLCanvasElement | null {
   const rgba = paletteRgba(celsius, min, max, PALETTE);
   if (!rgba) {
     return null;
   }
-  const { canvas, ctx } = canvasOf(IR_ARRAY_WIDTH, IR_ARRAY_HEIGHT);
+  const grid = gridSizeOf(celsius);
+  const { canvas, ctx } = canvasOf(grid.width, grid.height);
   ctx.putImageData(
-    new ImageData(
-      new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength),
-      IR_ARRAY_WIDTH,
-      IR_ARRAY_HEIGHT,
-    ),
+    new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), grid.width, grid.height),
     0,
     0,
   );
+  return canvas;
+}
+
+/**
+ * A picture turned `rotation` degrees clockwise, as a canvas — a take's
+ * visible-light frame stood upright for the AI (the app's
+ * render.turnPictureBase64). The picture itself at 0.
+ */
+export function turnPicture<I extends CanvasImageSource & { width: number; height: number }>(
+  img: I,
+  rotation: PictureRotation,
+): I | HTMLCanvasElement {
+  const w = img.width;
+  const h = img.height;
+  if (rotation === 0 || !(w > 0 && h > 0)) {
+    return img;
+  }
+  const quarter = rotation !== 180;
+  const ow = quarter ? h : w;
+  const oh = quarter ? w : h;
+  const { canvas, ctx } = canvasOf(ow, oh);
+  ctx.translate(ow / 2, oh / 2);
+  ctx.rotate((rotation * Math.PI) / 180);
+  ctx.drawImage(img, -w / 2, -h / 2);
   return canvas;
 }
 
@@ -85,9 +114,9 @@ function jpegOf(canvas: HTMLCanvasElement, quality: number): string {
 }
 
 /**
- * A thermal frame at 4× (480 × 640) under a title line, with the colour scale
- * and its labels on the right and, optionally, the take's sensors drawn on it.
- * Returns base64 JPEG.
+ * A thermal frame at 4× (480 × 640; 640 × 480 for a take on its side) under a
+ * title line, with the colour scale and its labels on the right and,
+ * optionally, the take's sensors drawn on it. Returns base64 JPEG.
  */
 export function renderThermalJpeg(opts: {
   celsius: Float32Array | readonly number[];
@@ -97,8 +126,9 @@ export function renderThermalJpeg(opts: {
   marks?: Mark[];
 }): string {
   const scale = 4;
-  const imgW = IR_ARRAY_WIDTH * scale;
-  const imgH = IR_ARRAY_HEIGHT * scale;
+  const grid = gridSizeOf(opts.celsius);
+  const imgW = grid.width * scale;
+  const imgH = grid.height * scale;
   const top = 40;
   const barW = 26;
   const panelW = 120;
@@ -114,7 +144,7 @@ export function renderThermalJpeg(opts: {
 
   const img = thermalImage(opts.celsius, opts.min, opts.max);
   if (img) {
-    ctx.drawImage(img, 0, 0, IR_ARRAY_WIDTH, IR_ARRAY_HEIGHT, 0, top, imgW, imgH);
+    ctx.drawImage(img, 0, 0, grid.width, grid.height, 0, top, imgW, imgH);
   }
 
   // the colour scale: hottest at the top
@@ -257,16 +287,18 @@ export type SheetTile =
  * (240 × 320), with their time under each; base64 JPEG. Three across keeps
  * the sheet under 768 px wide, the short side above which model providers
  * scale a picture down (overviewTiles.ts). A thermal sheet passes its colour
- * scale, drawn as a bar with its °C ends under the title.
+ * scale, drawn as a bar with its °C ends under the title. A take that is
+ * wider than tall (`landscape`) gets cells that are — 320 × 240, two across,
+ * so the sheet stays under that width (as the app's renderContactSheet).
  */
 export function renderContactSheet(
   tiles: SheetTile[],
   title: string,
-  opts: { cols?: number; scale?: { min: number; max: number } } = {},
+  opts: { cols?: number; scale?: { min: number; max: number }; landscape?: boolean } = {},
 ): string {
-  const cols = opts.cols ?? SHEET_COLUMNS;
-  const cellW = 240;
-  const cellH = 320;
+  const cols = opts.cols ?? (opts.landscape ? 2 : SHEET_COLUMNS);
+  const cellW = opts.landscape ? 320 : 240;
+  const cellH = opts.landscape ? 240 : 320;
   const labelH = 30;
   const gap = 8;
   const top = opts.scale ? 70 : 40;

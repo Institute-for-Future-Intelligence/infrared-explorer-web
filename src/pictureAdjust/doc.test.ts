@@ -126,6 +126,17 @@ describe('what a copy carries', () => {
     // (Firestore rejects undefined: a key is written only for something that is there.)
     assert.deepEqual(adjustFieldsOf({ pictureAdjust: undefined, photoPictureAdjust: null }), {});
   });
+
+  it('the way up and where the visible picture stands, of a recording and of a set’s photos', () => {
+    assert.deepEqual(adjustFieldsOf({ rotation: 90, visibleShift: { x: 0.02, y: -0.01 } }), {
+      rotation: 90,
+      visibleShift: { x: 0.02, y: -0.01 },
+    });
+    const photoRotations = [0, 270];
+    const photoVisibleShifts = [null, { x: 0.03, y: 0 }];
+    assert.deepEqual(adjustFieldsOf({ photoRotations, photoVisibleShifts }), { photoRotations, photoVisibleShifts });
+    assert.deepEqual(adjustFieldsOf({ rotation: 45, photoRotations: 'x', photoVisibleShifts: {} }), {});
+  });
 });
 
 describe('the Process panel’s edit of the settings', () => {

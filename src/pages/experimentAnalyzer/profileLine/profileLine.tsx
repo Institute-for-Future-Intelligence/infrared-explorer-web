@@ -61,6 +61,7 @@ import { ArcMarker, FlowMarker, GrabMode, PathMarker } from './shapedLine';
 import { getDecodedFrame, DecodedFrame } from '../../../utils/thermalFrame';
 import { displayTemp, temperatureSymbol } from '../../../utils/helpers';
 import { isToggleClick } from '../frameItemSelection';
+import { framePointAt } from '../../../measure/framePointer';
 import { ProfileLine as ProfileLineType } from '../../../types';
 
 // A pointer must travel at least this far (fractional) before a press counts as a drag — below it the
@@ -264,12 +265,10 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
     e.preventDefault();
     const svg = svgRef.current;
     if (!svg) return;
+    // (The layer's own fractions — the frame as stored, whichever way up it is shown: measure/framePointer.ts.)
     const toFrac = (clientX: number, clientY: number) => {
-      const rect = svg.getBoundingClientRect();
-      return {
-        fx: clamp((clientX - rect.left) / rect.width, 0, 1),
-        fy: clamp((clientY - rect.top) / rect.height, 0, 1),
-      };
+      const at = framePointAt(svg, clientX, clientY);
+      return { fx: clamp(at.fx, 0, 1), fy: clamp(at.fy, 0, 1) };
     };
     const a = toFrac(e.clientX, e.clientY);
     setDraft({ x1: a.fx, y1: a.fy, x2: a.fx, y2: a.fy });
@@ -314,12 +313,11 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
     if (!svg) return;
     const start = target; // freeze the geometry at gesture start (keeps id/name; body translate is relative)
 
+    // The pointer in the layer's own box — the frame as stored, whichever way up it is shown
+    // (measure/framePointer.ts): its fractions, its px, and the box's own size on screen.
     const toFrac = (clientX: number, clientY: number) => {
-      const rect = svg.getBoundingClientRect();
-      return {
-        fx: clamp((clientX - rect.left) / rect.width, 0, 1),
-        fy: clamp((clientY - rect.top) / rect.height, 0, 1),
-      };
+      const at = framePointAt(svg, clientX, clientY);
+      return { fx: clamp(at.fx, 0, 1), fy: clamp(at.fy, 0, 1) };
     };
     const startPtr = toFrac(e.clientX, e.clientY);
     const arc = arcOf(start);
@@ -327,16 +325,12 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
     const path = pathOf(start);
     // Where the press landed in the layer, in px: a shaped line's geometry is worked out in px (its shape
     // is a circle on screen, not in fractions), and a move carries the shape by the pointer's travel.
-    const startRect = svg.getBoundingClientRect();
-    const startPx = { x: e.clientX - startRect.left, y: e.clientY - startRect.top };
+    const startAt = framePointAt(svg, e.clientX, e.clientY);
+    const startPx = { x: startAt.x, y: startAt.y };
 
     const compute = (clientX: number, clientY: number): ProfileLineType => {
       if (arc || flow || path) {
-        const rect = svg.getBoundingClientRect();
-        const w = rect.width;
-        const h = rect.height;
-        const x = clientX - rect.left;
-        const y = clientY - rect.top;
+        const { x, y, width: w, height: h } = framePointAt(svg, clientX, clientY);
         const dx = x - startPx.x;
         const dy = y - startPx.y;
         if (arc) {
@@ -572,6 +566,9 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
                   onContextMenu={() => selectFrameItem('profileLines', line.id, 'ensure')}
                 />
                 <text
+                  // (It reads along the ruler, whichever way up the frame is shown: its turn is its
+                  // group's — App.css `.frame-turn svg text`.)
+                  className="frame-turn-own"
                   x={0}
                   y={labelCy}
                   dominantBaseline="central"
@@ -592,6 +589,7 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
                       fill={LABEL_BG}
                     />
                     <text
+                      className="frame-turn-own"
                       x={0}
                       y={statsCy}
                       dominantBaseline="central"

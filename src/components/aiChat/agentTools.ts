@@ -5,6 +5,8 @@ import { firebaseDatabase } from '../../services/firebase';
 import { runBrowserTool } from '../../labProjects/browserTools';
 import { takeOverview } from '../../labProjects/overview';
 import type { Take } from '../../labProjects/core/types';
+import { takeShapeOf } from '../../labProjects/takeShape';
+import { inverseRotation, rotatePoint, type PictureRotation } from '../../measure/core/pictureRotation';
 import { inLibrary } from '../../hooks/useExperimentLists';
 import useCommonStore, {
   CHART_GRAPH_OPTIONS,
@@ -111,6 +113,25 @@ function openExperiment(): { id: string; exp: Experiment } | null {
   return id && exp ? { id, exp } : null;
 }
 const isPhotoSet = (exp: Experiment) => exp.sourceType === ExperimentType.Photos;
+
+// --- Which way up the open recording is ---------------------------------------------------------------
+// A capture made with the camera turned is stored as the sensor saw it, with its way up beside it
+// (ExperimentDoc.rotation), and the analyzer shows it upright. THE MODEL IS TOLD THE UPRIGHT PICTURE, here
+// as in the recording's own AI (labProjects/takeShape.ts — the overview and run_code this assistant calls
+// are already upright): every x / y it is given or gives — a thermometer's, a note's, a thermoruler's ends
+// — is of the picture as it stands on the page, and is turned to the stored frame where the store and the
+// two bridges take it. One rule for both (takeShapeOf), so a position read from run_code can be handed
+// straight to add_thermometer.
+const openTurn = (): PictureRotation => {
+  const open = openExperiment();
+  if (!open) return 0;
+  const photos = isPhotoSet(open.exp);
+  return takeShapeOf(open.exp, photos, photos ? Math.max(1, Math.floor(open.exp.photoCount ?? 1)) : 1).rotation;
+};
+/** A stored position as the model is told it (on the upright picture). */
+const toShown = (x: number, y: number): { x: number; y: number } => rotatePoint(x, y, openTurn());
+/** A position the model gave (on the upright picture) as the store keeps it. */
+const toStored = (x: number, y: number): { x: number; y: number } => rotatePoint(x, y, inverseRotation(openTurn()));
 const isOwnerOf = (exp: Experiment) => {
   const user = useCommonStore.getState().user;
   return !!user && exp.ownerId === user.id;
@@ -234,15 +255,15 @@ const ctxKeyMoments = (id: string, exp: Experiment): CtxKeyMoment[] =>
 const ctxProfileLines = (exp: Experiment): CtxProfileLine[] => {
   const selected = useCommonStore.getState().frameSelection.profileLines;
   return (exp.profileLines ?? [])
-    .map((l, i) => ({ l, i }))
+    .map((l, i) => ({ l, i, a: toShown(l.x1, l.y1), b: toShown(l.x2, l.y2) }))
     .filter(({ l }) => lineKind(l) === 'ruler')
-    .map(({ l, i }) => ({
+    .map(({ l, i, a, b }) => ({
       label: lineLabel(l, i),
       name: l.name?.trim() || null,
-      x1: round3(l.x1),
-      y1: round3(l.y1),
-      x2: round3(l.x2),
-      y2: round3(l.y2),
+      x1: round3(a.x),
+      y1: round3(a.y),
+      x2: round3(b.x),
+      y2: round3(b.y),
       lengthCm: typeof l.lengthCm === 'number' && Number.isFinite(l.lengthCm) ? l.lengthCm : null,
       ...(selected.includes(l.id) ? { selected: true } : {}),
     }));
@@ -268,12 +289,13 @@ export function buildAgentContext(): AgentContext {
         .map((id, i): CtxThermometer | null => {
           const t = state.thermometerMap.get(id);
           if (!t) return null;
+          const at = toShown(t.x, t.y);
           return {
             label: thermometerLabel(t, i),
             name: t.name || null,
             ...(t.aiPlaced ? { aiPlaced: true } : {}),
-            x: Number(t.x.toFixed(3)),
-            y: Number(t.y.toFixed(3)),
+            x: Number(at.x.toFixed(3)),
+            y: Number(at.y.toFixed(3)),
             areaType: t.measuringAreaType ?? 'point',
             reading: Number.isFinite(t.value) ? Number(t.value.toFixed(1)) : null,
             unit: t.unit ?? state.temperatureUnit,
@@ -308,7 +330,7 @@ export function buildAgentContext(): AgentContext {
     annotations:
       annotationRegistry.controller
         ?.list()
-        .map((a, i) => ({ label: `A${i + 1}`, note: a.note, x: a.x, y: a.y, time: a.time })) ?? [],
+        .map((a, i) => ({ label: `A${i + 1}`, note: a.note, ...shownNotePlace(a), time: a.time })) ?? [],
     profileLines: exp ? ctxProfileLines(exp) : [],
     keyMoments: open && exp && !isPhotoSet(exp) ? ctxKeyMoments(open.id, exp) : [],
     charts: exp
@@ -322,6 +344,14 @@ export function buildAgentContext(): AgentContext {
     playhead: exp ? ctxPlayhead(exp) : null,
     temperatureUnit: state.temperatureUnit,
   };
+}
+
+/** Where a note points, as the model is told it: on the upright picture (see openTurn), to three places. */
+function shownNotePlace(a: { x: number; y: number }): { x: number; y: number } {
+  const turn = openTurn();
+  if (turn === 0) return { x: a.x, y: a.y };
+  const p = rotatePoint(a.x, a.y, turn);
+  return { x: round3(p.x), y: round3(p.y) };
 }
 
 /** Tool names usable given the current context. Search / navigation / data / unit tools are always
@@ -743,7 +773,9 @@ export async function executeAgentTool(
           return err('x and y must be in [0,1] (x left→right, y top→bottom; 0.5,0.5 is the centre).');
         }
         const areaType = typeof input.areaType === 'string' ? input.areaType.toLowerCase() : undefined;
-        const id = await ctrl.addThermometer(x, y, areaType);
+        // (given on the upright picture; the player takes the stored frame's)
+        const stored = toStored(x, y);
+        const id = await ctrl.addThermometer(stored.x, stored.y, areaType);
         const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : undefined;
         if (name && id) useCommonStore.getState().updateThermometer(id, { name });
         const t = id ? useCommonStore.getState().thermometerMap.get(id) : undefined;
@@ -858,7 +890,7 @@ export async function executeAgentTool(
         if (!ctrl) return err(NO_EXPERIMENT);
         const annotations = ctrl
           .list()
-          .map((a, i) => ({ label: `A${i + 1}`, note: a.note, x: a.x, y: a.y, time: a.time }));
+          .map((a, i) => ({ label: `A${i + 1}`, note: a.note, ...shownNotePlace(a), time: a.time }));
         return { content: JSON.stringify({ count: annotations.length, annotations }) };
       }
       case 'add_annotation': {
@@ -871,7 +903,8 @@ export async function executeAgentTool(
         if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return err('x and y must be in [0,1].');
         const startSec = input.startSec != null ? Number(input.startSec) : undefined;
         const endSec = input.endSec != null ? Number(input.endSec) : undefined;
-        const id = await ctrl.add({ x, y, note, startSec, endSec });
+        // (given on the upright picture; the overlay keeps the stored frame's)
+        const id = await ctrl.add({ ...toStored(x, y), note, startSec, endSec });
         if (!id) return err('Could not add the annotation.');
         // Own experiment → saved to the source; otherwise it's a local sandbox note (not uploaded).
         const open = openExperiment();
@@ -886,8 +919,22 @@ export async function executeAgentTool(
         if (!r) return err(`No annotation matching “${input.annotation}”.`);
         const fields: { note?: string; x?: number; y?: number; startSec?: number; endSec?: number } = {};
         if (input.note != null) fields.note = String(input.note);
-        if (input.x != null) fields.x = Number(input.x);
-        if (input.y != null) fields.y = Number(input.y);
+        if (openTurn() === 0) {
+          if (input.x != null) fields.x = Number(input.x);
+          if (input.y != null) fields.y = Number(input.y);
+        } else if (input.x != null || input.y != null) {
+          // The place is given on the upright picture, one coordinate or both: the one left out is the
+          // note's own there, and the two go back to the stored frame together (after a quarter turn the
+          // picture's x is the stored y).
+          const now = ctrl.list().find((a) => a.id === r.id);
+          const shown = now ? toShown(now.x, now.y) : { x: 0.5, y: 0.4 };
+          const moved = toStored(
+            input.x != null ? Number(input.x) : shown.x,
+            input.y != null ? Number(input.y) : shown.y,
+          );
+          fields.x = moved.x;
+          fields.y = moved.y;
+        }
         if (input.startSec != null) fields.startSec = Number(input.startSec);
         if (input.endSec != null) fields.endSec = Number(input.endSec);
         if (Object.keys(fields).length === 0) {
@@ -935,7 +982,10 @@ export async function executeAgentTool(
               `The thermoruler is too short — its endpoints must be at least ${MIN_PROFILE_LENGTH} of the frame apart.`,
             );
           }
-          endpoints = { x1, y1, x2, y2 };
+          // (given on the upright picture; the store keeps the stored frame's)
+          const a = toStored(x1, y1);
+          const b = toStored(x2, y2);
+          endpoints = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
         }
         const store = useCommonStore.getState();
         const before = new Set(existing.map((l) => l.id));
@@ -953,14 +1003,16 @@ export async function executeAgentTool(
           });
         }
         const label = profileLabelForId(line.id);
+        const shownA = toShown(line.x1, line.y1);
+        const shownB = toShown(line.x2, line.y2);
         return ok({
           added: {
             label,
             name: name ?? null,
-            x1: round3(line.x1),
-            y1: round3(line.y1),
-            x2: round3(line.x2),
-            y2: round3(line.y2),
+            x1: round3(shownA.x),
+            y1: round3(shownA.y),
+            x2: round3(shownB.x),
+            y2: round3(shownB.y),
             lengthCm: lengthCm != null && Number.isFinite(lengthCm) && lengthCm > 0 ? lengthCm : null,
           },
           selected: true,

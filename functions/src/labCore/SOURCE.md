@@ -7,12 +7,9 @@ model is told (`prompt.ts`, `toolSchemas.ts`) and how it is called (`llm.ts`, wi
 change made here is lost on the next sync. The analyzer's Ask AI and AI Report run on them
 (`functions/src/recordingAi/`; docs/analyzer-ai-app-flow-plan.md).
 
-- Source commit: `45ce3f72039a1064db70aa1a9655f7ac66d5b063`
-- Source commit date: 2026-11-02T13:31:36-05:00
-- Synced on: 2026-11-02T18:31:41.696Z
-- `prompt.ts` and `toolSchemas.ts` were brought over on their own on 2026-11-18, from
-  `629dc30c947fc5c70b4eed78e9e5d2703485d8bb` (the agent's decisions 67 and 68); `llm.ts`,
-  `partialJson.ts` and `textDiff.ts` are as of the source commit above.
+- Source commit: `6ab82e6b3d00fe6d69783a87261f1b2232335d0c`
+- Source commit date: 2026-12-04T13:17:36-05:00
+- Synced on: 2026-12-04T18:29:36.586Z
 
 Files copied:
 

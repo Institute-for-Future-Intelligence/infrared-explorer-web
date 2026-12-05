@@ -87,6 +87,15 @@ export interface ChatResult {
   ms: number;
   /** The web searches the model ran within this reply, in order. */
   webSearches?: WebSearch[];
+  /** The models of the list that gave up before this one answered, in order (callChatWithFallback). */
+  fallbacks?: ModelFailure[];
+}
+
+/** A model of the list that did not answer, and why, in a line. */
+export interface ModelFailure {
+  provider: ChatProvider;
+  model: string;
+  error: string;
 }
 
 export interface ChatCallbacks {
@@ -98,6 +107,8 @@ export interface ChatCallbacks {
   onWebSearch?: (searching: boolean) => void;
   /** The stream was cut and the same model is being called again from the start; what came so far is void. */
   onRetry?: (why: string) => void;
+  /** `failed` gave up before answering (why, in a line) and `next`, the next of the list, is being called. */
+  onFallback?: (failed: ChatModelSpec, next: ChatModelSpec, why: string) => void;
 }
 
 interface Endpoint {
@@ -698,11 +709,15 @@ export async function callChatWithFallback(
 ): Promise<ChatResult> {
   const call = opts.call ?? callChat;
   const pauseMs = opts.pauseMs ?? RETRY_PAUSE_MS;
+  // the models that gave up before the one that answers: on its result, and told to the app as it happens
+  const failed: ModelFailure[] = [];
+  const answered = (r: ChatResult): ChatResult => (failed.length > 0 ? {...r, fallbacks: [...failed]} : r);
   let last: unknown = null;
-  for (const spec of specs) {
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
     let err: unknown;
     try {
-      return await call(spec, messages, tools, cb);
+      return answered(await call(spec, messages, tools, cb));
     } catch (e) {
       err = e;
     }
@@ -711,7 +726,7 @@ export async function callChatWithFallback(
       cb.onRetry?.((err as Error).message);
       await new Promise(res => setTimeout(res, pauseMs));
       try {
-        return await call(spec, messages, tools, cb);
+        return answered(await call(spec, messages, tools, cb));
       } catch (e) {
         err = e;
       }
@@ -720,9 +735,23 @@ export async function callChatWithFallback(
     if (err instanceof ModelCallError && err.streamed) {
       throw err;
     }
-    console.warn('labProjects: model failed, trying the next', spec, (err as Error)?.message);
+    const why = errorLine(err);
+    console.warn('labProjects: model failed, trying the next', spec, why);
+    failed.push({provider: spec.provider, model: spec.model, error: why});
+    const next = specs[i + 1];
+    if (next) {
+      cb.onFallback?.(spec, next, why);
+    }
   }
   throw last ?? new Error('No chat model configured.');
+}
+
+/** An error's message as one line of at most 200 characters, for a record and a status line. */
+export function errorLine(err: unknown): string {
+  return String((err as Error)?.message ?? err)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
 }
 
 /** A short non-streamed completion without tools (history summaries). */

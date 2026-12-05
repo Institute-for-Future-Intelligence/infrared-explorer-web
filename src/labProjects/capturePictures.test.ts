@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { capturePicture, capturePictureSequence, isPictureOnly, photoPictureUrl } from './capturePictures';
+import {
+  capturePicture,
+  capturePictureSequence,
+  isPictureOnly,
+  photoPictureUrl,
+  storedPictureTurn,
+} from './capturePictures';
 import { captureNames } from './core/captureNumbers';
 import type { Take } from './core/types';
 import type { CloudThumbState } from './useCloudThumbs';
@@ -52,6 +58,33 @@ describe('photoPictureUrl', () => {
     assert.equal(photoPictureUrl({ sourceType: 'photos' }, 'https://h/thumbnails/u1/exp1.jpg'), null);
     assert.equal(photoPictureUrl({ sourceType: 'recording' }, at('thumb.jpg')), null);
     assert.equal(photoPictureUrl({ sourceType: 'photos' }, null), null);
+  });
+});
+
+describe('storedPictureTurn', () => {
+  const at = (file: string) =>
+    `https://firebasestorage.googleapis.com/v0/b/bkt/o/${encodeURIComponent(`recordings/rec1/${file}`)}?alt=media`;
+
+  it("is the photo's own turn for one of a set's stored pictures", () => {
+    const set = { sourceType: 'photos', photoRotations: [0, 270, 90] };
+    assert.equal(storedPictureTurn(set, at('data_1.png')), 0);
+    assert.equal(storedPictureTurn(set, at('data_2.png')), 270);
+    assert.equal(storedPictureTurn(set, 'https://h/recordings/rec1/data_3.png'), 90);
+    assert.equal(storedPictureTurn(set, at('vis_2.jpg')), 270);
+    // a photo the list does not reach, or a set with no list, is upright
+    assert.equal(storedPictureTurn(set, at('data_4.png')), 0);
+    assert.equal(storedPictureTurn({ sourceType: 'photos' }, at('data_1.png')), 0);
+  });
+  it("is the recording's turn for one of its stored frames", () => {
+    assert.equal(storedPictureTurn({ sourceType: 'recording', rotation: 180 }, at('data_12.png')), 180);
+    assert.equal(storedPictureTurn({ sourceType: 'recording', rotation: 45 }, at('data_12.png')), 0);
+    assert.equal(storedPictureTurn({ sourceType: 'recording' }, at('data_12.png')), 0);
+  });
+  it('is nothing for a picture that is not the stored frame: the app’s upright thumb.jpg, a custom cover', () => {
+    const turned = { sourceType: 'photos', photoRotations: [270] };
+    assert.equal(storedPictureTurn(turned, at('thumb.jpg')), 0);
+    assert.equal(storedPictureTurn(turned, 'https://h/thumbnails/u1/exp1.jpg'), 0);
+    assert.equal(storedPictureTurn(turned, null), 0);
   });
 });
 

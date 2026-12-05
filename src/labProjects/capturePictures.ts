@@ -55,6 +55,33 @@ export function photoPictureUrl(
   return thumbnailUrl.replace(APP_THUMB_FILE, `$1data_${slot + 1}.png`);
 }
 
+// One of the capture's own stored pictures, by its file's number: data_N.png (the render) or vis_N.jpg.
+const STORED_PICTURE_FILE = /(?:\/|%2F)(?:data|vis)_(\d+)\.(?:png|jpe?g)(?=$|[?#])/i;
+
+/**
+ * The clockwise turn (0 / 90 / 180 / 270) that stands the picture at `url` upright, when it is one of the
+ * capture's own stored pictures: those are filed as the sensor saw them, and the document says which way
+ * up the capture is (ExperimentDoc.rotation — `rotation` on a recording, `photoRotations`, one entry a
+ * photo, on a photo set). 0 for any other picture: the app's thumb.jpg is made upright, and a custom cover
+ * is whatever its owner chose.
+ */
+export function storedPictureTurn(
+  doc: { sourceType?: unknown; rotation?: unknown; photoRotations?: unknown },
+  url: string | null | undefined,
+): 0 | 90 | 180 | 270 {
+  const file = url ? STORED_PICTURE_FILE.exec(url) : null;
+  if (!file) {
+    return 0;
+  }
+  const raw =
+    doc.sourceType === 'photos'
+      ? Array.isArray(doc.photoRotations)
+        ? doc.photoRotations[Number(file[1]) - 1]
+        : 0
+      : doc.rotation;
+  return raw === 90 || raw === 180 || raw === 270 ? raw : 0;
+}
+
 /**
  * A capture as the Lightbox shows it from the Captures tab or the tray: a
  * picture-only photo with a cloud copy, captioned as in Discuss

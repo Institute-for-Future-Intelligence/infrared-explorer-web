@@ -6,9 +6,9 @@ The TypeScript files in this folder (except `math.ts` and the generated
 `npm run sync:lab-core` in this repository to bring the change over. A change
 made here is lost on the next sync.
 
-- Source commit: `45ce3f72039a1064db70aa1a9655f7ac66d5b063`
-- Source commit date: 2026-11-02T13:31:36-05:00
-- Synced on: 2026-11-02T18:31:41.691Z
+- Source commit: `6ab82e6b3d00fe6d69783a87261f1b2232335d0c`
+- Source commit date: 2026-12-04T13:17:36-05:00
+- Synced on: 2026-12-04T18:29:36.580Z
 
 Files copied:
 

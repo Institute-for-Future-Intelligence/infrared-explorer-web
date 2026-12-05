@@ -1,5 +1,6 @@
 import { DragEvent } from 'react';
 import Thermometer from './thermometer';
+import { framePointAt } from '../../../measure/framePointer';
 
 interface Props {
   thermometersId: string[];
@@ -27,10 +28,10 @@ const Thermometers = ({ thermometersId, onUpdate, onAdd, showDiff, refBuffer, re
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     if (!onAdd || !e.dataTransfer.types.includes(DND_ADD_THERMOMETER)) return;
     e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
-    onAdd(x, y);
+    // (Where the drop is on the frame as stored: the frame may be shown turned — measure/framePointer.ts.)
+    const at = framePointAt(e.currentTarget, e.clientX, e.clientY);
+    if (at.width <= 0 || at.height <= 0) return;
+    onAdd(Math.min(1, Math.max(0, at.fx)), Math.min(1, Math.max(0, at.fy)));
   };
 
   return (
