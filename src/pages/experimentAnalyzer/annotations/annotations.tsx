@@ -647,7 +647,7 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
       setDraft(null);
     };
 
-    // Hidden from the right-click "Show all" checkbox: no note is drawn (they are all still here).
+    // Hidden from the right-click Hide submenu: no note is drawn (they are all still here).
     const visible = (a: Annotation) =>
       !notesHidden && (!a.time || (currentTime >= a.time.start && currentTime <= a.time.end));
 

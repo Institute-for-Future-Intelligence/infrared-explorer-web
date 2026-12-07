@@ -186,8 +186,8 @@ export const emptyFrameSelection = (): FrameSelection => ({ thermometers: [], pr
 export const frameSelectionSize = (sel: FrameSelection) =>
   sel.thermometers.length + sel.profileLines.length + sel.annotations.length;
 
-// What the player's right-click "Show all" checkbox hides on the frame, kind by kind: thermometers, the
-// three line tools (a folded thermoruler is a thermoruler) and annotations. Hidden items are only not
+// What the player's right-click Hide submenu hides on the frame, kind by kind: thermometers, the three
+// line tools (a folded thermoruler is a thermoruler) and annotations. Hidden items are only not
 // drawn — they stay in the experiment, the charts and the AI's data.
 export type FrameHideKind = 'thermometers' | 'ruler' | 'arc' | 'flow' | 'annotations';
 export const lineHideKind = (line: ProfileLine): FrameHideKind => {
@@ -442,7 +442,7 @@ interface CommonStoreState {
   profileLineDrawMode: boolean;
   setProfileLineDrawMode: (on: boolean) => void;
 
-  // The kinds hidden on each experiment's frame (by expId), from the right-click "Show all" checkbox.
+  // The kinds hidden on each experiment's frame (by expId), from the right-click Hide submenu.
   // Transient UI state — not persisted / snapshotted — so a reload shows everything again. Adding an item
   // of a hidden kind shows that kind again; hiding a kind drops its items from the frame selection.
   hiddenOnFrame: Record<string, FrameHideKind[]>;

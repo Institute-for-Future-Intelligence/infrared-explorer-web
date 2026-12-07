@@ -24,7 +24,12 @@ import { cleanRotation, nextRotation, type PictureRotation } from '../../../meas
 import { useFrameRotation } from '../../../measure/frameRotation';
 import { FRAME_TURN_ATTR } from '../../../measure/framePointer';
 import Thermometers from '../thermometers/thermometers';
-import { buildPlayerContextMenu, clickFraction, sameMenuTarget } from '../thermometers/playerContextMenu';
+import {
+  buildPlayerContextMenu,
+  clickFraction,
+  sameMenuTarget,
+  usePlayerMenuHold,
+} from '../thermometers/playerContextMenu';
 import Annotations, { AnnotationsHandle } from '../annotations/annotations';
 import Isotherms from '../isotherms/isotherms';
 import ScaleBar from '../scaleBar/scaleBar';
@@ -289,6 +294,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // takes over an interaction — rc-dropdown only auto-hides a contextMenu menu on a left click, which
   // a right-click on a callout never produces — and (b) freeze its target while it's open.
   const [menuOpen, setMenuOpen] = useState(false);
+  // A click on one of the menu's Hide checkboxes leaves it up; every other row closes it.
+  const menuHold = usePlayerMenuHold(menuOpen, setMenuOpen);
   // The 3D surface is one view with two presentations (in place over the frame, or the miniplayer), so it's
   // one open flag + which presentation — never a flag each, which is what used to let the toolbar button
   // stack a second view on top of an already-popped-out one. The presentation is sticky: pop the surface
@@ -340,7 +347,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const [toolPage, setToolPage] = useState<ToolPage>('analyze');
   const editMode = toolPage === 'clip';
   const annotationsRef = useRef<AnnotationsHandle>(null);
-  // Kinds hidden on the frame from the right-click "Show all" checkbox.
+  // Kinds hidden on the frame from the right-click Hide submenu.
   const hiddenOnFrame = useCommonStore((s) => s.hiddenOnFrame[experiment.id]);
   // Count of deletable annotations, reported up by <Annotations>, so the background right-click menu
   // only shows "Delete all annotations" when there are some.
@@ -2219,11 +2226,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       <div className={isPhotoSet ? 'image-player-wrapper photo-set' : 'image-player-wrapper'}>
         <div className="image-player">
           <Dropdown
-            menu={{ items: contextMenuItems }}
+            menu={{ items: contextMenuItems, ...menuHold.menu }}
             trigger={['contextMenu']}
             rootClassName="player-context-menu"
             open={menuOpen}
-            onOpenChange={setMenuOpen}
+            onOpenChange={menuHold.onOpenChange}
           >
             <div
               className={`image-wrapper${frameRotation !== 0 ? ' is-turned' : ''}${

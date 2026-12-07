@@ -219,7 +219,7 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
   const selectedIds = useCommonStore((s) => s.frameSelection.profileLines);
   const unit = useCommonStore((s) => s.temperatureUnit);
   const drawMode = useCommonStore((s) => s.profileLineDrawMode);
-  // Kinds hidden from the right-click "Show all" checkbox: their lines are left undrawn (index and colour
+  // Kinds hidden from the right-click Hide submenu: their lines are left undrawn (index and colour
   // still count them, so the shown ones keep their labels).
   const hiddenKinds = useCommonStore((s) => s.hiddenOnFrame[expId]);
   const setDrawMode = useCommonStore((s) => s.setProfileLineDrawMode);

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
 import { Checkbox, Input, Modal } from 'antd';
@@ -54,9 +55,8 @@ export const confirmDeleteProfileLine = (expId: string, id: string) => {
   );
 };
 
-// The kinds on the frame — what the Clear submenu lists and the "Show all" checkbox hides: thermometers,
-// the three line tools (a folded thermoruler is a thermoruler) and annotations — each with its plural and
-// its icon.
+// The kinds on the frame — what the Clear and Hide submenus list: thermometers, the three line tools (a
+// folded thermoruler is a thermoruler) and annotations — each with its plural and its icon.
 const FRAME_KINDS: { kind: FrameHideKind; noun: string; icon: ReactNode }[] = [
   { kind: 'thermometers', noun: 'thermometers', icon: MENU_ICONS.thermometer },
   { kind: 'ruler', noun: 'thermorulers', icon: MENU_ICONS.line },
@@ -64,6 +64,51 @@ const FRAME_KINDS: { kind: FrameHideKind; noun: string; icon: ReactNode }[] = [
   { kind: 'flow', noun: 'heat flow arrows', icon: MENU_ICONS.heatFlow },
   { kind: 'annotations', noun: 'annotations', icon: MENU_ICONS.annotation },
 ];
+
+// A menu row's checkbox, in its icon slot. The row's click toggles it; the box itself only shows the state.
+const rowCheckbox = (checked: boolean, indeterminate = false) => (
+  <Checkbox checked={checked} indeterminate={indeterminate} style={{ pointerEvents: 'none' }} />
+);
+
+// The keys of the Hide submenu's rows — the checkboxes a click on which leaves the menu up.
+const HIDE_ROW_KEY = 'hide-';
+
+/**
+ * Keeps the player's right-click menu up after a click on one of the Hide submenu's checkboxes, so several
+ * kinds can be hidden or shown in one visit (the app's menus do the same for a checkbox row); every other
+ * row closes it as before. antd closes a Dropdown on any item click, and rc-menu the open submenu with it,
+ * so both are controlled here and the two closes such a click sets off are let pass. `open` / `setOpen`
+ * are the player's own menu state. Spread `menu` into the Dropdown's `menu` beside its items, and give
+ * the Dropdown `onOpenChange`.
+ */
+export const usePlayerMenuHold = (open: boolean, setOpen: (open: boolean) => void) => {
+  const [openKeys, setOpenKeys] = useState<string[]>([]);
+  // True from a click on a Hide checkbox until that click's event is over.
+  const held = useRef(false);
+  // A menu that closed with a submenu out opens again at its first level.
+  useEffect(() => {
+    if (!open) setOpenKeys((keys) => (keys.length > 0 ? [] : keys));
+  }, [open]);
+  const menu: Pick<MenuProps, 'openKeys' | 'onOpenChange' | 'onClick'> = {
+    openKeys,
+    onOpenChange: (keys) => {
+      if (!held.current) setOpenKeys(keys);
+    },
+    onClick: ({ key }) => {
+      if (!key.startsWith(HIDE_ROW_KEY)) return;
+      held.current = true;
+      // The closes come within this click's own event (the Dropdown's, then the submenu's).
+      setTimeout(() => {
+        held.current = false;
+      }, 0);
+    },
+  };
+  const onOpenChange = (next: boolean, info?: { source: 'trigger' | 'menu' }) => {
+    if (!next && info?.source === 'menu' && held.current) return;
+    setOpen(next);
+  };
+  return { menu, onOpenChange };
+};
 
 // Ask, then delete every line of one kind (the rest stay).
 const confirmClearLineKind = (expId: string, kind: FrameHideKind, noun: string) => {
@@ -210,7 +255,7 @@ interface MenuArgs {
   // The Clear submenu's "Clear all": every thermometer, line and annotation on the frame, asking once.
   // Absent → not offered.
   onDeleteEverything?: () => void;
-  // The kinds hidden on the frame (store hiddenOnFrame[expId]): the state of the "Show all" checkbox.
+  // The kinds hidden on the frame (store hiddenOnFrame[expId]): the state of the Hide submenu's checkboxes.
   hiddenOnFrame?: FrameHideKind[];
   // The T(t) chart's reference thermometer (chartSettings.line.referenceId; null while none is set): a
   // thermometer's own menu then offers to make it the reference — or, on the reference itself, to stop
@@ -238,7 +283,7 @@ interface MenuArgs {
 /**
  * The player's right-click menu. With several items selected it only deletes them; with a thermometer
  * selected it's a focused menu for that one (rename, Measuring Area, use as the T(t) reference, delete
- * it); over the empty image it's the background menu (an Add submenu, a Clear submenu, a "Show all" checkbox,
+ * it); over the empty image it's the background menu (an Add submenu, a Clear submenu, a Hide submenu,
  * set as thumbnail, save a screenshot). Every delete asks for confirmation first.
  */
 export const buildPlayerContextMenu = ({
@@ -389,9 +434,9 @@ export const buildPlayerContextMenu = ({
   }
   // Over the empty image, two groups with a divider between them. First what is on the frame: the Add
   // submenu (a thermometer, the three line tools, an annotation), the Clear submenu (each kind, or all of
-  // them) and a "Show all" checkbox (everything on the frame at once) — Clear lists a kind only when
-  // there is something of it (left out, not greyed out), and the checkbox and Clear are left out when
-  // there is nothing at all. Then what is done with the frame on screen: ask about this moment, make it
+  // them) and the Hide submenu (a checkbox for each kind, or all of them) — both list a kind only when
+  // there is something of it (left out, not greyed out), and are left
+  // out when there is nothing at all. Then what is done with the frame on screen: ask about this moment, make it
   // the Δ reference, set it as the thumbnail, save a screenshot.
   const items: NonNullable<MenuProps['items']> = [];
   const addItems: NonNullable<MenuProps['items']> = [
@@ -420,7 +465,7 @@ export const buildPlayerContextMenu = ({
     });
   }
   items.push({ key: 'addMenu', label: 'Add', icon: MENU_ICONS.add, children: addItems });
-  // The kinds there are something of on the frame — what the checkbox and Clear act on.
+  // The kinds there are something of on the frame — what Clear and Hide act on.
   const present = FRAME_KINDS.filter(({ kind }) =>
     kind === 'thermometers'
       ? thermometersId.length > 0
@@ -449,29 +494,37 @@ export const buildPlayerContextMenu = ({
     }
     items.push({ key: 'clearMenu', label: 'Clear', icon: MENU_ICONS.delete, children: clearItems });
 
-    // One checkbox for everything on the frame: unticking hides every kind, ticking shows them all again.
-    // Adding an item while they are hidden shows its own kind only (the store does that), which leaves
-    // the box half-ticked; a click then shows the rest.
-    const hiddenCount = present.filter(({ kind }) => hiddenOnFrame?.includes(kind)).length;
-    const allShown = hiddenCount === 0;
-    items.push({
-      key: 'showAll',
-      label: 'Show all',
-      icon: (
-        <Checkbox
-          checked={allShown}
-          indeterminate={!allShown && hiddenCount < present.length}
-          // The row's click toggles it; the box itself only shows the state.
-          style={{ pointerEvents: 'none' }}
-        />
-      ),
-      onClick: () =>
-        useCommonStore.getState().setHiddenOnFrame(
-          expId,
-          FRAME_KINDS.map((k) => k.kind),
-          allShown,
-        ),
-    });
+    // The Hide submenu, laid out like Clear: a checkbox for each kind there is something of — ticked while
+    // that kind is hidden — then "Hide all". It was a single "Show all" checkbox for everything on the
+    // frame. Hidden items are only not drawn: they stay in the experiment, the charts and the AI's data.
+    // A click on one of these rows leaves the menu up (usePlayerMenuHold), so their keys share a prefix.
+    const isHidden = (kind: FrameHideKind) => !!hiddenOnFrame?.includes(kind);
+    const hideItems: NonNullable<MenuProps['items']> = present.map(({ kind, noun }) => ({
+      key: `${HIDE_ROW_KEY}${kind}`,
+      label: `All ${noun}`,
+      icon: rowCheckbox(isHidden(kind)),
+      onClick: () => useCommonStore.getState().setHiddenOnFrame(expId, [kind], !isHidden(kind)),
+    }));
+    // Everything at once: ticking hides every kind, unticking shows them all again. Adding an item while
+    // they are hidden shows its own kind only (the store does that), which leaves the box half-ticked; a
+    // click then hides the rest.
+    const hiddenCount = present.filter(({ kind }) => isHidden(kind)).length;
+    const allHidden = hiddenCount === present.length;
+    hideItems.push(
+      { type: 'divider' },
+      {
+        key: `${HIDE_ROW_KEY}all`,
+        label: 'Hide all',
+        icon: rowCheckbox(allHidden, hiddenCount > 0 && !allHidden),
+        onClick: () =>
+          useCommonStore.getState().setHiddenOnFrame(
+            expId,
+            FRAME_KINDS.map((k) => k.kind),
+            !allHidden,
+          ),
+      },
+    );
+    items.push({ key: 'hideMenu', label: 'Hide', icon: MENU_ICONS.hide, children: hideItems });
   }
   // The second group: what is done with the frame on screen.
   const frameItems: NonNullable<MenuProps['items']> = [];
