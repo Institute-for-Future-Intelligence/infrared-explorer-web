@@ -178,7 +178,7 @@ export const ADJUST_RANGE: Record<AdjustKey, {min: number; max: number}> = {
   sharpness: {min: 0, max: 100},
 };
 
-/** What each slider is called on screen (Title Case; English until i18n catches up). */
+/** What each slider is called on screen (Title Case): the website's words; the app shows ADJUST_LABEL_KEY's through its catalog. */
 export const ADJUST_LABEL: Record<AdjustKey, string> = {
   brightness: 'Brightness',
   exposure: 'Exposure',
@@ -192,6 +192,21 @@ export const ADJUST_LABEL: Record<AdjustKey, string> = {
   hue: 'Hue',
   sharpness: 'Sharpness',
 };
+
+/** Each slider name's key in the app's i18n catalog (src/i18n/strings/extra.ts), whose English is ADJUST_LABEL's. */
+export const ADJUST_LABEL_KEY = {
+  brightness: 'adj_brightness',
+  exposure: 'adj_exposure',
+  contrast: 'adj_contrast',
+  highlights: 'adj_highlights',
+  shadows: 'adj_shadows',
+  saturation: 'adj_saturation',
+  vibrance: 'adj_vibrance',
+  warmth: 'adj_warmth',
+  tint: 'adj_tint',
+  hue: 'adj_hue',
+  sharpness: 'adj_sharpness',
+} as const;
 
 export const NO_ADJUST: PictureAdjust = {
   brightness: 0,

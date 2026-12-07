@@ -23,6 +23,10 @@ export const RUN_STATUS_EN = {
   lab_status_running_code: 'Running the AI’s code…',
   lab_status_working: 'Working…',
   lab_status_replying: 'Replying…',
+  lab_status_searching_web: 'Searching the web…',
+  lab_status_fallback: '{from} did not answer; trying {to}…',
+  lab_status_fallback_from: 'The model',
+  lab_status_fallback_to: 'the next model',
 } as const;
 
 export type RunStatusKey = keyof typeof RUN_STATUS_EN;
@@ -38,9 +42,11 @@ export function statusLabel(status: string | null, tr?: Wording<RunStatusKey>): 
     return caption ? w('lab_status_drawing_named', {caption}) : w('lab_status_drawing');
   }
   if (status.startsWith('fallback:')) {
-    // English until the i18n pass (CLAUDE.md): "<model> did not answer; trying <next>…"
     const [from, to] = status.slice(9).split('|');
-    return `${from || 'The model'} did not answer; trying ${to || 'the next model'}…`;
+    return w('lab_status_fallback', {
+      from: from || w('lab_status_fallback_from'),
+      to: to || w('lab_status_fallback_to'),
+    });
   }
   switch (status) {
     case 'sending':
@@ -63,7 +69,7 @@ export function statusLabel(status: string | null, tr?: Wording<RunStatusKey>): 
     case 'tool:draw':
       return w('lab_status_drawing');
     case 'tool:web_search':
-      return 'Searching the web…';
+      return w('lab_status_searching_web');
     case 'phone:look':
       return w('lab_status_looking');
     case 'phone:run_code':

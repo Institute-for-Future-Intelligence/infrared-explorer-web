@@ -14,7 +14,16 @@
  * the order added.
  */
 
-import type {Note, Project, SharedProject, Take} from './types';
+import {say, type Note, type Project, type SharedProject, type Take, type Wording} from './types';
+
+/** A capture's name in words, by the app's i18n key (Wording in types.ts). */
+export const CAPTURE_NAME_EN = {
+  lab_capture_photo_n: 'Photo {n}',
+  lab_capture_recording_n: 'Recording {n}',
+  lab_lib_capture_n: 'Capture {n}',
+} as const;
+
+export type CaptureNameKey = keyof typeof CAPTURE_NAME_EN;
 
 export function captureNumbers(takes: Pick<Take, 'takeId' | 'at' | 'n'>[]): Map<string, number> {
   const out = new Map<string, number>();
@@ -48,18 +57,22 @@ export interface CaptureName {
 }
 
 /**
- * The name of capture `n` (English, as the server tells the AI:
- * functions/src/prompt.ts captureLabel). `kind` is null or absent for a
- * project with one sequence.
+ * The name of capture `n`. Without `tr` it is the English the server tells
+ * the AI (functions/src/prompt.ts captureLabel); with the app's translator,
+ * the words the screen shows. `kind` is null or absent for a project with one
+ * sequence.
  */
-export function captureName(n: number, kind?: CaptureKind | null): CaptureName {
-  const label = kind === 'photo' ? `Photo ${n}` : kind === 'recording' ? `Recording ${n}` : `Capture ${n}`;
+export function captureName(n: number, kind?: CaptureKind | null, tr?: Wording<CaptureNameKey>): CaptureName {
+  const key: CaptureNameKey =
+    kind === 'photo' ? 'lab_capture_photo_n' : kind === 'recording' ? 'lab_capture_recording_n' : 'lab_lib_capture_n';
+  const label = say(CAPTURE_NAME_EN, key, tr, {n});
   return {n, kind: kind ?? null, label, tag: kind ? label : `#${n}`};
 }
 
 /** Every capture's name in the project, by take id. */
 export function captureNames(
   project: Pick<Project | SharedProject, 'numbering'> & {takes: Pick<Take, 'takeId' | 'at' | 'n' | 'source'>[]},
+  tr?: Wording<CaptureNameKey>,
 ): Map<string, CaptureName> {
   const byKind = project.numbering === 'kind';
   const numbers = captureNumbers(project.takes);
@@ -67,13 +80,16 @@ export function captureNames(
   for (const t of project.takes) {
     const n = numbers.get(t.takeId);
     if (n != null) {
-      out.set(t.takeId, captureName(n, byKind ? (t.source === 'photos' ? 'photo' : 'recording') : null));
+      out.set(t.takeId, captureName(n, byKind ? (t.source === 'photos' ? 'photo' : 'recording') : null, tr));
     }
   }
   return out;
 }
 
 /** The name a removed capture had, from the note of its removal; null when the note carries no number. */
-export function removedCaptureName(note: Extract<Note, {type: 'takeRemoved'}>): CaptureName | null {
-  return note.n != null ? captureName(note.n, note.kind) : null;
+export function removedCaptureName(
+  note: Extract<Note, {type: 'takeRemoved'}>,
+  tr?: Wording<CaptureNameKey>,
+): CaptureName | null {
+  return note.n != null ? captureName(note.n, note.kind, tr) : null;
 }

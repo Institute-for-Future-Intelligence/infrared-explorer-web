@@ -6,7 +6,16 @@
  * another model.
  */
 
-import type {Turn} from './types';
+import {say, type Turn, type Wording} from './types';
+
+/** fallbackNote's words, by the app's i18n key (Wording in types.ts). */
+export const MODELS_EN = {
+  lab_fallback_note: '{names} did not answer; {model} answered instead.',
+  lab_fallback_note_why: '{names} did not answer ({why}); {model} answered instead.',
+  lab_fallback_another_model: 'another model',
+} as const;
+
+export type ModelsKey = keyof typeof MODELS_EN;
 
 /** What the model that wrote an assistant turn is called: the server's label, or (an older server) its bare model name. */
 export function modelNameOf(turn: Turn): string | undefined {
@@ -16,10 +25,9 @@ export function modelNameOf(turn: Turn): string | undefined {
 /**
  * The line under a reply that another model wrote because the project's
  * first gave up: who did not answer, why (the last one's reason, cut short),
- * and who did. Null for a reply the first model wrote. English until the
- * i18n pass (CLAUDE.md).
+ * and who did. Null for a reply the first model wrote.
  */
-export function fallbackNote(turns: Turn[]): string | null {
+export function fallbackNote(turns: Turn[], tr?: Wording<ModelsKey>): string | null {
   const turn = turns.find(t => t.role === 'assistant' && (t.fallbacks?.length ?? 0) > 0);
   if (!turn) {
     return null;
@@ -27,7 +35,10 @@ export function fallbackNote(turns: Turn[]): string | null {
   const failed = turn.fallbacks ?? [];
   const names = failed.map(f => f.label ?? f.model.slice(f.model.indexOf('/') + 1)).join(', ');
   const why = failed[failed.length - 1]?.error.slice(0, 120);
-  return `${names} did not answer${why ? ` (${why})` : ''}; ${modelNameOf(turn) ?? 'another model'} answered instead.`;
+  const model = modelNameOf(turn) ?? say(MODELS_EN, 'lab_fallback_another_model', tr);
+  return why
+    ? say(MODELS_EN, 'lab_fallback_note_why', tr, {names, why, model})
+    : say(MODELS_EN, 'lab_fallback_note', tr, {names, model});
 }
 
 /**

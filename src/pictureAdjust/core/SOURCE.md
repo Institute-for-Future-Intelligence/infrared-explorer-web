@@ -6,9 +6,9 @@ effects do to a picture (`pictureAdjustParams.ts`, `pictureEffectParams.ts`) and
 over the other (`adjustCompose.ts`). Edit them there, then run `npm run sync:lab-core` here. A change
 made here is lost on the next sync.
 
-- Source commit: `6ab82e6b3d00fe6d69783a87261f1b2232335d0c`
-- Source commit date: 2026-12-04T13:17:36-05:00
-- Synced on: 2026-12-04T18:29:36.591Z
+- Source commit: `b0972be0e544b52fbb4fdf7ec882454e5f745d23`
+- Source commit date: 2026-12-07T15:50:23-05:00
+- Synced on: 2026-12-07T20:50:26.681Z
 
 Files copied:
 
