@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Checkbox, Dropdown, Input, Spin, Table, Tag, Typography } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import type { ColumnsType, SortOrder } from 'antd/es/table/interface';
 import { FilterOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import styled from 'styled-components';
@@ -76,6 +76,20 @@ const ClipsCell = ({ row }: { row: AdminUserRow }) => {
   );
 };
 
+// The page's working state, kept for as long as the tab lives (not across reloads): opening a user's
+// recordings and coming back finds the same sort, search, page and page size, and the table drawn at
+// once from the last load (refreshed quietly behind it), so ScrollMemory can put the scroll back where
+// it was instead of chasing a spinner while the whole registry is read again.
+type SortState = { key: string; order: SortOrder };
+const DEFAULT_SORT: SortState = { key: 'lastActivityMillis', order: 'descend' };
+const memory: {
+  result: AdminUsersResult | null;
+  term: string;
+  sort: SortState;
+  page: number;
+  pageSize: number;
+} = { result: null, term: '', sort: DEFAULT_SORT, page: 1, pageSize: 20 };
+
 // "1 student" / "3 students" — naive +s plural is fine for these role nouns ('other' -> 'others').
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
@@ -146,7 +160,6 @@ const columns: ColumnsType<AdminUserRow> = [
     width: 120,
     render: (ms: number | null) => (ms ? dayjs(ms).format('MM/DD/YYYY') : ''),
     sorter: (a, b) => (a.createdAtMillis ?? 0) - (b.createdAtMillis ?? 0),
-    defaultSortOrder: 'descend',
   },
   {
     title: 'Last Activity',
@@ -190,19 +203,43 @@ const MOBILE_SCROLL_X = 570;
 const AllUsers = () => {
   const user = useCommonStore((state) => state.user);
   const isMobile = useIsMobile();
-  const [result, setResult] = useState<AdminUsersResult | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [term, setTerm] = useState('');
-  // Role filter persists across visits (localStorage); the search term stays transient.
+  const [result, setResult] = useState<AdminUsersResult | null>(memory.result);
+  const [loading, setLoading] = useState(!memory.result);
+  const [term, setTerm] = useState(memory.term);
+  const [sort, setSort] = useState<SortState>(memory.sort);
+  const [page, setPage] = useState(memory.page);
+  const [pageSize, setPageSize] = useState(memory.pageSize);
+  // Role filter persists across visits (localStorage); the rest lives in `memory` above.
   const [roleFilter, setRoleFilter] = usePersistentState<string[]>('admin.users.roleFilter', []);
 
   useEffect(() => {
+    memory.term = term;
+    memory.sort = sort;
+    memory.page = page;
+    memory.pageSize = pageSize;
+  }, [term, sort, page, pageSize]);
+
+  useEffect(() => {
     if (!isStaff(user)) return;
-    setLoading(true);
+    // With a previous load on screen, refresh it without the spinner.
+    if (!memory.result) setLoading(true);
     listAllUsers()
-      .then(setResult)
+      .then((r) => {
+        memory.result = r;
+        setResult(r);
+      })
       .finally(() => setLoading(false));
   }, [user]);
+
+  // The sort is the table's, held here so it can come back; the column whose key it names shows it.
+  const sortedColumns = useMemo(
+    () =>
+      (isMobile ? mobileColumns : columns).map((c) => ({
+        ...c,
+        sortOrder: c.key === sort.key ? sort.order : null,
+      })),
+    [isMobile, sort],
+  );
 
   // "594 users (541 students, 34 teachers) have registered." — generalized over whatever roles
   // are actually present so admins/researchers/etc. also show up.
@@ -254,7 +291,10 @@ const AllUsers = () => {
       <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
         <Input.Search
           value={term}
-          onChange={(e) => setTerm(e.target.value)}
+          onChange={(e) => {
+            setTerm(e.target.value);
+            setPage(1);
+          }}
           allowClear
           // Full-width on phones so the search box doesn't overflow the row; fixed 420px on desktop.
           style={isMobile ? { width: '100%' } : { width: 420, maxWidth: '90vw' }}
@@ -274,7 +314,10 @@ const AllUsers = () => {
             >
               <Checkbox.Group
                 value={roleFilter}
-                onChange={(vals) => setRoleFilter(vals as string[])}
+                onChange={(vals) => {
+                  setRoleFilter(vals as string[]);
+                  setPage(1);
+                }}
                 options={roleOptions}
                 style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
               />
@@ -284,7 +327,10 @@ const AllUsers = () => {
                   size="small"
                   style={{ padding: 0 }}
                   disabled={!roleFilter.length}
-                  onClick={() => setRoleFilter([])}
+                  onClick={() => {
+                    setRoleFilter([]);
+                    setPage(1);
+                  }}
                 >
                   Clear
                 </Button>
@@ -301,7 +347,7 @@ const AllUsers = () => {
         <Table
           rowKey="id"
           // Phones get the reduced 4-column set; desktop keeps the full 8 columns.
-          columns={isMobile ? mobileColumns : columns}
+          columns={sortedColumns}
           dataSource={rows}
           size="middle"
           // Numeric min-width (sum of column widths) so antd confines horizontal scrolling to the
@@ -309,8 +355,19 @@ const AllUsers = () => {
           // Phones use the narrower sum of the visible columns so there's no forced 1130px scroll.
           scroll={{ x: isMobile ? MOBILE_SCROLL_X : 1130 }}
           sortDirections={['descend', 'ascend']}
+          onChange={(p, _filters, sorter, { action }) => {
+            if (action === 'sort') {
+              const s = Array.isArray(sorter) ? sorter[0] : sorter;
+              setSort({ key: String(s?.columnKey ?? ''), order: s?.order ?? null });
+              setPage(1);
+              return;
+            }
+            setPage(p.current ?? 1);
+            setPageSize(p.pageSize ?? 20);
+          }}
           pagination={{
-            defaultPageSize: 20,
+            current: page,
+            pageSize,
             showSizeChanger: true,
             pageSizeOptions: ['10', '20', '50', '100'],
             showTotal: (t) => `${t} ${t === 1 ? 'user' : 'users'}`,
