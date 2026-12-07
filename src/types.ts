@@ -569,10 +569,11 @@ export interface ExperimentDoc {
   // (measure/core/pictureRotation.ts). Absent = upright as stored. Written by the capture app.
   rotation?: number;
   photoRotations?: number[];
-  // Where a recording's visible picture stands against its infrared one, set in the capture app after
-  // the take (Process ▸ Transform ▸ Align): fractions of the stored picture, x right and y down. The
-  // player moves the Visible view by it and draws Blended's outlines there (utils/msxSynth
-  // VisibleShift). Absent = as captured. A photo set says it photo by photo: `photoVisibleShifts`, one
+  // Where a recording's visible picture stands against its infrared one, set after the take — in the
+  // capture app (Process ▸ Transform ▸ Align) or with the Process panel's Align sliders here
+  // (pictureAdjust/align.ts): fractions of the stored picture, x right and y down. The
+  // player draws Blended's outlines there (utils/msxSynth VisibleShift); the Visible view is shown as
+  // taken, not moved. Absent = as captured. A photo set says it photo by photo: `photoVisibleShifts`, one
   // entry a photo in capture order, null where a photo was not aligned — a photo with one is shown
   // with Blended made here (its stored blend has the outlines where the camera put them).
   visibleShift?: { x: number; y: number };

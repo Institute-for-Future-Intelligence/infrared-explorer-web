@@ -125,6 +125,27 @@ export async function saveRotation(
 }
 
 /**
+ * Save where the owner's capture has its visible picture against its infrared one
+ * (ExperimentDoc.visibleShift): what the Process panel's Align sliders leave on Done
+ * (pictureAdjust/align.ts shiftFieldsOf has the keys' values). `visibleShift` for a recording,
+ * `photoVisibleShifts` (one entry a photo, null where a photo is as captured) for a photo set; null takes
+ * the key off — as captured. The capture app writes the same keys; the frames are never touched.
+ */
+export async function saveVisibleShift(
+  expId: string,
+  fields: {
+    visibleShift?: { x: number; y: number } | null;
+    photoVisibleShifts?: ({ x: number; y: number } | null)[] | null;
+  },
+): Promise<void> {
+  await updateDoc(doc(firebaseDatabase, `experiments/${expId}`), {
+    ...('visibleShift' in fields ? { visibleShift: fields.visibleShift ?? deleteField() } : {}),
+    ...('photoVisibleShifts' in fields ? { photoVisibleShifts: fields.photoVisibleShifts ?? deleteField() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/**
  * Save the owner's Process settings on the experiment (pictureAdjust/doc.ts adjustDocFields has the two
  * keys' values, null where a key is to go): what the Process panel's Done keeps. The same keys, in the
  * same shape, the capture app writes with an upload — the frames in Storage are never touched.

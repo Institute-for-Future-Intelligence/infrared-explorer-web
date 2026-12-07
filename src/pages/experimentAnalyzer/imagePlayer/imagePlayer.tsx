@@ -69,7 +69,13 @@ import { paintedFrameBlob } from '../../../utils/thermalPaintDom';
 import { formatDuration } from '../../../utils/helpers';
 import { sampleFrameIndices } from '../../../utils/sampleFrames';
 import { useNavigate } from 'react-router-dom';
-import { cloneExperiment, savePhotoOrder, savePictureAdjust, saveRotation } from '../../../services/experiments';
+import {
+  cloneExperiment,
+  savePhotoOrder,
+  savePictureAdjust,
+  saveRotation,
+  saveVisibleShift,
+} from '../../../services/experiments';
 import { coverAfterReorder, normalizePhotoOrder, photoPlaces } from '../../../utils/photoOrder';
 import { useAnalysisPersistence } from '../useAnalysisPersistence';
 import { useAnalyzerHistory } from '../useAnalyzerHistory';
@@ -97,6 +103,7 @@ import {
   sameAdjusts,
   withFrameAdjust,
 } from '../../../pictureAdjust/doc';
+import { shiftFieldsOf } from '../../../pictureAdjust/align';
 import { autoFor, effectPreviews } from '../../../pictureAdjust/panelPictures';
 import ProcessPanel from '../../../pictureAdjust/processPanel';
 
@@ -144,6 +151,9 @@ const AS_MADE_MEANWHILE_MS = 400;
 // settings must rest before the frames after the one on screen are made with them.
 const MADE_PICTURES_KEPT = 6;
 const PROCESS_SETTLED_MS = 400;
+// …and how many of the pictures a Blended frame is made from (its infrared render, its visible frame) are
+// held meanwhile: the panel's Align sliders make the frame on screen again from the same two at every move.
+const BLEND_HALVES_KEPT = 8;
 // The views' names, as the Process panel's heading says which one it is on.
 const VIEW_MODE_LABEL: Record<ViewMode, string> = { ir: 'Infrared', visible: 'Visible', blended: 'Blended' };
 // Playback of a camera-timed take that has fallen this far behind its clock (a hidden tab, a slow stretch
@@ -474,18 +484,36 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const frameRotation: PictureRotation =
     rotationDraft && rotationDraft.slot === draftSlot ? rotationDraft.rotation : storedRotation;
   const frameTurnRef = useRef<HTMLDivElement>(null);
-  // Where the visible picture stands against the infrared one, when its owner aligned it in the app
-  // (ExperimentDoc.visibleShift; a photo set says it photo by photo, photoVisibleShifts): Blended's
-  // outlines are drawn there, and the Visible view is shown moved by the same, so a thermometer set by eye
-  // on it reads the thing it is on. `shiftOfFrame`: of any frame (a photo of a set is frame = capture slot);
+  // Where the visible picture stands against the infrared one, when its owner aligned it — in the app, or
+  // with the Process panel's Align here (ExperimentDoc.visibleShift; a photo set says it photo by photo,
+  // photoVisibleShifts): Blended's outlines are drawn there. The Visible view itself is NOT moved: it is
+  // the visible frame as it was taken (user's call, 2026-12-07 — it used to be shown moved by the same, as
+  // the app shows it). `shiftOfFrame`: of any frame (a photo of a set is frame = capture slot);
   // `visibleShift`: of the frame on screen.
   const recordingShift = useMemo(
     () => (isPhotoSet ? null : visibleShiftOf(experiment.visibleShift)),
     [isPhotoSet, experiment.visibleShift],
   );
   const photoShifts = experiment.photoVisibleShifts;
-  const shiftOfFrame = (index: number): VisibleShift | null =>
+  // (What the document says. Through a ref, as the drafts below: a frame being made between renders reads
+  // where its visible picture stands NOW.)
+  const storedShiftOf = (index: number): VisibleShift | null =>
     isPhotoSet ? visibleShiftOf(Array.isArray(photoShifts) ? photoShifts[index] : null) : recordingShift;
+  const storedShiftOfRef = useRef(storedShiftOf);
+  storedShiftOfRef.current = storedShiftOf;
+  // …or where the Process panel's Align sliders have it meanwhile (pictureAdjust/align.ts), by slot: a
+  // recording is slot 0, a photo of a set its frame. Kept on Done, dropped on Cancel.
+  const shiftDraftsRef = useRef<Readonly<Record<number, VisibleShift>>>({});
+  const [, setShiftDraftTick] = useState(0);
+  const shiftOfFrame = (index: number): VisibleShift | null => {
+    const draft = shiftDraftsRef.current[isPhotoSet ? index : 0];
+    return draft ? visibleShiftOf(draft) : storedShiftOfRef.current(index);
+  };
+  // Which place that is, for telling one Blended picture of a frame from another made before a move.
+  const shiftSig = (index: number): string => {
+    const shift = shiftOfFrame(index);
+    return shift ? `${shift.x},${shift.y}` : '';
+  };
   const visibleShift = shiftOfFrame(imgFrameIdxRef.current);
   useEffect(() => {
     useFrameRotation.setState({ rotation: frameRotation });
@@ -986,6 +1014,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     return painting;
   };
 
+  const blendHalvesRef = useRef<Map<string, Promise<Blob>>>(new Map());
   // One frame's render in the given mode. Blended is mix_N.jpg where the upload has it (photo sets,
   // recordings before 2026-10-08, street takes); otherwise it is synthesized from the infrared render and
   // vis_N.jpg with the app's own recipe (utils/msxSynth) — the app no longer stores FLIR's blend. Rejects
@@ -995,15 +1024,29 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     const at = (file: string) => getBlob(ref(firebaseStorage, `recordings/${recordingId}/${file}`));
     if (mode === 'ir' && cameraTimed) return paintInfrared(index);
     if (mode !== 'blended') return at(VIEW_MODE_FILE[mode](mappedIndex));
-    // A photo whose visible picture was aligned in the app: the stored blend has its outlines where the
-    // camera put them, so this one is made here, with the outlines moved — as the app shows it. One that
-    // cannot be made (no visible picture after all) falls back to the stored blend below.
+    // The two pictures a Blended frame is made from. While the Process panel is open they are held: its
+    // Align sliders make the frame on screen again at every move, and must not download them each time.
+    const half = (file: string): Promise<Blob> => {
+      if (!workingRef.current) return at(file);
+      const held = blendHalvesRef.current;
+      const had = held.get(file);
+      if (had) return had;
+      const fetched = at(file);
+      held.set(file, fetched);
+      fetched.catch(() => held.delete(file));
+      while (held.size > BLEND_HALVES_KEPT) held.delete(held.keys().next().value as string);
+      return fetched;
+    };
+    // A photo whose visible picture was aligned (in the app, or with the Process panel's Align here): the
+    // stored blend has its outlines where the camera put them, so this one is made here, with the outlines
+    // moved — as the app shows it. One that cannot be made (no visible picture after all) falls back to
+    // the stored blend below.
     const shift = shiftOfFrame(index);
     if (isPhotoSet && shift) {
       try {
         const [ir, visBlob] = await Promise.all([
-          madeInfraredCached(index) ?? at(VIEW_MODE_FILE.ir(mappedIndex)),
-          at(VIEW_MODE_FILE.visible(mappedIndex)),
+          madeInfraredCached(index) ?? half(VIEW_MODE_FILE.ir(mappedIndex)),
+          half(VIEW_MODE_FILE.visible(mappedIndex)),
         ]);
         return await blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift });
       } catch {
@@ -1023,7 +1066,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     }
     // Made in a worker (utils/blendedFrame): on this thread the decodes, the blend and the encode of one
     // frame took longer than a camera-timed take's frame lasts, and Blended playback stuttered.
-    const vis = at(VIEW_MODE_FILE.visible(mappedIndex));
+    const vis = half(VIEW_MODE_FILE.visible(mappedIndex));
     if (cameraTimed) {
       // Its infrared half is painted there too, from the frame's temperatures — never made a picture
       // (a PNG) of its own on the way.
@@ -1038,7 +1081,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
         shift,
       });
     }
-    const [ir, visBlob] = await Promise.all([madeInfraredCached(index) ?? at(VIEW_MODE_FILE.ir(mappedIndex)), vis]);
+    const [ir, visBlob] = await Promise.all([madeInfraredCached(index) ?? half(VIEW_MODE_FILE.ir(mappedIndex)), vis]);
     return blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift });
   };
 
@@ -1063,7 +1106,9 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // make the frame on screen again at every move of a slider, and read it for Auto and its thumbnails.
   const madePicturesRef = useRef<Map<string, { blob: Blob; made: ViewMode }>>(new Map());
   const fetchMade = async (index: number, mode: ViewMode): Promise<{ blob: Blob; made: ViewMode }> => {
-    const key = `${mode}:${index}`;
+    // (A Blended picture is of where the frame's visible picture stood when it was made: moved since, it
+    // is another picture.)
+    const key = mode === 'blended' ? `${mode}:${index}:${shiftSig(index)}` : `${mode}:${index}`;
     const held = madePicturesRef.current.get(key);
     if (held) return held;
     let blob: Blob;
@@ -1090,26 +1135,30 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     // switch must cache under the mode it belongs to, not the new one.
     const mode = viewModeRef.current;
     const epoch = pictureEpochRef.current;
+    // Where the frame's visible picture stands as its Blended picture is made (the panel's Align moves it).
+    const madeAt = mode === 'blended' ? shiftSig(index) : '';
+    const stale = () => epoch !== pictureEpochRef.current || (mode === 'blended' && madeAt !== shiftSig(index));
     const fetched = await fetchMade(index, mode);
     let blob = fetched.blob;
     const made = fetched.made;
     // The frame's picture goes into the cache and up. (`puts`: a picture put after another replaces it,
-    // whichever is read first. The epoch: what the cache holds may have changed while this one was being
-    // made — the Process panel — and then it is not this one's place.)
+    // whichever is read first. `stale`: what the cache holds may have changed while this one was being
+    // made — the Process panel's settings, or where its Align has the visible picture — and then it is
+    // not this one's place.)
     // Resolves once the picture is up (or was not this one's to put): the Process panel's remake waits for
     // that before it starts the next, or a drag would drop every picture it made on the way.
     let puts = 0;
     const put = (picture: Blob) =>
       new Promise<void>((resolve) => {
         const mine = ++puts;
-        if (epoch !== pictureEpochRef.current) {
+        if (stale()) {
           resolve();
           return;
         }
         const fileReader = new FileReader();
         fileReader.onloadend = () => {
           const res = fileReader.result;
-          if (res && mine === puts && epoch === pictureEpochRef.current) {
+          if (res && mine === puts && !stale()) {
             cacheImageRef.current[mode][index] = res as string;
             if (cameraTimed && mode === 'ir') keepPainted(index);
             onloadend && onloadend();
@@ -1289,6 +1338,69 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     remakeShown();
   };
 
+  // ALIGN (the panel's Transform sliders; pictureAdjust/align.ts — the app's Process ▸ Transform ▸ Align):
+  // where the capture's visible picture stands against its infrared one, moved while the panel is open.
+  // Every Blended picture made before is of another place, and the one on screen is made again as the
+  // panel's settings are (remakeShown). No other view changes: the Visible view is not moved.
+  // `slot`: 0 for a recording — all of its frames move as one — or the photo of a set the panel is on.
+  const moveShift = (slot: number, next: VisibleShift) => {
+    if (!workingRef.current) return;
+    shiftDraftsRef.current = { ...shiftDraftsRef.current, [slot]: { x: next.x, y: next.y } };
+    setShiftDraftTick((v) => v + 1);
+    cacheImageRef.current.blended = [];
+    if (viewModeRef.current === 'blended') remakeShown();
+  };
+  // The sliders are always on the panel; they can be MOVED on the Blended view only (user's call,
+  // 2026-12-07 — the app moves them on Visible too), and only where Blended can be made here with the
+  // outlines moved — a recording whose upload has no mix_N.jpg (every app recording since 2026-10-08;
+  // one that has them plays the camera's own blend, which nothing moves), or a photo that has
+  // temperature data and kept its visible picture. Asked once for each picture the panel opens on.
+  // Anywhere else they are greyed and say why under the pointer (`alignBlocked`).
+  const alignKey =
+    working && viewModesAvailable && recordingId ? (isPhotoSet ? `photo:${draftSlot}` : 'recording') : null;
+  const [alignOk, setAlignOk] = useState<{ key: string; ok: boolean } | null>(null);
+  useEffect(() => {
+    if (alignKey == null) return;
+    let alive = true;
+    const can: Promise<boolean> = isPhotoSet
+      ? hasThermal(draftSlot)
+        ? fetchMade(draftSlot, 'visible').then((picture) => picture.made === 'visible')
+        : Promise.resolve(false)
+      : mixFramesRef.current !== null
+        ? Promise.resolve(mixFramesRef.current === false)
+        : getMetadata(
+            ref(firebaseStorage, `recordings/${recordingId}/${VIEW_MODE_FILE.blended(getRecordingIndex(0))}`),
+          ).then(
+            () => false,
+            () => true,
+          );
+    can
+      .then((ok) => {
+        if (alive) setAlignOk({ key: alignKey, ok });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alignKey]);
+  // (null: still being asked.)
+  const alignCan = alignKey != null && alignOk?.key === alignKey ? alignOk.ok : null;
+  const alignable = viewMode === 'blended' && alignCan === true;
+  const alignBlocked = alignable
+    ? undefined
+    : !viewModesAvailable
+      ? `This ${isPhotoSet ? 'photo set' : 'recording'} has no visible-light picture to align.`
+      : alignCan === false
+        ? isPhotoSet
+          ? hasThermal(draftSlot)
+            ? 'This photo has no visible-light picture to align.'
+            : 'This photo has no temperature data, so there is no infrared picture to align with.'
+          : 'This recording plays the camera’s own Blended picture, whose outlines cannot be moved.'
+        : viewMode !== 'blended'
+          ? 'Align works on the Blended view. Switch to Blended to use it.'
+          : undefined;
+
   // The compare key: the frame on screen AS MADE (held: fetchMade), in the picture's place while the key
   // is down. Nothing cached is touched and nothing is made, either way.
   const putPeek = (url: string | null) => {
@@ -1331,15 +1443,20 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     workingRef.current = null;
     setWorking(null);
     setRotationDraft(null);
+    shiftDraftsRef.current = {};
+    blendHalvesRef.current.clear();
     peekProcess(false);
   };
 
-  // Cancel: nothing is kept, and the pictures are the experiment's again.
+  // Cancel: nothing is kept, and the pictures are the experiment's again — its visible picture back where
+  // the document has it, and the Blended pictures made while it stood elsewhere let go.
   const cancelProcess = () => {
     const was = workingRef.current;
     if (!was) return;
+    const moved = shiftFieldsOf(experiment, shiftDraftsRef.current, photoCount) != null;
     closeProcess();
-    if (!sameAdjusts(was, adjustsRef.current)) restartPictures();
+    if (moved) cacheImageRef.current.blended = [];
+    if (!sameAdjusts(was, adjustsRef.current) || (moved && viewModeRef.current === 'blended')) restartPictures();
   };
 
   // Done: the working copy becomes the experiment's settings. The owner's are saved on the document, where
@@ -1369,8 +1486,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
         turnFields = { rotation: turn.rotation !== 0 ? turn.rotation : null };
       }
     }
+    // Where its visible picture stands, when Align moved it: the capture's own too
+    // (ExperimentDoc.visibleShift).
+    const shiftFields = shiftFieldsOf(experiment, shiftDraftsRef.current, photoCount);
     const adjusted = !sameAdjusts(next, adjustsRef.current);
-    if (!adjusted && !turnFields) {
+    if (!adjusted && !turnFields && !shiftFields) {
       cancelProcess();
       return;
     }
@@ -1384,6 +1504,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
           // a few minutes): dropped, so the next question reads the new one.
           void import('../ai/recordingAiRunner').then((m) => m.forgetRecording(experiment.id)).catch(() => {});
         }
+        if (shiftFields) await saveVisibleShift(experiment.id, shiftFields);
         if (adjusted) await savePictureAdjust(experiment.id, fields);
       } catch (e) {
         console.error('failed to save the Process settings', e);
@@ -1411,10 +1532,29 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
           else delete kept.photoRotations;
         }
       }
+      if (shiftFields) {
+        if ('visibleShift' in shiftFields) {
+          if (shiftFields.visibleShift) kept.visibleShift = shiftFields.visibleShift;
+          else delete kept.visibleShift;
+        }
+        if ('photoVisibleShifts' in shiftFields) {
+          if (shiftFields.photoVisibleShifts) kept.photoVisibleShifts = shiftFields.photoVisibleShifts;
+          else delete kept.photoVisibleShifts;
+        }
+      }
       s.experimentMap.set(experiment.id, kept);
     });
     // (The cached pictures were made with these very settings: nothing is made again.)
     adjustsRef.current = next;
+    // (Nor with the visible picture anywhere else: what the drafts said is what the document says from
+    // here on — told to the frames still being made now, ahead of the render that reads it off the
+    // experiment.)
+    if (shiftFields) {
+      storedShiftOfRef.current = (index: number) =>
+        visibleShiftOf(
+          'photoVisibleShifts' in shiftFields ? shiftFields.photoVisibleShifts?.[index] : shiftFields.visibleShift,
+        );
+    }
     closeProcess();
   };
 
@@ -2195,6 +2335,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             key={`${viewMode}:${processSlot}`}
             initial={frameAdjust(working, viewMode, processSlot) ?? NO_ADJUST}
             onRotate={() => setRotationDraft({ slot: draftSlot, rotation: nextRotation(frameRotation) })}
+            // Align: the sliders are the picture's as it stands on screen; the shift is the stored frame's.
+            rotation={frameRotation}
+            shift={visibleShift}
+            onShift={alignable ? (next) => moveShift(processSlot, next) : undefined}
+            shiftBlocked={alignBlocked}
             subject={
               isPhotoSet
                 ? `Photo ${placeOfFrame(processSlot) + 1} · ${VIEW_MODE_LABEL[viewMode]}`
@@ -2233,9 +2378,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             onOpenChange={menuHold.onOpenChange}
           >
             <div
-              className={`image-wrapper${frameRotation !== 0 ? ' is-turned' : ''}${
-                visibleShift && viewMode === 'visible' ? ' is-shifted' : ''
-              }`}
+              className={`image-wrapper${frameRotation !== 0 ? ' is-turned' : ''}`}
               ref={imageWrapperRef}
               onContextMenu={onWrapperContextMenu}
             >
@@ -2255,16 +2398,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
               )}
               <FrameTurn rotation={frameRotation}>
                 {/* (The Process panel's compare key lays the frame as made in the picture's place.) */}
-                <img
-                  className="current-frame-image"
-                  src={peekSrc ?? currFrameImg}
-                  // (The Visible view stands where its owner aligned it; see visibleShift.)
-                  style={
-                    visibleShift && viewMode === 'visible'
-                      ? { transform: `translate(${visibleShift.x * 100}%, ${visibleShift.y * 100}%)` }
-                      : undefined
-                  }
-                />
+                <img className="current-frame-image" src={peekSrc ?? currFrameImg} />
 
                 {showDiff && (
                   <DiffView

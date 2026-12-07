@@ -20,6 +20,14 @@
  *    2026-11-23). Every effect that is on has its own slider under the row, in the stack's order; at zero
  *    it stays in its place, doing nothing, until another effect is put on. None takes them all off.
  *  - Hold the compare key to see the picture as it was made; let go to have the settings back.
+ *  - Transform, the capture's own and not this view's settings (Reset leaves both alone, the compare key
+ *    does not undo them): Rotate turns the picture a quarter clockwise; Align Across and Align Down move
+ *    the visible light's outlines over the infrared picture (align.ts; the app's Process ▸ Transform ▸
+ *    Align). The two sliders are the picture's as it is on screen, whichever way up the capture is stored.
+ *    A move of either is a step. They are ALWAYS THERE, and work on the Blended view only — where the
+ *    outlines are seen against what they are moved over; on another view, or a capture whose Blended
+ *    cannot be made here, they are greyed and say why under the pointer (user's call, 2026-12-07:
+ *    sliders that came and went with the view read as a panel that had lost something).
  *  - Undo / Redo walk the steps taken since the panel opened on this picture (steps.ts). Reset is a step.
  *  - Done keeps the settings; Cancel keeps nothing. Whose they are once kept is the player's to say, and
  *    to tell the reader when it is not the plain thing (`note`): the owner's go on the experiment,
@@ -42,12 +50,26 @@ import {
   NO_ADJUST,
   PictureAdjust,
   isAdjusted,
+  sameAdjust,
   withEffectAmount,
   withEffects,
   withoutHeldEffects,
 } from './core/pictureAdjustParams';
+import {
+  ALIGN_AXES,
+  ALIGN_LABEL,
+  ALIGN_RANGE,
+  AlignAxis,
+  PictureShift,
+  alignFractions,
+  alignSteps,
+  sameShift,
+  seenShift,
+  withSeenShift,
+} from './align';
 import { EffectPreviews, releasePreviews } from './panelPictures';
-import { Steps, canRedo, canUndo, firstStep, withStep } from './steps';
+import { Step, Steps, canRedo, canUndo, firstStep, withStep } from './steps';
+import type { PictureRotation } from '../measure/core/pictureRotation';
 
 /** The effects' names, as the app's row has them. */
 const EFFECT_LABEL: Record<AdjustEffect, string> = {
@@ -90,6 +112,18 @@ export interface ProcessPanelProps {
    * leaves it, Cancel puts back the way up the panel opened with). Absent = no Rotate key.
    */
   onRotate?: () => void;
+  /** Which way up the picture is on screen now: the Align sliders are the screen's (align.ts). */
+  rotation?: PictureRotation;
+  /**
+   * Where the capture's visible picture stands against its infrared one as the panel opens (fractions of
+   * the stored picture; null = as captured), and the page's way to move it — told of every move of the
+   * Align sliders, and of a step back over one. Like the way up, the capture's own: Reset leaves it, Cancel
+   * puts it back where the panel opened with it (the page's to do). Absent `onShift` = the Align sliders
+   * are there but cannot be moved, and `shiftBlocked` is why, said under the pointer.
+   */
+  shift?: PictureShift | null;
+  onShift?: (next: PictureShift) => void;
+  shiftBlocked?: string;
   /**
    * Beside the keys, when Done does not do what it says: a visitor's settings stay in their session.
    * The owner's are saved and nothing is said.
@@ -163,16 +197,26 @@ const ProcessPanel = ({
   note,
   saving = false,
   onRotate,
+  rotation = 0,
+  shift: initialShift = null,
+  onShift,
+  shiftBlocked,
   onCancel,
   onDone,
 }: ProcessPanelProps) => {
   const [value, setValue] = useState<PictureAdjust>(initial);
   // Read by handlers that run between renders (a drag's moves, its release).
   const valueRef = useRef(value);
-  const [steps, setSteps] = useState<Steps>(() => firstStep(initial));
+  // Where the visible picture stands, in the Align sliders' whole steps but in the STORED picture's frame
+  // (what the page takes); the sliders read it as it lies on screen.
+  const [shift, setShift] = useState<PictureShift>(() => alignSteps(initialShift));
+  const shiftRef = useRef(shift);
+  const [steps, setSteps] = useState<Steps>(() => firstStep({ adjust: initial, shift: shiftRef.current }));
   const stepsRef = useRef(steps);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onShiftRef = useRef(onShift);
+  onShiftRef.current = onShift;
 
   /** Put `next` on the panel and the picture. Not a step yet: a drag shows many. */
   const show = (next: PictureAdjust) => {
@@ -184,8 +228,16 @@ const ProcessPanel = ({
     stepsRef.current = next;
     setSteps(next);
   };
-  /** Where the settings stand now becomes a step (unless it is the one they are on). */
-  const commit = () => putSteps(withStep(stepsRef.current, valueRef.current));
+  /** Move the visible picture to `next` (slider steps, stored frame), on the panel and on the page. Not a step yet. */
+  const shiftTo = (next: PictureShift) => {
+    shiftRef.current = next;
+    setShift(next);
+    onShiftRef.current?.(alignFractions(next));
+  };
+  /** Where the panel stands now. */
+  const now = (): Step => ({ adjust: valueRef.current, shift: shiftRef.current });
+  /** Where the panel stands now becomes a step (unless it is the one it is on). */
+  const commit = () => putSteps(withStep(stepsRef.current, now()));
   /** A whole change at once (Auto, an effect, Reset): shown and counted. */
   const put = (next: PictureAdjust) => {
     show(next);
@@ -195,7 +247,9 @@ const ProcessPanel = ({
     const { list, at } = stepsRef.current;
     if (to < 0 || to >= list.length || to === at) return;
     putSteps({ list, at: to });
-    show(list[to]);
+    // (Only what the step changed is put: each is a picture made again.)
+    if (!sameShift(list[at].shift, list[to].shift)) shiftTo(list[to].shift);
+    if (!sameAdjust(list[at].adjust, list[to].adjust)) show(list[to].adjust);
   };
   const undo = () => {
     // (A move still under the pointer is a step of its own first.)
@@ -280,8 +334,10 @@ const ProcessPanel = ({
   }, []);
 
   const changed = isAdjusted(value);
-  const undoable = canUndo(steps, value);
-  const redoable = canRedo(steps, value);
+  const undoable = canUndo(steps, { adjust: value, shift });
+  const redoable = canRedo(steps, { adjust: value, shift });
+  // The Align sliders' positions: the shift as it lies on the picture on screen.
+  const seen = seenShift(shift, rotation);
   const stack = value.effects ?? [];
 
   /** An effect's thumbnail was clicked (see the header). */
@@ -462,14 +518,64 @@ const ProcessPanel = ({
         ))}
       </div>
 
-      {onRotate && (
+      {/* The capture's own, under the view's settings: which way up it is, and where its visible picture
+          stands against its infrared one. */}
+      <div className="process-transform">
         <div className="process-section">
           <span className="process-section-name">Transform</span>
-          <button type="button" className="process-auto" onClick={onRotate} disabled={saving}>
-            Rotate
-          </button>
+          {onRotate && (
+            <button type="button" className="process-auto" onClick={onRotate} disabled={saving}>
+              Rotate
+            </button>
+          )}
+          <span className="process-hint">Align moves the visible outlines over the infrared picture.</span>
         </div>
-      )}
+        {/* Always there. Where they cannot be moved (another view than Blended, a capture whose Blended
+            is not made here) they are greyed, and the whole row says why under the pointer. */}
+        {ALIGN_AXES.map((axis: AlignAxis) => {
+          const moved = seen[axis] !== 0;
+          const blocked = !onShift;
+          return (
+            <Tooltip key={axis} title={blocked ? shiftBlocked : ''} placement="top">
+              <div
+                className={`process-slider${moved ? ' moved' : ''}${blocked ? ' blocked' : ''}`}
+                aria-disabled={blocked}
+              >
+                <span className="process-slider-name">{ALIGN_LABEL[axis]}</span>
+                <Slider
+                  className="process-slider-bar"
+                  min={-ALIGN_RANGE}
+                  max={ALIGN_RANGE}
+                  value={seen[axis]}
+                  included={false}
+                  tooltip={{ open: false }}
+                  disabled={blocked || saving}
+                  // The slider is the screen's; the page's shift is the stored picture's.
+                  onChange={(v) => shiftTo(withSeenShift(shiftRef.current, rotation, axis, v))}
+                  // Released: the whole move is one step.
+                  onChangeComplete={commit}
+                />
+                <Tooltip title={moved && !blocked ? 'Back to 0' : ''}>
+                  <button
+                    type="button"
+                    className="process-slider-value"
+                    aria-label={`${ALIGN_LABEL[axis]} ${signed(seen[axis])}${
+                      blocked ? (shiftBlocked ? ` — ${shiftBlocked}` : '') : moved ? ' — click to put back to 0' : ''
+                    }`}
+                    disabled={!moved || blocked || saving}
+                    onClick={() => {
+                      shiftTo(withSeenShift(shiftRef.current, rotation, axis, 0));
+                      commit();
+                    }}
+                  >
+                    {signed(seen[axis])}
+                  </button>
+                </Tooltip>
+              </div>
+            </Tooltip>
+          );
+        })}
+      </div>
 
       <div className="process-foot">
         {/* Always there, said or not: it is what holds the two keys to the right. */}

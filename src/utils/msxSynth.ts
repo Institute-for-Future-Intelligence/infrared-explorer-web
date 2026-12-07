@@ -250,9 +250,10 @@ function canvas2d(w: number, h: number, read: boolean = false): Canvas2D {
 }
 
 /**
- * Where a capture's visible picture stands against its infrared one, set in the capture app after the
- * capture (ExperimentDoc.visibleShift): fractions of the picture, x to the right and y down, in the frame
- * as stored. The two lenses sit side by side, so the outlines land on their objects at one subject
+ * Where a capture's visible picture stands against its infrared one, set after the capture — in the
+ * capture app, or with the Process panel's Align here (pictureAdjust/align.ts) — and kept on its document
+ * (ExperimentDoc.visibleShift): fractions of the picture, x to the right and y down, in the frame as
+ * stored. The two lenses sit side by side, so the outlines land on their objects at one subject
  * distance only; this is the owner's correction.
  */
 export interface VisibleShift {

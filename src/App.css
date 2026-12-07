@@ -2721,12 +2721,6 @@ body {
 .image-wrapper.is-turned {
   background: #000;
 }
-/* The Visible view moved by its owner's alignment (imagePlayer.tsx visibleShift): what leaves the frame
-   box is cut, what it uncovers is black. */
-.image-wrapper.is-shifted {
-  background: #000;
-  overflow: hidden;
-}
 .image-wrapper .frame-turn {
   position: absolute;
   inset: 0;
@@ -6467,7 +6461,8 @@ label.twin-field {
   color: var(--ifi-ink);
 }
 .process-panel.saving .process-head,
-.process-panel.saving .process-body {
+.process-panel.saving .process-body,
+.process-panel.saving .process-transform {
   pointer-events: none;
   opacity: 0.6;
 }
@@ -6709,6 +6704,24 @@ button.process-slider-value:not(:disabled) {
 .process-hint {
   font-size: 12px;
   color: var(--ifi-text-tertiary);
+}
+/* Transform, under the view's settings and above the keys: Rotate, and the two Align sliders. Always in
+   sight — it is the capture's, not the view's. Where the sliders cannot be moved (another view than
+   Blended, a capture whose Blended is not made here) the row is greyed and says why under the pointer. */
+.process-transform {
+  padding: 10px 10px 4px 2px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+.process-transform .process-section:last-child {
+  margin-bottom: 6px;
+}
+.process-slider.blocked {
+  cursor: not-allowed;
+}
+.process-slider.blocked .process-slider-name,
+.process-slider.blocked .process-slider-value {
+  color: var(--ifi-text-tertiary);
+  font-weight: 400;
 }
 /* A tool-bar mode that waits while the Process panel is open. */
 .tool-bar-mode:disabled {
