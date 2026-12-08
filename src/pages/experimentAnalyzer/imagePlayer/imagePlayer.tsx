@@ -2378,7 +2378,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             menu={{ items: contextMenuItems, ...menuHold.menu }}
             trigger={['contextMenu']}
             rootClassName="player-context-menu"
-            open={menuOpen}
+            open={menuHold.open}
             onOpenChange={menuHold.onOpenChange}
           >
             <div

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
 import { Checkbox, Input, Modal } from 'antd';
@@ -79,16 +79,24 @@ const HIDE_ROW_KEY = 'hide-';
  * row closes it as before. antd closes a Dropdown on any item click, and rc-menu the open submenu with it,
  * so both are controlled here and the two closes such a click sets off are let pass. `open` / `setOpen`
  * are the player's own menu state. Spread `menu` into the Dropdown's `menu` beside its items, and give
- * the Dropdown `onOpenChange`.
+ * the Dropdown `onOpenChange` and, as its `open`, the `open` returned here.
  */
 export const usePlayerMenuHold = (open: boolean, setOpen: (open: boolean) => void) => {
   const [openKeys, setOpenKeys] = useState<string[]>([]);
   // True from a click on a Hide checkbox until that click's event is over.
   const held = useRef(false);
-  // A menu that closed with a submenu out opens again at its first level.
-  useEffect(() => {
-    if (!open) setOpenKeys((keys) => (keys.length > 0 ? [] : keys));
-  }, [open]);
+  // What the Dropdown is given as `open`: it closes one render after the player's own flag does. A closed
+  // Dropdown's content is frozen (rc-trigger renders a closed popup from its cache), so the Menu inside
+  // never hears of open keys that are emptied in the render that closes it — and a submenu that was out
+  // (Add ›, after a click on one of its rows) stayed on screen by itself, its popup being a layer of its
+  // own. So the submenus are closed first, with the Dropdown still up, and the Dropdown after them; both
+  // before the browser paints.
+  const [shown, setShown] = useState(open);
+  useLayoutEffect(() => {
+    if (open) setShown(true);
+    else if (openKeys.length > 0) setOpenKeys([]);
+    else setShown(false);
+  }, [open, openKeys]);
   const menu: Pick<MenuProps, 'openKeys' | 'onOpenChange' | 'onClick'> = {
     openKeys,
     onOpenChange: (keys) => {
@@ -107,7 +115,7 @@ export const usePlayerMenuHold = (open: boolean, setOpen: (open: boolean) => voi
     if (!next && info?.source === 'menu' && held.current) return;
     setOpen(next);
   };
-  return { menu, onOpenChange };
+  return { menu, onOpenChange, open: open || shown };
 };
 
 // Ask, then delete every line of one kind (the rest stay).
