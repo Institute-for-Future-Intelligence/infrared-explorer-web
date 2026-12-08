@@ -65,6 +65,7 @@ export interface ChartSensors {
 export interface ChartReference {
   id: string | null;
   zero: boolean;
+  steady: boolean;
   options: { id: string; label: string; color: string }[];
   // How many curves the chart draws that are not a thermometer's (the line sensors' means, the frame's
   // min / max / mean): they are plotted against the reference too, so with any of them one thermometer
@@ -93,10 +94,13 @@ interface Props {
   // it changes what the chart plots, which the ☰'s display options don't (user, 2026-11-12). `id` null =
   // none, the readings themselves; `options` are the experiment's thermometers, in series order with their
   // series colours; `zero` also starts every curve at 0 (LineChartSettings.referenceZero), which needs a
-  // reference to be chosen. Omit to hide the button.
+  // reference to be chosen; `steady` holds the reference flat at its mean and keeps the chart in
+  // temperatures (LineChartSettings.referenceSteady), in place of the differences and of `zero`. Omit to
+  // hide the button.
   reference?: ChartReference;
   onReference?: (id: string | null) => void;
   onReferenceZero?: (v: boolean) => void;
+  onReferenceSteady?: (v: boolean) => void;
   // Which sensors the chart plots — line chart only: the thermometers' readings, the mean along each
   // thermoruler, the mean along each ring of a thermoprotractor (LineChartSettings.thermometers / .rulers /
   // .protractors). A tick each, so any of them, all or none. A corner button with a menu of its own (Show), like the reference's
@@ -151,17 +155,21 @@ const NO_REFERENCE = '__none__';
 /**
  * The T(t) chart's reference menu, under its own corner button: which thermometer every other one is
  * plotted against ("Relative to" — None is the readings themselves), and whether the curves are also
- * zeroed at the start, which only means something once a reference is chosen. Like the ☰'s panel it
+ * zeroed at the start, which only means something once a reference is chosen. Or, instead of differences,
+ * the reference held steady: a flat line at its average, the other curves still temperatures with its
+ * wobble taken out of them (user, 2026-12-08) — which leaves nothing to zero. Like the ☰'s panel it
  * swallows its clicks, so it stays open while the choice is tried out against the chart.
  */
 const ReferencePanel = ({
   reference,
   onReference,
   onReferenceZero,
+  onReferenceSteady,
 }: {
   reference: ChartReference;
   onReference: (id: string | null) => void;
   onReferenceZero?: (v: boolean) => void;
+  onReferenceSteady?: (v: boolean) => void;
 }) => (
   <div className="chart-menu-panel" style={{ minWidth: 160 }} onClick={(e) => e.stopPropagation()}>
     <span className="chart-menu-label" style={{ fontWeight: 600 }}>
@@ -195,13 +203,26 @@ const ReferencePanel = ({
       <>
         <div className="chart-menu-divider" />
         <Checkbox
-          disabled={reference.id === null}
-          checked={reference.id !== null && reference.zero}
+          disabled={reference.id === null || reference.steady}
+          checked={reference.id !== null && !reference.steady && reference.zero}
           onChange={(e) => onReferenceZero(e.target.checked)}
         >
-          Zero at start
+          <span title="Start every curve at 0: each one’s difference from the reference at the first sample is taken away, so a fixed offset between two probes drops out and only what changed since the start is left">
+            Zero at start
+          </span>
         </Checkbox>
       </>
+    )}
+    {onReferenceSteady && (
+      <Checkbox
+        disabled={reference.id === null}
+        checked={reference.id !== null && reference.steady}
+        onChange={(e) => onReferenceSteady(e.target.checked)}
+      >
+        <span title="Treat the reference’s temperature as constant: it becomes a flat line at its average, and its ups and downs are taken out of every other curve, which stays a temperature">
+          Hold it steady
+        </span>
+      </Checkbox>
     )}
   </div>
 );
@@ -336,6 +357,7 @@ const ChartMenu = ({
   reference,
   onReference,
   onReferenceZero,
+  onReferenceSteady,
   sensors,
   onSensors,
   overlay,
@@ -508,7 +530,12 @@ const ChartMenu = ({
           trigger={['click']}
           placement="bottomRight"
           popupRender={() => (
-            <ReferencePanel reference={reference} onReference={onReference} onReferenceZero={onReferenceZero} />
+            <ReferencePanel
+              reference={reference}
+              onReference={onReference}
+              onReferenceZero={onReferenceZero}
+              onReferenceSteady={onReferenceSteady}
+            />
           )}
           open={referenceOpen}
           onOpenChange={setReferenceOpen}
@@ -519,7 +546,7 @@ const ChartMenu = ({
             className="anticon"
             title={
               referenceLabel
-                ? `Relative to ${referenceLabel} — change or turn off`
+                ? `${reference.steady ? `${referenceLabel} held steady` : `Relative to ${referenceLabel}`} — change or turn off`
                 : 'Relative (ΔT) — plot every curve as its difference from a reference thermometer'
             }
             style={reference.id !== null ? ACTIVE_ICON_STYLE : ICON_STYLE}

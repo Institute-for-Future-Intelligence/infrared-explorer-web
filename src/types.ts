@@ -63,6 +63,11 @@ export interface LineChartSettings {
   // With a reference: also take away each series' difference at its first sample, so every curve starts
   // at 0 and a fixed offset between two probes drops out. Absent means off.
   referenceZero?: boolean;
+  // With a reference: hold it steady instead of plotting differences from it. T(t) stays in temperatures —
+  // the reference a flat line at its mean over the recording, every other series less the reference's
+  // departure from that mean (utils/referenceSeries steadyReference). It assumes the reference's own
+  // temperature did not change. Takes the place of referenceZero while on. Absent means off.
+  referenceSteady?: boolean;
   // Which sensors T(t) plots (its Show menu's three ticks). `thermometers`: each thermometer's reading —
   // absent means on, as it always was. `rulers`: the mean along each thermoruler, straight or folded;
   // `protractors`: the mean along each ring of each thermoprotractor (utils/lineProfile lineMeanC) —

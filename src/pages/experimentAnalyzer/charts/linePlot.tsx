@@ -40,7 +40,7 @@ import {
 } from '../../../utils/frameTime';
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
 import { ExpFit, MIN_FIT_POINTS, fitNewtonCooling, sampleExpFit } from '../../../utils/curveFit';
-import { formatDelta, referenceCsvRows, relativeToReference } from '../../../utils/referenceSeries';
+import { formatDelta, referenceCsvRows, relativeToReference, steadyReference } from '../../../utils/referenceSeries';
 import { arcOf, lineMeanC, lineMeanCount, pathOf } from '../../../utils/lineProfile';
 import { shapeKey } from '../../../measure/core/probeShapes';
 import ChartMenu from './chartMenu';
@@ -431,7 +431,8 @@ const LinePlot = React.memo(
       verticalGrid,
       frameStats,
       referenceId = null,
-      referenceZero = false,
+      referenceZero: savedReferenceZero = false,
+      referenceSteady = false,
       thermometers: showThermometers = true,
       rulers: showRulers = false,
       protractors: showProtractors = false,
@@ -502,8 +503,15 @@ const LinePlot = React.memo(
     // camera's calibration drift above all (utils/referenceSeries). Resolved against the thermometers
     // actually here, so a saved id whose thermometer is gone simply reads as no reference. `relative` is
     // the mode switch everything below reads: the rows, the axis, the readouts, the fit and the CSV.
+    // With the reference held steady (`steady`) the same drift is taken out but the chart stays in
+    // temperatures — the reference a flat line at its mean, the rest as they'd read had it not moved; what
+    // is written as a difference (a sign, a ΔT) is so only while the chart plots differences (`delta`).
     const referenceIndex = referenceId ? thermometers.findIndex((t) => t.id === referenceId) : -1;
     const relative = referenceIndex >= 0;
+    const steady = relative && referenceSteady;
+    const delta = relative && !steady;
+    // Zeroing at the start is of the differences: there is nothing to zero while the chart has none.
+    const referenceZero = savedReferenceZero && !steady;
     const referenceKey = `T${referenceIndex + 1}`;
     const referenceName = relative ? thermometers[referenceIndex].name?.trim() || referenceKey : '';
     // Every series the rows carry, by its row key: the thermometers, the line sensors' means, then the
@@ -515,7 +523,7 @@ const LinePlot = React.memo(
     ];
     // A reading in the readouts and the fit strip: a signed two-decimal difference while a reference is on
     // (the effects it exists to show are tenths of a degree), else the plain value.
-    const fmtValue = (v: number, digits = 1) => (relative ? formatDelta(v) : v.toFixed(digits));
+    const fmtValue = (v: number, digits = 1) => (delta ? formatDelta(v) : v.toFixed(digits));
 
     // Cooling/heating curve-fit tool: drag-select a time window and fit an exponential per thermometer. Mode +
     // window are transient store state (cleared on leave), mirroring the T(r) gradient tool. Arming it just
@@ -585,13 +593,20 @@ const LinePlot = React.memo(
 
     // The rows the chart draws: the measured ones, or — with a reference thermometer — each series as its
     // difference from the reference at the same row (the reference itself a flat 0), zeroed at the first
-    // sample when that option is on. The frame envelope goes through the same subtraction, so it stays
-    // comparable with the probes. Everything downstream (the axis range, the readouts, the fit) reads these.
+    // sample when that option is on; or, with the reference held steady, each series less the reference's
+    // departure from its own mean (the reference a flat line at that mean). The frame envelope goes through
+    // the same subtraction, so it stays comparable with the probes. Everything downstream (the axis range,
+    // the readouts, the fit) reads these.
     const seriesSig = seriesKeys.join('|');
     const data = useMemo(
-      () => (rawData && relative ? relativeToReference(rawData, seriesKeys, referenceKey, referenceZero) : rawData),
+      () =>
+        !rawData || !relative
+          ? rawData
+          : steady
+            ? steadyReference(rawData, seriesKeys, referenceKey)
+            : relativeToReference(rawData, seriesKeys, referenceKey, referenceZero),
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [rawData, relative, referenceKey, referenceZero, seriesSig],
+      [rawData, relative, steady, referenceKey, referenceZero, seriesSig],
     );
 
     // The data row at (or just before) the current frame time — positions the orange playhead line.
@@ -612,10 +627,11 @@ const LinePlot = React.memo(
       const out: SeriesPoint[] = [];
       if (!row) return out;
       // A difference is written signed, to two decimals (fmtValue); a reading keeps the plain label.
-      const text = (v: number) => (relative ? fmtValue(v) : undefined);
+      const text = (v: number) => (delta ? fmtValue(v) : undefined);
       thermometers.forEach((t, i) => {
         // The reference is 0 by construction: its dashed zero line says so, a "0.00" label would only crowd.
-        if (relative && i === referenceIndex) return;
+        // (Held steady it is a temperature — the level it is held at — and is labelled like the rest.)
+        if (delta && i === referenceIndex) return;
         const v = row[`T${i + 1}`];
         if (typeof v === 'number' && Number.isFinite(v)) {
           out.push({
@@ -749,9 +765,11 @@ const LinePlot = React.memo(
     // probe, so a saved image of the chart can't be mistaken for absolute temperatures. (A long name is
     // cut short: the title shares its row with the corner buttons.)
     const shortReferenceName = referenceName.length > 16 ? `${referenceName.slice(0, 15)}…` : referenceName;
-    const yAxisTitle = relative
-      ? `ΔT vs ${shortReferenceName}${referenceZero ? ', zeroed at start' : ''} (${temperatureSymbol(unit)})`
-      : `T (${temperatureSymbol(unit)})`;
+    const yAxisTitle = steady
+      ? `T, ${shortReferenceName} held steady (${temperatureSymbol(unit)})`
+      : relative
+        ? `ΔT vs ${shortReferenceName}${referenceZero ? ', zeroed at start' : ''} (${temperatureSymbol(unit)})`
+        : `T (${temperatureSymbol(unit)})`;
 
     // Show roughly `symbolCount` evenly-spaced symbols along each line (0 = no symbols).
     const dotInterval = symbolCount > 0 && data?.length ? Math.max(1, Math.round(data.length / symbolCount)) : 0;
@@ -780,7 +798,7 @@ const LinePlot = React.memo(
       const inRange = data.filter((r: any) => r.time >= lo - 1e-9 && r.time <= hi + 1e-9);
       // With a reference thermometer the rows are differences from it, so each fit is of a probe's ΔT — the
       // curve the drift used to bury — and its asymptote is the ΔT it settles to. The reference itself is a
-      // flat 0 with nothing to fit, so it's left out.
+      // flat 0 with nothing to fit, so it's left out (as it is held steady: a flat line at its mean).
       const pointsOf = (key: string) =>
         inRange
           .map((r: any) => ({ t: r.time as number, T: r[key] as number }))
@@ -821,7 +839,7 @@ const LinePlot = React.memo(
     // its difference column too ("P2 67% - T1"); a name two columns would share is numbered.
     const csvRows = (): Record<string, unknown>[] => {
       const rows: Record<string, unknown>[] = relative
-        ? referenceCsvRows(rawData, data, seriesKeys, referenceKey, referenceZero)
+        ? referenceCsvRows(rawData, data, seriesKeys, referenceKey, referenceZero, steady)
         : data;
       if (lineCurves.length === 0) return rows;
       const taken = new Set<string>(['time', ...seriesKeys.filter((k) => !lineCurves.some((c) => c.key === k))]);
@@ -866,7 +884,7 @@ const LinePlot = React.memo(
           <div style={{ marginBottom: 3 }}>
             <span style={{ fontWeight: 700 }}>Cooling / heating fit</span>
             <span style={{ color: '#999', marginLeft: 8, fontSize: 11 }}>
-              {relative ? 'ΔT = ΔT∞ + (ΔT₀−ΔT∞)·e^(−t/τ)' : 'T = T∞ + (T₀−T∞)·e^(−t/τ)'} · drag to select a time window
+              {delta ? 'ΔT = ΔT∞ + (ΔT₀−ΔT∞)·e^(−t/τ)' : 'T = T∞ + (T₀−T∞)·e^(−t/τ)'} · drag to select a time window
               (click to reset)
             </span>
           </div>
@@ -893,7 +911,7 @@ const LinePlot = React.memo(
                       >{`τ ${fmtTau(p.fit.tau)}`}</span>
                       <span
                         style={{ color: '#555', fontVariantNumeric: 'tabular-nums' }}
-                      >{`${relative ? 'ΔT∞' : 'T∞'} ${fmtValue(p.fit.tInf)}${unitSym}`}</span>
+                      >{`${delta ? 'ΔT∞' : 'T∞'} ${fmtValue(p.fit.tInf)}${unitSym}`}</span>
                       <span style={{ color: '#999' }}>{`R² ${p.fit.r2.toFixed(2)}`}</span>
                       <span style={{ color: '#888', fontSize: 11 }}>
                         {p.fit.direction === 'heating' ? 'heat' : 'cool'}
@@ -931,7 +949,8 @@ const LinePlot = React.memo(
               containerRef.current && exportElementToPNG(containerRef.current, timestampedName('lineplot', 'png'))
             }
             // The CSV always holds the readings as measured; with a reference, the plotted differences
-            // follow in their own columns ("T2 - T1").
+            // follow in their own columns ("T2 - T1") — or, with it held steady, the plotted temperatures
+            // ("T2 - T1 drift").
             onExportCSV={() => downloadCSV(timestampedName('temperature-time', 'csv'), csvRows())}
             maximized={maximized}
             onToggleMaximize={toggleMaximize}
@@ -940,7 +959,8 @@ const LinePlot = React.memo(
             // The ΔT menu lists the thermometers here; a saved id that names none of them shows as None.
             reference={{
               id: relative ? referenceId : null,
-              zero: referenceZero,
+              zero: savedReferenceZero,
+              steady: referenceSteady,
               options: thermometers.map((t, i) => ({
                 id: t.id,
                 label: t.name?.trim() || `T${i + 1}`,
@@ -950,6 +970,7 @@ const LinePlot = React.memo(
             }}
             onReference={(id) => patch({ referenceId: id })}
             onReferenceZero={(v) => patch({ referenceZero: v })}
+            onReferenceSteady={(v) => patch({ referenceSteady: v })}
             sensors={{ thermometers: showThermometers, rulers: showRulers, protractors: showProtractors }}
             onSensors={patch}
             overlay={overlay}
@@ -1135,8 +1156,9 @@ const LinePlot = React.memo(
                   const color = seriesColor(value, i);
                   const emphasized = emphasis?.has(value.id) ?? false;
                   const opacity = emphasis != null && !emphasized ? 0.2 : 1;
-                  // The reference thermometer is the zero every other line is measured from: a flat dashed
-                  // line in its own colour, without symbols.
+                  // The reference thermometer is the zero every other line is measured from — or, held
+                  // steady, the level its own readings are held at: a flat dashed line in its own colour,
+                  // without symbols.
                   const isReference = relative && i === referenceIndex;
                   return (
                     <Line

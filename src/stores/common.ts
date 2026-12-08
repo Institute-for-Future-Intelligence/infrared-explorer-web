@@ -93,6 +93,7 @@ export const DEFAULT_LINE_CHART_SETTINGS: LineChartSettings = {
   frameStats: false, // the whole-frame min/max/mean overlay on T(t) is opt-in from the chart menu
   referenceId: null, // no reference thermometer: T(t) plots the readings, not differences from a control
   referenceZero: false,
+  referenceSteady: false, // …and, with one, differences from it rather than temperatures with it held flat
   thermometers: true, // T(t) plots the thermometers…
   rulers: false, // …and not the thermorulers' means…
   protractors: false, // …nor the thermoprotractor rings', until its Show menu says so

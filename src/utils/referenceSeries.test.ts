@@ -1,6 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDelta, referenceColumn, referenceCsvRows, relativeToReference } from './referenceSeries';
+import {
+  formatDelta,
+  referenceColumn,
+  referenceCsvRows,
+  relativeToReference,
+  steadyColumn,
+  steadyReference,
+} from './referenceSeries';
 import { fitNewtonCooling } from './curveFit';
 
 describe('relativeToReference', () => {
@@ -114,7 +121,82 @@ describe('relativeToReference', () => {
   });
 });
 
+describe('steadyReference', () => {
+  it('holds the reference flat at its mean and takes its wobble out of the others, as temperatures', () => {
+    // T2 cools from 20 to 17 under a drift both probes share; the control sits at 22 throughout.
+    const drift = [0.5, -0.3, 0.1, -0.5, 0.2];
+    const signal = [20, 19, 18, 17.5, 17];
+    const measured = drift.map((d, i) => ({ time: i, T1: 22 + d, T2: signal[i] + d }));
+    const out = steadyReference(measured, ['T1', 'T2'], 'T1');
+    // The drift averages to 0 here, so the control's mean is its true 22 and T2 comes back exactly.
+    assert.deepEqual(
+      out.map((r) => r.T1),
+      [22, 22, 22, 22, 22],
+    );
+    assert.deepEqual(
+      out.map((r) => r.T2),
+      signal,
+    );
+    assert.deepEqual(
+      out.map((r) => r.time),
+      [0, 1, 2, 3, 4],
+    );
+  });
+
+  it('differs from the ΔT view only by the level the reference is held at', () => {
+    const rows = [
+      { time: 0, T1: 19.8, T2: 19.9, frameMax: 30 },
+      { time: 30, T1: 19.4, T2: 18.6, frameMax: 31 },
+      { time: 60, T1: 19.7, T2: 19.5, frameMax: 29 },
+    ];
+    const keys = ['T1', 'T2', 'frameMax'] as const;
+    const held = steadyReference(rows, [...keys], 'T1');
+    const rel = relativeToReference(rows, [...keys], 'T1');
+    const level = (19.8 + 19.4 + 19.7) / 3;
+    held.forEach((r, i) => {
+      for (const key of keys) {
+        assert.ok(Math.abs(r[key] - (rel[i][key] + level)) < 1e-6, `${key} @ ${i}`);
+      }
+    });
+  });
+
+  it('leaves the measured rows as they were, and a gap where a reading is missing', () => {
+    const gappy = [
+      { time: 0, T1: 20, T2: 21 },
+      { time: 1, T1: null, T2: 21 },
+      { time: 2, T1: 22, T2: NaN },
+    ];
+    const before = JSON.stringify(gappy);
+    const out = steadyReference(gappy, ['T1', 'T2'], 'T1');
+    assert.equal(JSON.stringify(gappy), before);
+    // The mean is over the rows the reference was read on: (20 + 22) / 2.
+    assert.deepEqual(out, [
+      { time: 0, T1: 21, T2: 22 },
+      { time: 1, T1: null, T2: null },
+      { time: 2, T1: 21, T2: null },
+    ]);
+  });
+
+  it('gives all gaps for a reference key the rows do not carry', () => {
+    const out = steadyReference([{ time: 0, T2: 20 }], ['T2'], 'T9');
+    assert.deepEqual(out, [{ time: 0, T2: null }]);
+  });
+});
+
 describe('referenceCsvRows', () => {
+  it('with the reference held steady, adds the drift-free temperatures under their own column name', () => {
+    const raw = [
+      { time: 0, T1: 20, T2: 21 },
+      { time: 30, T1: 22, T2: 21 },
+    ];
+    const held = steadyReference(raw, ['T1', 'T2'], 'T1');
+    assert.equal(steadyColumn('T2', 'T1'), 'T2 - T1 drift');
+    assert.deepEqual(referenceCsvRows(raw, held, ['T1', 'T2'], 'T1', false, true), [
+      { time: 0, T1: 20, T2: 21, 'T2 - T1 drift': 22 },
+      { time: 30, T1: 22, T2: 21, 'T2 - T1 drift': 20 },
+    ]);
+  });
+
   it('keeps the measured columns and adds one difference column per other series', () => {
     const raw = [
       { time: 0, T1: 19.8, T2: 19.9 },
