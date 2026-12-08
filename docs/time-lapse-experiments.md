@@ -30,7 +30,7 @@ New optional fields, written by the app:
 | `frameCount` | Frames uploaded (`data_1 … data_frameCount`). Present on time-lapse docs (may appear on ordinary recordings later). Absent ⇒ derived as `round(duration × 5)`. |
 | `duration` | **Always seconds of recording time.** Time-lapse: the real span, `round((frameCount − 1) × intervalSec)`, at least 1. Ordinary recording: unchanged (frames / 5). When both `duration` and `frameCount` are present, neither is derived from the other. |
 | `startedAt` | Epoch ms the take started. Display only (the capture-time overlay). Since 2026-10 the app writes it on **every** recording, not only time-lapses — the owner's cards date an experiment by it (`src/utils/captureTime.ts`); its presence does not mark a time-lapse, `timelapse` does. |
-| `complete` | `false` when the take ended before its planned end. Still fully playable; display only ("· incomplete"). |
+| `complete` | `false` when the app never got to close the take — it was still recording when the app went away (killed, crashed), and what was uploaded is its last checkpoint (the app's bundle meta `complete: false`). A take the user stops before its planned end is closed like any other and carries nothing. Still fully playable. The website carries it (a copy or clip keeps it) and shows nothing for it: the Info tab's "Incomplete" flag was removed on 2026-12-08 (user decision — nobody reading the page needs it). |
 
 Firestore / Storage rules already accept these fields. **Photo sets (`sourceType 'photos'`) are untouched**:
 they have no time axis and none of this applies to them.
@@ -84,8 +84,8 @@ Client — every time use of `1/FPS`, `* 5` or the duplicate `RECORDING_FPS` now
 - `keyMoments.parseTime` accepts `h:mm:ss` as well as `mm:ss`; `aiReport` resolves figure instants with
   `secondsPerFrame(experiment)`; `twinPanel` counts frames with `lastFrameIndexOf`.
 - Cards: the duration pill reads `Time-lapse · 24:00:00` (tooltip: the interval); the Info tab's facts strip
-  gains a "Time-lapse" cell (`every 1 min · plays 300× real time`, with an "Incomplete" flag when the take
-  stopped short of its plan).
+  gains a "Time-lapse" cell (`every 1 min · plays 300× real time`; nothing is shown for
+  `complete: false`).
 - `services/experiments.ts`: `cloneExperimentById` / `cloneExperiment` carry `timelapse`, `frameCount`,
   `startedAt`, `complete` (`timelapseFields`). A clip of a time-lapse keeps the parent's semantics —
   segments are recording-frame indices, so the clip's span follows from them and `duration` stays the

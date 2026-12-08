@@ -622,7 +622,11 @@ export interface ExperimentDoc {
   // date the experiment by it (utils/captureTime). Every app recording writes it since 2026-10 (a time-lapse
   // always did); older ordinary recordings lack it.
   startedAt?: number;
-  // False when the take ended before its planned end (still fully playable; display only).
+  // False when the app never got to close the take: it was still recording when the app went away (killed,
+  // crashed), so what was uploaded is its last checkpoint — the app's bundle meta `complete: false`. A take
+  // the user stops before its planned end is closed like any other and carries nothing. Still fully
+  // playable. The website only carries it (a copy keeps it) and shows nothing for it: the Info tab's
+  // "Incomplete" flag was removed on 2026-12-08 (user decision — nobody reading the page needs it).
   complete?: boolean;
   // Recording only, written by the capture app since 2026-11 — docs/time-lapse-experiments.md "Camera-timed
   // recordings". `timing: 'camera'` marks a CAMERA-TIMED take: every frame the camera delivered (about 8.3

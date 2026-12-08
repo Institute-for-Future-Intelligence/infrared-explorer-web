@@ -98,19 +98,6 @@ const Facts = styled.dl`
     flex-wrap: wrap;
     gap: 2px 14px;
   }
-  /* A small warm flag beside a value — "Incomplete" on a time-lapse that stopped before its plan. */
-  .fact-flag {
-    display: inline-flex;
-    align-items: center;
-    height: 18px;
-    padding: 0 6px;
-    border-radius: 4px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: var(--ifi-heat-text);
-    background: rgba(240, 140, 30, 0.12);
-  }
 `;
 
 const Description = ({ experiment }: DescriptionProps) => {
@@ -263,8 +250,9 @@ const Description = ({ experiment }: DescriptionProps) => {
           </div>
         )}
         {/* A time-lapse take: how far apart its frames are and how much faster than real time it plays,
-            flagged when it stopped short of its plan. Its duration
-            elsewhere on the page is the real span, not the playback. */}
+            and how long it stood paused. Its duration elsewhere on the page is the real span, not the
+            playback. (The doc's `complete: false` — a take the app never got to close — is not shown:
+            every saved frame plays, and nobody reading the page needs it. User decision, 2026-12-08.) */}
         {timelapse && (
           <div className="fact">
             <dt>Time-lapse</dt>
@@ -278,11 +266,6 @@ const Description = ({ experiment }: DescriptionProps) => {
                     (timelapse.pauses?.length ?? 0) > 1 ? ` in ${timelapse.pauses!.length} pauses` : ''
                   }`}
               </span>
-              {experiment.complete === false && (
-                <span className="fact-flag" title="Ended before its planned end">
-                  Incomplete
-                </span>
-              )}
             </dd>
           </div>
         )}
