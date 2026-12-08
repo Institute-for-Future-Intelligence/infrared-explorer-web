@@ -109,8 +109,9 @@ Functions:
 The control bar opens on the take's REAL clock: its readout, scrub preview and slider tooltips go by the
 recording's real elapsed time (`formatTransportTime` of index × interval — a 1441-frame take a minute
 apart reads `00:00/24:00:00`). On a time-lapse the readout is a button that **switches the bar's clock**
-(`TransportClock` in `utils/frameTime`; the choice is this browser's, `viewerPrefs transportClock`, not
-the experiment's): real elapsed time → when `startedAt` is known, each frame's **time of day**
+(`TransportClock` in `utils/frameTime`; the choice lasts while that recording is open and is kept
+nowhere — since 2026-12-08 every recording opens on real time, whatever the last one was turned to; the
+analyzer sets the store's `transportClock` back when it opens one): real elapsed time → when `startedAt` is known, each frame's **time of day**
 (`14:10:15`, the same `frameCaptureTimeMs` as the overlay below, through the clip mapping) → the
 **film's own time** (frames at 5 fps — that take reads `00:00/04:48` — on which scrubbing a 24 h take
 feels like any other clip) → real. A small tag on the readout names the clock (`REAL` / `CLOCK` /
@@ -129,7 +130,7 @@ plain text. The frames' real times also live elsewhere:
   much — a frame after a pause was really taken up to `pausedSec` later than `startedAt + grid` says). The
   time is computed on the RECORDING frame (`getRecordingIndex`), so a trimmed clip of a take reads right.
 - The **T(t) chart's axis counts in the transport clock** (the choice lives in the store,
-  `transportClock`, backed by `viewerPrefs`), its ticks written as the readout writes them so the two
+  `transportClock`), its ticks written as the readout writes them so the two
   agree to the letter. On the real clock: round steps (`clockTickStepSec` — 15 min, 30 min, 1 h …) in
   `mm:ss` / `h:mm:ss` (`30:00`, `1:00:00`), titled `Elapsed time (h:mm:ss)`. On the film clock: the same
   in film seconds (`00:30`, `01:00`), titled `Film time (mm:ss)`. On the time of day: ticks at round

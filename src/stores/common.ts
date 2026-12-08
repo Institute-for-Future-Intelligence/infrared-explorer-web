@@ -39,15 +39,6 @@ import { validColorIndex } from '../utils/constants';
 
 enableMapSet();
 
-// This browser's transport clock (the control bar's readout, see transportClock below), kept across
-// experiments: a viewer who wants the film's time on one take wants it on the next. Real elapsed time
-// until the viewer turns it.
-const TRANSPORT_CLOCK_PREF = 'transportClock';
-const readTransportClockPref = (): TransportClock => {
-  const v = readViewerPref<string>(TRANSPORT_CLOCK_PREF, 'recording');
-  return v === 'film' || v === 'capture' ? v : 'recording';
-};
-
 // Which panel fills the analyzer's right-hand workspace column (see workspaceMode). 'info' is the
 // experiment's description + facts (the default view); 'charts' is the live-coupled plots; 'twin' is
 // the digital twin (a recording's tabletop scene or a photo set's building; shown to every reader
@@ -510,9 +501,10 @@ interface CommonStoreState {
   // ---- Transport clock ----
   // What the control bar's readout, scrub preview and slider tooltips count in (utils/frameTime
   // TransportClock): a time-lapse's real elapsed time (the opening clock), its frames' time of day or the
-  // film's own time — and the T(t) chart's axis counts in the same clock. This browser's choice (viewerPrefs),
-  // kept across experiments: a kept 'capture' reads as 'recording' on a take without a start, and an
-  // ordinary recording has only the film clock whatever is kept (each reader applies that itself).
+  // film's own time — and the T(t) chart's axis counts in the same clock. The viewer's choice for the
+  // recording that is open, and no longer: every recording opens on real time (the analyzer sets it back
+  // when it opens one), so nothing of it is kept. A 'capture' reads as 'recording' on a take without a
+  // start, and an ordinary recording has only the film clock (each reader applies that itself).
   transportClock: TransportClock;
   setTransportClock: (clock: TransportClock) => void;
 
@@ -1579,11 +1571,10 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         state.timeFitRange = null;
       });
     },
-    transportClock: readTransportClockPref(),
+    transportClock: 'recording',
     setTransportClock(clock) {
       immerSet((state) => {
         state.transportClock = clock;
-        writeViewerPref(TRANSPORT_CLOCK_PREF, clock);
       });
     },
 

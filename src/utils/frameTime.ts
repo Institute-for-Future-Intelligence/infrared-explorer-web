@@ -203,8 +203,8 @@ const formatTenths = (seconds: number): string => {
  * real elapsed time (a time-lapse's frames an interval apart; the clock it opens on); 'capture', when the
  * take's start is known, the frame's time of day; 'film' the video's own time (frames at FPS — the one
  * clock an ordinary recording has, its film time being its real time). The T(t) chart's axis counts in
- * the same clock (elapsedTicksSec and clockTicksMs, below). The choice is this viewer's (viewerPrefs
- * through the store's transportClock), not the experiment's.
+ * the same clock (elapsedTicksSec and clockTicksMs, below). The choice is the viewer's for the recording
+ * that is open (the store's transportClock) and is not kept: every recording opens on real time.
  */
 export type TransportClock = 'film' | 'recording' | 'capture';
 

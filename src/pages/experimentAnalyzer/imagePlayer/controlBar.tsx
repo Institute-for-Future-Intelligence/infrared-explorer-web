@@ -86,13 +86,13 @@ const ControlBar = ({
   // DAY — the same answer as the toolbar's capture-time overlay, here on the slider so one can scrub to
   // "3 pm" — or to the FILM's own time (frames at FPS), on which a 24 h take scrubs like any other clip.
   // An ordinary recording has only the one clock (its film time is its real time), so its readout isn't a
-  // button. The choice is this browser's, held in the store (transportClock, backed by viewerPrefs)
-  // because the T(t) chart's axis counts in the same clock; key moments stay in recording seconds
-  // (docs/time-lapse-experiments.md).
+  // button. The choice lasts while this recording is open — the next one opens on real time again — and is
+  // held in the store (transportClock) because the T(t) chart's axis counts in the same clock; key moments
+  // stay in recording seconds (docs/time-lapse-experiments.md).
   const captureAvailable = !!timelapseClocks?.captureTimeOf;
   const clockPref = useCommonStore((state) => state.transportClock);
   const setTransportClock = useCommonStore((state) => state.setTransportClock);
-  // A kept 'capture' on a take without a start reads as 'recording' here, and stays kept for the next take.
+  // A 'capture' on a take without a start reads as 'recording' here.
   const clock: TransportClock = !timelapseClocks
     ? 'film'
     : clockPref === 'capture' && !captureAvailable

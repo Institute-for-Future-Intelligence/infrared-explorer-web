@@ -664,9 +664,9 @@ const LinePlot = React.memo(
     const xTicks: number[] = [];
     for (let t = 0; t <= maxTime + 1e-9; t += niceStep) xTicks.push(Number(t.toFixed(2)));
 
-    // A time-lapse's axis counts in the control bar's clock (the store's transportClock; this browser's
-    // choice), resolved as the bar resolves it — a kept time of day reads as real time on a take whose
-    // start is unknown — and writes its ticks as the bar's readout writes them, so a tick and the readout
+    // A time-lapse's axis counts in the control bar's clock (the store's transportClock; real time until
+    // the viewer turns it), resolved as the bar resolves it — a time of day reads as real time on a take
+    // whose start is unknown — and writes its ticks as the bar's readout writes them, so a tick and the readout
     // agree to the letter (docs/time-lapse-experiments.md):
     //  · recording — the take's real elapsed time: round steps (15 min, 30 min, 1 h …), `mm:ss` / `h:mm:ss`;
     //  · film — the film's own time (frames at FPS, the take sped up): round film-second steps, `mm:ss`;

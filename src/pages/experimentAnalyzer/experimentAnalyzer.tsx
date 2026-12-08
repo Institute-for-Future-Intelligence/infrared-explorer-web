@@ -12,7 +12,7 @@ import {
   Thermometer,
   Visibility,
 } from '../../types';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { firebaseDatabase, firebaseStorage } from '../../services/firebase';
 import useCommonStore from '../../stores/common';
@@ -190,6 +190,13 @@ const ExperimentAnalyzer = () => {
     fetchExperiment(expId).then(() => setResetKey((k) => k + 1));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, experiment?.id]);
+
+  // Every recording opens on real time: the control bar's clock (and the T(t) axis that counts in it) goes
+  // back to it whenever another recording is opened, whatever the last one was turned to. Before paint,
+  // so the bar never shows the last recording's clock first.
+  useLayoutEffect(() => {
+    useCommonStore.getState().setTransportClock('recording');
+  }, [expId]);
 
   // Clear per-clip thermometer/comment caches when leaving the analyzer.
   useEffect(() => {
