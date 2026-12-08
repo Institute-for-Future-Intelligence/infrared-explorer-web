@@ -25,6 +25,7 @@ import {
   cameraMeanGapSec,
   playerClock,
   formatFrameClock,
+  listedDurationSec,
 } from './frameTime';
 import dayjs from 'dayjs';
 
@@ -71,6 +72,49 @@ describe('lastFrameIndexOf', () => {
   it('falls back to duration on a frameCount that is not a count', () => {
     assert.equal(lastFrameIndexOf({ duration: 10, frameCount: 0 }), 49);
     assert.equal(lastFrameIndexOf({ duration: 10, frameCount: NaN }), 49);
+  });
+});
+
+describe('listedDurationSec', () => {
+  it("is the doc's duration for an untrimmed take", () => {
+    assert.equal(listedDurationSec({ duration: 28.2 }), 28.2);
+    assert.equal(listedDurationSec({ duration: 28.2, segments: null }), 28.2);
+    assert.equal(listedDurationSec({ duration: 28.2, segments: [] }), 28.2);
+    assert.equal(listedDurationSec({ ...lapse, segments: null }), 86400);
+    assert.equal(listedDurationSec({}), undefined);
+  });
+
+  it("is a time-lapse clip's own span, not its parent's", () => {
+    // 1312 frames 5 s apart (1:49:15); the clip keeps frames 1…1098 → 1097 intervals = 1:31:25.
+    const parent = { duration: 6555, frameCount: 1312, timelapse: { intervalSec: 5 } };
+    assert.equal(listedDurationSec({ ...parent, segments: [{ start: 1, end: 1098 }] }), 5485);
+    // The whole take kept as one segment reads as the take does.
+    assert.equal(listedDurationSec({ ...parent, segments: [{ start: 1, end: 1312 }] }), 6555);
+    // A single kept frame still reads as a second, as a one-frame take's doc does.
+    assert.equal(listedDurationSec({ ...parent, segments: [{ start: 7, end: 7 }] }), 1);
+  });
+
+  it('adds up the kept stretches of an ordinary clip at 5 fps', () => {
+    const clip = {
+      duration: 60,
+      segments: [
+        { start: 1, end: 50 },
+        { start: 101, end: 125 },
+      ],
+    };
+    assert.equal(listedDurationSec(clip), 15);
+  });
+
+  it("counts a camera-timed clip at the take's mean rate", () => {
+    assert.equal(listedDurationSec({ timing: 'camera', fps: 8, duration: 100, segments: [{ start: 1, end: 80 }] }), 10);
+  });
+
+  it('ignores segments that are not a stretch of frames', () => {
+    const bad = [
+      { start: 9, end: 3 },
+      { start: NaN, end: 5 },
+    ] as { start: number; end: number }[];
+    assert.equal(listedDurationSec({ duration: 12, segments: bad }), 12);
   });
 });
 

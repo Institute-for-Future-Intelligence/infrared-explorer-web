@@ -18,7 +18,7 @@ import useCommonStore, {
 } from '../../stores/common';
 import { Experiment, ExperimentDoc, ExperimentGraphOption, ExperimentType, KeyMoment, ProfileLine } from '../../types';
 import { isStaff } from '../../utils/staff';
-import { isTimelapse } from '../../utils/frameTime';
+import { isTimelapse, listedDurationSec } from '../../utils/frameTime';
 import { MAX_PROFILE_LINES, MIN_PROFILE_LENGTH, lineKind, lineLabel } from '../../utils/lineProfile';
 import { playerRegistry } from './playerRegistry';
 import { annotationRegistry } from './annotationRegistry';
@@ -320,7 +320,7 @@ export function buildAgentContext(): AgentContext {
             kind: exp.sourceType ?? 'unknown',
             ...(isPhotoSet(exp)
               ? { photoCount: Math.max(1, Math.floor(exp.photoCount ?? 1)) }
-              : { duration: exp.duration ?? 0 }),
+              : { duration: listedDurationSec(exp) ?? 0 }),
             // A time-lapse: the model must know its duration spans hours of real time between frames.
             ...(isTimelapse(exp) ? { timelapseIntervalSec: exp.timelapse!.intervalSec } : {}),
             isOwner: isOwnerOf(exp),
@@ -584,7 +584,9 @@ function compactExp(id: string, d: ExperimentDoc) {
     kind,
     ...(kind === ExperimentType.Photos
       ? { photoCount: d.photoCount ?? null }
-      : { durationSec: typeof d.duration === 'number' ? Number(d.duration.toFixed(1)) : null }),
+      : {
+          durationSec: typeof d.duration === 'number' ? Number((listedDurationSec(d) ?? d.duration).toFixed(1)) : null,
+        }),
     ...(isTimelapse(d) ? { timelapseIntervalSec: d.timelapse!.intervalSec } : {}),
     author: d.author || null,
   };

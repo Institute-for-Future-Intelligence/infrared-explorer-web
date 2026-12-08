@@ -94,6 +94,27 @@ export const lastFrameIndexOf = (exp: FrameTimeSource): number => {
 };
 
 /**
+ * The length an experiment is LISTED with — a card's corner readout, the Related row, what the assistant
+ * is told — in seconds of recording time. An untrimmed take's is its doc's `duration`. A trimmed clip's
+ * doc keeps its PARENT's `duration` and `frameCount` (its segments are recording-frame indices, read
+ * against the untrimmed take; services/experiments.ts timelapseFields), so a clip's own length is counted
+ * from the frames its segments kept (both ends included), the way a doc's duration is defined: a
+ * time-lapse's span, (frames − 1) × intervalSec and at least 1; otherwise frames × the seconds per frame
+ * (a camera-timed take's mean gap — an estimate of what its player reads from the frames' own times).
+ */
+export const listedDurationSec = (
+  exp: FrameTimeSource & { segments?: { start: number; end: number }[] | null },
+): number | undefined => {
+  let frames = 0;
+  for (const s of Array.isArray(exp.segments) ? exp.segments : []) {
+    if (s && Number.isFinite(s.start) && Number.isFinite(s.end) && s.end >= s.start) frames += s.end - s.start + 1;
+  }
+  if (frames <= 0) return exp.duration;
+  if (isTimelapse(exp)) return Math.max(1, Math.round((frames - 1) * exp.timelapse!.intervalSec));
+  return frames * secondsPerFrame(exp);
+};
+
+/**
  * Recording time (seconds) of a player index on the take's GRID. Unrounded — callers round as they
  * display or store it. (A camera-timed take has no grid: this is then its mean-rate estimate, and its
  * real times are playerClock's.)

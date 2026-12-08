@@ -37,6 +37,7 @@ import {
   Visibility,
 } from '../types';
 import useCommonStore from '../stores/common';
+import { listedDurationSec } from '../utils/frameTime';
 import { cleanArc, cleanFlow, cleanPath } from '../measure/core/probeShapes';
 import { AdjustedExperiment, PhotoPictureAdjustDoc, PictureAdjustDoc, adjustFieldsOf } from '../pictureAdjust/doc';
 
@@ -466,7 +467,8 @@ export async function recordHistory(user: User, experiment: Experiment): Promise
     // before this field existed simply render an unlinked author until the next view.
     ownerId: experiment.ownerId ?? null,
     description: experiment.description ?? '',
-    duration: experiment.duration ?? null,
+    // A clip's own length, not its parent's (the snapshot keeps no segments to count it from later).
+    duration: listedDurationSec(experiment) ?? null,
     // A photo set's Recent card shows its photo count where a clip shows its duration.
     photoCount: experiment.photoCount ?? null,
     // A time-lapse's Recent card says so (its duration above is already the real span).

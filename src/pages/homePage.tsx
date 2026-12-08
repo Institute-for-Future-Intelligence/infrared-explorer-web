@@ -30,6 +30,7 @@ import type { HeroFocus } from '../services/homeConfig';
 import { buildHomeLayout, ShowcaseCard } from '../utils/homeLayout';
 import { isStaff } from '../utils/staff';
 import { authorProfilePath } from '../utils/helpers';
+import { listedDurationSec } from '../utils/frameTime';
 import { PRIVACY_URL, TERMS_URL } from '../utils/urls';
 import { buildRecordingCardMenu, useSaveCopy } from '../components/saveCopy';
 import { listFeaturedProjects, setProjectFeatured } from '../labProjects/api';
@@ -534,7 +535,7 @@ const HomePage = () => {
         viewCount={card.viewCount}
         commentCount={card.commentCount}
         createdAt={card.createdAt}
-        duration={card.duration}
+        duration={listedDurationSec(card)}
         sourceType={card.sourceType}
         photoCount={card.photoCount}
         timelapse={card.timelapse}

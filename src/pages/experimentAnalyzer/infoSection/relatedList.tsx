@@ -9,6 +9,7 @@ import { Experiment, ExperimentDoc, ExperimentSubjects } from '../../../types';
 import { SUBJECT_META } from '../../../components/card/subjectMeta';
 import useThumbnail from '../../../components/card/useThumbnail';
 import { formatDuration } from '../../../utils/helpers';
+import { listedDurationSec } from '../../../utils/frameTime';
 
 type RelatedCard = ExperimentDoc & { id: string };
 
@@ -162,7 +163,7 @@ const RelatedRow = ({ item, onOpen }: { item: RelatedCard; onOpen: (id: string) 
             </span>
           )}
           <span title="Length">
-            <ClockCircleOutlined /> {formatDuration(item.duration)}
+            <ClockCircleOutlined /> {formatDuration(listedDurationSec(item) ?? 0)}
           </span>
           <span title="Views">
             <EyeOutlined /> {item.viewCount ?? 0}

@@ -15,6 +15,7 @@ import useCommonStore from '../stores/common';
 import type { ShowcaseCard } from '../utils/homeLayout';
 import { isStaff } from '../utils/staff';
 import { authorProfilePath } from '../utils/helpers';
+import { listedDurationSec } from '../utils/frameTime';
 import { buildRecordingCardMenu, useSaveCopy } from '../components/saveCopy';
 import CommunityProjectsSection from '../labProjects/components/CommunityProjectsSection';
 import { useCommunityProjects } from '../labProjects/useCommunityProjects';
@@ -357,7 +358,7 @@ const Community = () => {
         viewCount={card.viewCount}
         commentCount={card.commentCount}
         createdAt={card.createdAt}
-        duration={card.duration}
+        duration={listedDurationSec(card)}
         sourceType={card.sourceType}
         photoCount={card.photoCount}
         timelapse={card.timelapse}

@@ -2,8 +2,9 @@ import { useNavigate } from 'react-router-dom';
 import type { MenuProps } from 'antd';
 import Card, { CardMeta } from './card';
 import CardListWrapper from './cardListWrapper';
-import { Visibility } from '../../types';
+import { Segment, Visibility } from '../../types';
 import { authorProfilePath } from '../../utils/helpers';
+import { listedDurationSec } from '../../utils/frameTime';
 import type { CaptureTime } from '../../utils/captureTime';
 
 export interface GridItem extends CardMeta {
@@ -17,6 +18,13 @@ export interface GridItem extends CardMeta {
   ownerId?: string;
   visibility?: Visibility;
   featured?: boolean;
+  // What a trimmed clip's own length is counted from (utils/frameTime listedDurationSec): its doc's
+  // `duration` is its parent's. Present on rows that are experiment docs; a history snapshot carries the
+  // clip's length in `duration` already (recordHistory).
+  segments?: Segment[] | null;
+  frameCount?: number;
+  timing?: 'camera' | null;
+  fps?: number;
 }
 
 interface Props {
@@ -82,7 +90,7 @@ const ExperimentGrid = ({
             commentCount={item.commentCount}
             createdAt={item.createdAt}
             updatedAt={showUpdated ? item.updatedAt : undefined}
-            duration={item.duration}
+            duration={listedDurationSec(item)}
             sourceType={item.sourceType}
             photoCount={item.photoCount}
             timelapse={item.timelapse}

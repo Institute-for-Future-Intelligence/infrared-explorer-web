@@ -15,6 +15,7 @@ import ListSearch, { matchesSearch } from '../../components/listSearch';
 import BackToTop from '../../components/backToTop';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { ExperimentSubjects } from '../../types';
+import { listedDurationSec } from '../../utils/frameTime';
 
 // Admin → "List All Experiments" (telelab parity: client/src/pages/clipList/recentExperiments.tsx).
 // Unlike telelab — which capped non-superusers at 64 server-side — this page is staff-only, so it
@@ -198,7 +199,7 @@ const AllExperiments = () => {
             description={exp.description}
             createdAt={exp.createdAt}
             updatedAt={exp.updatedAt}
-            duration={exp.duration}
+            duration={listedDurationSec(exp)}
             sourceType={exp.sourceType}
             photoCount={exp.photoCount}
             timelapse={exp.timelapse}

@@ -89,7 +89,10 @@ Client — every time use of `1/FPS`, `* 5` or the duplicate `RECORDING_FPS` now
 - `services/experiments.ts`: `cloneExperimentById` / `cloneExperiment` carry `timelapse`, `frameCount`,
   `startedAt`, `complete` (`timelapseFields`). A clip of a time-lapse keeps the parent's semantics —
   segments are recording-frame indices, so the clip's span follows from them and `duration` stays the
-  parent's, as it already does for every clip. `recordHistory` snapshots `timelapse` so the Recent card
+  parent's, as it already does for every clip. What a clip is LISTED with (a card's pill, the Related row,
+  the Recent snapshot, the Lab Assistant's context and search results) is therefore not its doc's
+  `duration` but `listedDurationSec` (`utils/frameTime`, since 2026-12-08): the span of the frames its
+  segments kept. `recordHistory` snapshots `timelapse` so the Recent card
   says so. The Lab Assistant's app-state context and search results carry `timelapseIntervalSec`.
 
 Functions:
