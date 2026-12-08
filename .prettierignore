@@ -10,3 +10,5 @@ functions/src/labCore/
 src/pictureAdjust/core/
 # The measuring geometry (thermoprotractor, heat flow arrow, colour against temperature), the same way.
 src/measure/core/
+# The synthesized Blended recipe, the same way (src/utils/msxCore/).
+src/utils/msxCore/

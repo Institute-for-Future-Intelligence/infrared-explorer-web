@@ -36,6 +36,12 @@
  * the app repository's src/lib/ into src/measure/core/, so a protractor drawn
  * on the phone and one drawn here are the same shape read the same way.
  *
+ * A fifth group is the synthesized Blended view's recipe: how the lines of a
+ * visible frame are laid over the infrared picture — from the app repository's
+ * src/lib/msxSynthParams.ts into src/utils/msxCore/. The app draws it with
+ * shaders and the website over a canvas's pixels, both held to the same
+ * arithmetic in that one file.
+ *
  * No dependencies; Node 18+. docs: infrared-explorer-app/docs/proposals/
  * ai-projects-web.md §3.1 ("A-class" code).
  */
@@ -56,6 +62,7 @@ const serverOutDir = join(webRoot, 'functions', 'src', 'labCore');
 const pictureSrcDir = join(appRoot, 'src', 'lib');
 const pictureOutDir = join(webRoot, 'src', 'pictureAdjust', 'core');
 const measureOutDir = join(webRoot, 'src', 'measure', 'core');
+const msxOutDir = join(webRoot, 'src', 'utils', 'msxCore');
 
 /**
  * The server files copied as they are (functions/src/labCore/): what the
@@ -78,6 +85,14 @@ const PICTURE_FILES = ['pictureAdjustParams.ts', 'pictureEffectParams.ts', 'adju
  * patch by (colorTemp.ts imports regionSample.ts, which imports nothing).
  */
 const MEASURE_FILES = ['probeShapes.ts', 'regionSample.ts', 'colorTemp.ts', 'pictureRotation.ts'];
+
+/**
+ * The synthesized Blended view's recipe (src/utils/msxCore/), copied as it is
+ * from the app's src/lib/: the numbers, the shader sources the app runs, and
+ * the same recipe over plain pixels, which is what the website runs. It
+ * imports nothing.
+ */
+const MSX_FILES = ['msxSynthParams.ts'];
 
 /** The files copied as they are (all pure TypeScript: no React Native import). */
 const FILES = [
@@ -370,3 +385,53 @@ and samples), \`src/pages/experimentAnalyzer/profileLine/\` (the markers on the 
 `,
 );
 console.log(`wrote measure/core/SOURCE.md (${commit.slice(0, 7)})`);
+
+// ---- the synthesized Blended view's recipe: src/utils/msxCore/
+
+mkdirSync(msxOutDir, { recursive: true });
+for (const name of MSX_FILES) {
+  const from = join(pictureSrcDir, name);
+  if (!existsSync(from)) {
+    console.error(`sync-lab-core: src/lib/${name} is missing from ${pictureSrcDir}`);
+    process.exit(1);
+  }
+  const text = readFileSync(from, 'utf8');
+  const bad = text.match(FORBIDDEN_IMPORT);
+  if (bad) {
+    console.error(`sync-lab-core: src/lib/${name} imports ${bad[1]}; it is not pure and cannot be copied`);
+    process.exit(1);
+  }
+  // What it imports must come along, and nothing from outside the group.
+  for (const m of text.matchAll(/from\s+['"]([^'"]+)['"]/g)) {
+    if (!m[1].startsWith('./') || !MSX_FILES.includes(`${m[1].slice(2)}.ts`)) {
+      console.error(`sync-lab-core: src/lib/${name} imports ${m[1]}, which is not copied with it`);
+      process.exit(1);
+    }
+  }
+  copyFileSync(from, join(msxOutDir, name));
+  console.log(`copied utils/msxCore/${name}`);
+}
+writeFileSync(
+  join(msxOutDir, 'SOURCE.md'),
+  `# Synced copies — do not edit here
+
+The TypeScript files in this folder are **verbatim copies** of files in the app repository,
+\`infrared-explorer-app/src/lib/\`: the synthesized Blended view's recipe (\`msxSynthParams.ts\`) — how a
+visible frame's lines are laid over the infrared picture, as numbers, as the shaders the app runs, and as
+the same arithmetic over plain pixels (\`blendPixels\`), which is what the website runs. Edit them there,
+then run \`npm run sync:lab-core\` here. A change made here is lost on the next sync.
+
+- Source commit: \`${commit}\`
+- Source commit date: ${commitDate}
+- Synced on: ${new Date().toISOString()}
+
+Files copied:
+
+${MSX_FILES.map((f) => `- \`${f}\``).join('\n')}
+
+Website-side files that use them (not synced): \`src/utils/msxSynth.ts\` (decodes the two frames, reads
+their pixels, runs the recipe, encodes the result) and what makes frames with it in workers
+(\`src/utils/blendedFrameJob.ts\`).
+`,
+);
+console.log(`wrote utils/msxCore/SOURCE.md (${commit.slice(0, 7)})`);

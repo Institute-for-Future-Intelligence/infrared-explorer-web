@@ -32,7 +32,8 @@
  *
  *   an image file                     1 read
  *   Infrared painted from the °C     17 (a bicubic over the grid, and the ramp)
- *   the synthesized Blended          43 (that, and 26 of the visible frame)
+ *   the synthesized Blended          55 (that, 34 of the visible frame and 4
+ *                                        of the frame's line guide)
  *
  * So the plan: read what is under a stage directly while that stays within
  * DIRECT_READ_BUDGET texture reads a pixel, and otherwise draw it ONCE into
@@ -83,14 +84,15 @@ export type AdjustBaseKind = 'image' | 'thermal' | 'blend';
 export const BASE_READS: Record<AdjustBaseKind, number> = {
   image: 1,
   thermal: 17,
-  blend: 43,
+  blend: 55,
 };
 
 /**
  * The most texture reads a pixel that are run directly. The synthesized
- * Blended view's 43, drawn twice a frame, is what has been watched playing
- * smoothly on a phone; a single pass of about that much again is taken on
- * trust, more is not.
+ * Blended view as it was until 2026-12 — 43 reads, drawn twice a frame — is
+ * what has been watched playing smoothly on a phone; a single pass of about
+ * that much again is taken on trust, more is not. (Blended is 55 now, and has
+ * not been watched yet.)
  */
 export const DIRECT_READ_BUDGET = 100;
 
