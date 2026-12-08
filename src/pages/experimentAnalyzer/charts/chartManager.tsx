@@ -1,5 +1,5 @@
 import { ReactNode } from 'react';
-import { ExperimentGraphOption, LineplotData } from '../../../types';
+import { ExperimentGraphOption, LineplotData, ProfileLine } from '../../../types';
 import useCommonStore, { chartsOnPlayer } from '../../../stores/common';
 import LinePlot from './linePlot';
 import ScatterPlot from './scatterPlot';
@@ -10,6 +10,10 @@ import type { VisibleFrameFetcher } from './useVisibleGrid';
 import ChartToggles from './chartToggles';
 import ChartColorKey from './chartColorKey';
 import { ChartPlaceholder } from './chartMenu';
+import { LineCurve, keyLineCurves } from './timeLineCurves';
+
+const NO_LINES: ProfileLine[] = [];
+const NO_THERMOMETERS: string[] = [];
 
 // Also what PlayerChartOverlay takes: the two render the same charts off the same live player props.
 export interface ChartManagerProps {
@@ -58,6 +62,13 @@ const ChartManager = ({
   const referenceId = useCommonStore((state) =>
     hideTime || !timeThermometers ? null : (state.experimentMap.get(expId)?.chartSettings?.line?.referenceId ?? null),
   );
+
+  // The line sensors T(t) plots as well (its Show menu's other two ticks), for the key to name their curves.
+  const timeRulers = useCommonStore((state) => state.experimentMap.get(expId)?.chartSettings?.line?.rulers ?? false);
+  const timeProtractors = useCommonStore(
+    (state) => state.experimentMap.get(expId)?.chartSettings?.line?.protractors ?? false,
+  );
+  const profileLines = useCommonStore((state) => state.experimentMap.get(expId)?.profileLines) ?? NO_LINES;
 
   // A chart laid over the player (PlayerChartOverlay) leaves the grid — it shows in one place, never
   // both. Its chip stays lit: the chips get the unfiltered graphsOptions below.
@@ -218,12 +229,32 @@ const ChartManager = ({
       maximizedChart === ExperimentGraphOption.spaceX ||
       maximizedChart === ExperimentGraphOption.spaceY
     : (wantsTime && timeThermometers) || hasX || hasY;
-  const showColorKey = thermometersId.length > 0 && colorKeyRelevant;
+  // The key names the line sensors' curves too, for every chart showing that draws them — the maximized
+  // one, or those in the grid: T(t)'s means of the kinds its Show menu has ticked, T(r)'s thermorulers,
+  // T(θ)'s rings, T(ρ)'s thermoprotractors (keyLineCurves). No chart in the panel has a legend of its own.
+  // (On the player a chart has no key above it and names its curves itself.)
+  const showing = (option: ExperimentGraphOption, wanted: boolean) => (maximized ? maximizedChart === option : wanted);
+  const timeShowing = showing(ExperimentGraphOption.time, wantsTime);
+  const timeLines = timeShowing && (timeRulers || timeProtractors);
+  const keyCurves = keyLineCurves(profileLines, {
+    rulers: (timeShowing && timeRulers) || showing(ExperimentGraphOption.lineProfile, wantsProfile),
+    rings: (timeShowing && timeProtractors) || showing(ExperimentGraphOption.angleProfile, wantsAngle),
+    radial: showing(ExperimentGraphOption.radialProfile, wantsRadial),
+  });
+  const keyThermometers = colorKeyRelevant ? thermometersId : NO_THERMOMETERS;
+  const showColorKey = keyThermometers.length > 0 || keyCurves.length > 0;
 
   return (
     <>
       <ChartToggles expId={expId} graphsOptions={graphsOptions} hideTime={hideTime} />
-      {showColorKey && <ChartColorKey thermometersId={thermometersId} referenceId={referenceId} />}
+      {showColorKey && (
+        <ChartColorKey
+          thermometersId={keyThermometers}
+          referenceId={referenceId}
+          curves={keyCurves}
+          curvesWithThermometers={timeLines && timeThermometers}
+        />
+      )}
       {body}
     </>
   );

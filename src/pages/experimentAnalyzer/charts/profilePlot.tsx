@@ -754,8 +754,10 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
               <Label content={renderYAxisTitle(`T (${unit})`, chrome.text)} />
             </YAxis>
             <Tooltip content={<ProfileTooltip unit={unit} kind={kind} />} />
-            {curves.length > 1 && (
-              // An entry stands out and fades with its curve, and hovers it (ChartLegend).
+            {/* In the Charts panel the curves are named in the key above the grid (chartColorKey), with every
+                other chart's. On the player there is no key, so the chart names them itself — when it has
+                more than one: an entry stands out and fades with its curve, and hovers it (ChartLegend). */}
+            {overlay.active && curves.length > 1 && (
               <Legend
                 verticalAlign="top"
                 height={24}

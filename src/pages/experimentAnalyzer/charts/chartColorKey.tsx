@@ -1,12 +1,25 @@
 import useCommonStore from '../../../stores/common';
 import { SERIES_SHAPES, seriesColor, seriesShape } from '../../../utils/constants';
-import { useEmphasizedThermometers } from './chartEmphasis';
+import {
+  curveEmphasized,
+  useEmphasizedProfileLines,
+  useEmphasizedThermometers,
+  useHoveredRing,
+  useSeriesHover,
+} from './chartEmphasis';
+import { LineCurve } from './timeLineCurves';
 
 interface Props {
   thermometersId: string[];
   // The T(t) chart's reference thermometer (chartSettings.line.referenceId), if any: its chip is tagged
   // "ref" — it's the probe T(t) plots the others against, drawn there as the dashed zero line.
   referenceId?: string | null;
+  // The line sensors' curves the charts showing are drawing (keyLineCurves), named after the thermometers:
+  // T(t)'s means, T(r)'s thermorulers, T(θ)'s rings, T(ρ)'s thermoprotractors.
+  curves?: LineCurve[];
+  // T(t) plots the thermometers beside line sensors: the two kinds then stand out and fade against each
+  // other here, as their curves do on that chart.
+  curvesWithThermometers?: boolean;
 }
 
 // A short coloured line with the series' marker centred on it — bridges the T(t) line encoding and the
@@ -44,6 +57,14 @@ const KeySwatch = ({ color, shape }: { color: string; shape: (typeof SERIES_SHAP
   );
 };
 
+// A line sensor's sample: its curve's own stroke, dash and all — a thermoprotractor's rings are one colour
+// and a dash each — wide enough for the longest ring dash to repeat.
+const CurveSwatch = ({ color, dash }: { color: string; dash?: string }) => (
+  <svg width={28} height={18} viewBox="0 0 28 18" aria-hidden>
+    <line x1={1} y1={9} x2={27} y2={9} stroke={color} strokeWidth={2} strokeDasharray={dash} />
+  </svg>
+);
+
 // One shared colour key for the thermometer-coloured plots (T(t), T(x), T(y)). It replaces the per-plot
 // legend that used to eat the T(t) chart's height: the T1…T7 colour↔thermometer mapping is identical
 // across those plots, so it's shown once above the grid instead of inside each chart. Colour/shape are
@@ -51,10 +72,24 @@ const KeySwatch = ({ color, shape }: { color: string; shape: (typeof SERIES_SHAP
 // lines, and stay with it when another is deleted. Hovering a chip emphasises that thermometer across every plot — the same hover
 // channel the image's thermometer list uses (hoveredThermometerId) — and the chips of the thermometers
 // selected on the frame stay emphasised, like their series.
-const ChartColorKey = ({ thermometersId, referenceId }: Props) => {
+// The line sensors' curves are named in the same row, after the thermometers — the means T(t) draws, and
+// T(r)'s, T(θ)'s and T(ρ)'s curves (user, 2026-12-07 / 12-08: the labels in one place, not some above the
+// grid and some inside each plot): a chip follows its curve's emphasis, and hovers its line — or its one
+// ring — as the curve does.
+const NO_CURVES: LineCurve[] = [];
+
+const ChartColorKey = ({ thermometersId, referenceId, curves = NO_CURVES, curvesWithThermometers = false }: Props) => {
   const thermometerMap = useCommonStore((state) => state.thermometerMap);
-  const emphasis = useEmphasizedThermometers();
+  const thermometerEmphasis = useEmphasizedThermometers();
+  const lineEmphasis = useEmphasizedProfileLines();
+  const hoveredRing = useHoveredRing();
   const hoverThermometer = useCommonStore((state) => state.hoverThermometer);
+  const lineHover = useSeriesHover('profileLine');
+  // A line selected or hovered on the frame counts here only if one of its curves is named here.
+  const curvesEmphasis = lineEmphasis != null && curves.some((c) => lineEmphasis.has(c.line.id)) ? lineEmphasis : null;
+  // Sharing T(t), either kind standing out fades the other, as on the chart.
+  const thermometersFade = thermometerEmphasis != null || (curvesWithThermometers && curvesEmphasis != null);
+  const curvesFade = curvesEmphasis != null || (curvesWithThermometers && thermometerEmphasis != null);
 
   const items = thermometersId
     .map((id, i) => ({ id, thermometer: thermometerMap.get(id), i }))
@@ -66,16 +101,16 @@ const ChartColorKey = ({ thermometersId, referenceId }: Props) => {
       shape: seriesShape(thermometer, i),
     }));
 
-  if (items.length === 0) return null;
+  if (items.length === 0 && curves.length === 0) return null;
 
   return (
-    <div className="chart-color-key" role="list" aria-label="Thermometer colour key">
+    <div className="chart-color-key" role="list" aria-label="Sensor colour key">
       {items.map((it) => (
         <span
           key={it.id}
           role="listitem"
           className="chart-color-key-item"
-          style={{ opacity: emphasis != null && !emphasis.has(it.id) ? 0.35 : 1 }}
+          style={{ opacity: thermometersFade && !thermometerEmphasis?.has(it.id) ? 0.35 : 1 }}
           onMouseEnter={() => hoverThermometer(it.id)}
           onMouseLeave={() => hoverThermometer(null)}
         >
@@ -86,6 +121,22 @@ const ChartColorKey = ({ thermometersId, referenceId }: Props) => {
               ref
             </span>
           )}
+        </span>
+      ))}
+      {curves.map((curve) => (
+        <span
+          key={curve.key}
+          role="listitem"
+          className="chart-color-key-item"
+          style={{
+            opacity:
+              curvesFade && !curveEmphasized(curvesEmphasis, hoveredRing, curve.line.id, curve.hoverRing) ? 0.35 : 1,
+          }}
+          onMouseEnter={(e) => lineHover.enterRing(curve.line.id, curve.hoverRing, e)}
+          onMouseLeave={lineHover.leave}
+        >
+          <CurveSwatch color={curve.color} dash={curve.dash} />
+          <span className="chart-color-key-label">{curve.name}</span>
         </span>
       ))}
     </div>

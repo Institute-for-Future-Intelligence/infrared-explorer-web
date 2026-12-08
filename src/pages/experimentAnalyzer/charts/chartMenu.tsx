@@ -66,6 +66,10 @@ export interface ChartReference {
   id: string | null;
   zero: boolean;
   options: { id: string; label: string; color: string }[];
+  // How many curves the chart draws that are not a thermometer's (the line sensors' means, the frame's
+  // min / max / mean): they are plotted against the reference too, so with any of them one thermometer
+  // is enough to have something to compare.
+  otherSeries?: number;
 }
 
 interface Props {
@@ -342,9 +346,16 @@ const ChartMenu = ({
   // while the ☰ exists — one dropped mid-open must not pin the row up.)
   const hasMenu = !!(onSavePNG || onExportCSV);
   const [menuOpen, setMenuOpen] = useState(false);
-  // The reference menu (ΔT), held open the same way. A reference needs a second thermometer to be compared
-  // with — but one already chosen stays reachable (to clear it) however few are left.
-  const hasReference = !!(reference && onReference && (reference.options.length > 1 || reference.id !== null));
+  // The reference menu (ΔT), held open the same way. A reference needs a thermometer to be one and a second
+  // curve to be compared with it — another thermometer's, or any other the chart draws (user, 2026-12-08:
+  // one thermometer beside a thermoprotractor's rings must offer it too) — but one already chosen stays
+  // reachable (to clear it) however few are left.
+  const hasReference = !!(
+    reference &&
+    onReference &&
+    ((reference.options.length > 0 && reference.options.length + (reference.otherSeries ?? 0) > 1) ||
+      reference.id !== null)
+  );
   const [referenceOpen, setReferenceOpen] = useState(false);
   const referenceLabel = reference?.options.find((o) => o.id === reference.id)?.label;
   // The Show menu, held open the same way.
@@ -509,7 +520,7 @@ const ChartMenu = ({
             title={
               referenceLabel
                 ? `Relative to ${referenceLabel} — change or turn off`
-                : 'Relative (ΔT) — plot every thermometer as its difference from a reference one'
+                : 'Relative (ΔT) — plot every curve as its difference from a reference thermometer'
             }
             style={reference.id !== null ? ACTIVE_ICON_STYLE : ICON_STYLE}
           >

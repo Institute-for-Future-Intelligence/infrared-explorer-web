@@ -41,19 +41,11 @@ import {
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
 import { ExpFit, MIN_FIT_POINTS, fitNewtonCooling, sampleExpFit } from '../../../utils/curveFit';
 import { formatDelta, referenceCsvRows, relativeToReference } from '../../../utils/referenceSeries';
-import {
-  arcOf,
-  lineColor,
-  lineLabel,
-  lineMeanC,
-  lineMeanCount,
-  pathOf,
-  RING_DASH,
-  ringLabel,
-} from '../../../utils/lineProfile';
+import { arcOf, lineMeanC, lineMeanCount, pathOf } from '../../../utils/lineProfile';
 import { shapeKey } from '../../../measure/core/probeShapes';
 import ChartMenu from './chartMenu';
 import ChartLegend from './chartLegend';
+import { plottedOnTime, timeLineCurves } from './timeLineCurves';
 import {
   curveEmphasized,
   hitCurveProps,
@@ -95,22 +87,6 @@ const FRAME_SERIES = [
   { key: 'frameMin', name: 'Min', color: '#3b6fd4' },
 ] as const;
 
-// One curve a line sensor gives the chart (LineChartSettings.rulers / .protractors): the mean along a thermoruler, or along
-// one ring of a thermoprotractor, frame by frame (utils/lineProfile lineMeanC — the number T(ρ) sets against
-// the ring's radius). Named and coloured as on T(r) / T(θ): the line's name ("R1"), a ring's with its radius
-// ("P1 67%"), the line's colour on every ring and a dash of its own on each inner one.
-interface LineCurve {
-  line: ProfileLine;
-  ring: number;
-  // The ring a hover on the curve names, and a hover on which picks the curve out of its protractor's
-  // (chartEmphasis curveEmphasized): its own when the protractor has several, else null — the whole line.
-  hoverRing: number | null;
-  // Its column in the rows.
-  key: string;
-  name: string;
-  color: string;
-  dash?: string;
-}
 // Stable empties, for the experiment with no line and the chart with its thermometers off.
 const NO_LINES: ProfileLine[] = [];
 const NO_THERMOMETERS: Thermometer[] = [];
@@ -467,27 +443,9 @@ const LinePlot = React.memo(
     const thermometers = showThermometers ? allThermometers : NO_THERMOMETERS;
     const allLines = useCommonStore((state) => state.experimentMap.get(expId)?.profileLines) ?? NO_LINES;
     const showLines = showRulers || showProtractors;
-    // A line of a kind that is ticked: a thermoprotractor, or a thermoruler (straight or folded). A heat
-    // flow arrow is neither (lineMeanCount gives it no curve).
-    const plotted = (line: ProfileLine) => (arcOf(line) ? showProtractors : showRulers);
-    // A line keeps the name and the colour of its place among ALL the lines, as on the frame and on T(r).
-    const lineCurves: LineCurve[] = showLines
-      ? allLines.flatMap((line, index) => {
-          if (!plotted(line)) return [];
-          const arc = arcOf(line);
-          const count = lineMeanCount(line);
-          const name = lineLabel(line, index);
-          return Array.from({ length: count }, (_, ring) => ({
-            line,
-            ring,
-            hoverRing: arc && count > 1 ? ring : null,
-            key: ring === 0 ? `line_${line.id}` : `line_${line.id}_r${ring}`,
-            name: arc && count > 1 ? ringLabel(name, arc, ring) : name,
-            color: lineColor(line, index),
-            dash: RING_DASH[ring],
-          }));
-        })
-      : [];
+    // The lines of a kind that is ticked, each as its curve or curves (timeLineCurves).
+    const plotted = (line: ProfileLine) => plottedOnTime(line, showRulers, showProtractors);
+    const lineCurves = timeLineCurves(allLines, showRulers, showProtractors);
     // What those curves are read from and drawn as: where each line is, its shape (an arc's numbers and
     // rings, a folded ruler's points), its name and colour. The memos below recompute on a drag / add /
     // delete / rename, not on playback.
@@ -988,6 +946,7 @@ const LinePlot = React.memo(
                 label: t.name?.trim() || `T${i + 1}`,
                 color: seriesColor(t, i),
               })),
+              otherSeries: seriesKeys.length - thermometers.length,
             }}
             onReference={(id) => patch({ referenceId: id })}
             onReferenceZero={(v) => patch({ referenceZero: v })}
@@ -1120,14 +1079,16 @@ const LinePlot = React.memo(
                 <Label content={renderYAxisTitle(yAxisTitle, chrome.text)} />
               </YAxis>
 
-              {/* No in-plot legend: the colour↔thermometer key is shared across T(t)/T(x)/T(y) and shown
-                once above the grid (chartColorKey) so a wrapped legend can't eat this short plot's height. */}
+              {/* No in-plot legend in the Charts panel: every sensor the chart plots — the thermometers, and
+                  the line sensors' curves beside them (user, 2026-12-07: one place for the labels) — is
+                  named once in the key above the grid (chartColorKey), so a wrapped legend can't eat this
+                  short plot's height. */}
 
-              {/* The line sensors' curves have no chip in that key (it is the thermometers'), and a
-                  thermoprotractor's rings share a colour: they are named here, as on T(r) / T(θ). Every
-                  other series is kept out of it (legendType none). An entry stands out and fades with
-                  its curve, and hovers it (ChartLegend). */}
-              {lineCurves.length > 0 && (
+              {/* On the player there is no key: the thermometers carry their names on the frame, but a
+                  thermoprotractor's rings share a colour and are told apart by their dash alone, so the
+                  line sensors' curves are named here. Every other series is kept out of it (legendType
+                  none). An entry stands out and fades with its curve, and hovers it (ChartLegend). */}
+              {overlay.active && lineCurves.length > 0 && (
                 <Legend
                   verticalAlign="top"
                   height={24}

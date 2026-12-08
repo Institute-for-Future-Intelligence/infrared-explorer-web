@@ -372,8 +372,11 @@ export const lineMeanC = (temps: Float32Array, width: number, height: number, li
 };
 
 // How each ring of a thermoprotractor is stroked on a chart, from its own arc inward: every ring has the
-// line's colour, the inner ones a dash of their own.
-export const RING_DASH: (string | undefined)[] = [undefined, '7 3', '2 3', '9 3 2 3', '1 4'];
+// line's colour, the inner ones a dash of their own — and the further in the ring, the less of a line its
+// stroke is (user, 2026-12-08: "从实到虚"): solid, then dashes that shorten as their gaps widen, down to
+// dots, so the order of the strokes is the order of the rings. (The app's T(θ) has a list of its own, in
+// its components/charts/LineChart.tsx.)
+export const RING_DASH: (string | undefined)[] = [undefined, '10 2', '6 3', '3 3', '1 4'];
 
 /** A ring's name on a chart: the protractor's, and the ring's radius as a part of its own ("P1 67%"). */
 export const ringLabel = (name: string, arc: ArcShape, ring: number): string =>
