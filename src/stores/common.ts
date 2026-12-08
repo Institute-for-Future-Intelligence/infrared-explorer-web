@@ -102,6 +102,9 @@ export const DEFAULT_LINE_CHART_SETTINGS: LineChartSettings = {
   frameStats: false, // the whole-frame min/max/mean overlay on T(t) is opt-in from the chart menu
   referenceId: null, // no reference thermometer: T(t) plots the readings, not differences from a control
   referenceZero: false,
+  thermometers: true, // T(t) plots the thermometers…
+  rulers: false, // …and not the thermorulers' means…
+  protractors: false, // …nor the thermoprotractor rings', until its Show menu says so
 };
 export const DEFAULT_SCATTER_CHART_SETTINGS: ScatterChartSettings = {
   lineWidth: 1.5,
@@ -456,13 +459,26 @@ interface CommonStoreState {
   // The profile line (T(r) transect) currently hovered in the image. Highlights its series in the
   // T(r) chart and dims the others — the transect analogue of hoveredThermometerId. null = none.
   hoveredProfileLineId: string | null;
-  hoverProfileLine: (id: string | null) => void;
+  // Which ring of that line the pointer is on, when it is a thermoprotractor and the pointer is on one of
+  // its rings (0 = the arc itself, 1… inward) or on one ring's curve in a chart: that ring's curve alone
+  // then stands out on T(t) and T(θ), and the ring on the frame. null = the line as a whole. Read only
+  // together with hoveredProfileLineId, which every hover sets with it.
+  hoveredProfileRing: number | null;
+  hoverProfileLine: (id: string | null, ring?: number | null) => void;
 
   // The fractional position (0→1 along the shared A→B axis) currently hovered in the T(r) chart, so the
   // image overlay can draw a probe dot at that point on each transect (chart → image coupling). Every line
   // shares the same position axis, so one value places a marker on all of them. null = not over the chart.
   hoveredProfilePos: number | null;
   setHoveredProfilePos: (pos: number | null) => void;
+  // The same for the thermoprotractors' two charts. T(θ): the angle hovered, in degrees from end A — a dot
+  // at that angle on every ring of every protractor whose arc reaches it. T(ρ): the ring radius hovered,
+  // as a part of the protractor's own (1 = the arc itself) — the ring at that radius wears the hover
+  // accent. null = not over that chart.
+  hoveredArcAngle: number | null;
+  setHoveredArcAngle: (deg: number | null) => void;
+  hoveredArcRadius: number | null;
+  setHoveredArcRadius: (radius: number | null) => void;
 
   // ---- T(r) gradient tool (dT/dx) ----
   // Armed by the gradient button on the T(r) chart: the user drag-selects a position interval on the chart
@@ -952,9 +968,11 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
       });
     },
     hoveredProfileLineId: null,
-    hoverProfileLine(id) {
+    hoveredProfileRing: null,
+    hoverProfileLine(id, ring = null) {
       immerSet((state) => {
         state.hoveredProfileLineId = id;
+        state.hoveredProfileRing = id == null ? null : ring;
       });
     },
     profileGradientMode: false,
@@ -995,6 +1013,18 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
     setHoveredProfilePos(pos) {
       immerSet((state) => {
         state.hoveredProfilePos = pos;
+      });
+    },
+    hoveredArcAngle: null,
+    setHoveredArcAngle(deg) {
+      immerSet((state) => {
+        state.hoveredArcAngle = deg;
+      });
+    },
+    hoveredArcRadius: null,
+    setHoveredArcRadius(radius) {
+      immerSet((state) => {
+        state.hoveredArcRadius = radius;
       });
     },
 

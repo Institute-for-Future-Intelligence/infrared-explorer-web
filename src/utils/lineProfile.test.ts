@@ -7,10 +7,14 @@ import {
   lineDefaultLabel,
   lineKind,
   lineLabel,
+  lineMeanC,
+  lineMeanCount,
   linePixelLength,
   linePointAt,
   makeShapedLine,
   pathOf,
+  profileMeanC,
+  ringLabel,
   sampleArcProfile,
   sampleHeatFlow,
   sampleHeatFlowArrows,
@@ -229,5 +233,48 @@ describe('a thermoprotractor with rings', () => {
       const samples = sampleArcProfile(f.temps, f.width, f.height, arcRing(three.arc, ring), 30);
       for (const s of samples) assert.ok(Math.abs(s.tempC - radius) < 1.5, `ring ${ring}: ${s.tempC}`);
     }
+  });
+});
+
+describe('a line as one number a frame: its mean (T(ρ), and T(t) with its line sensors on)', () => {
+  test('a thermoruler has one mean, a thermoprotractor one a ring, a heat flow arrow none', () => {
+    assert.equal(lineMeanCount(ruler), 1);
+    assert.equal(lineMeanCount(protractor), 1);
+    assert.equal(lineMeanCount(makeShapedLine(withArc(withRings(arcOf(protractor)!, 3)))), 3);
+    assert.equal(lineMeanCount(arrow), 0);
+  });
+
+  test('the mean along a thermoruler is of the readings along it', () => {
+    // every pixel reads its column: along y = 0.5 from x = 0.2 to 0.8 of 100 px, the mean is the middle
+    const f = frame(100, 100, (x) => x);
+    assert.ok(Math.abs(lineMeanC(f.temps, f.width, f.height, ruler) - 50) < 1);
+  });
+
+  test('each ring of a thermoprotractor has its own mean', () => {
+    const three = makeShapedLine(withArc(withRings(arcOf(protractor)!, 3)));
+    const f = frame(300, 400, (x, y) => Math.hypot(x + 0.5 - 150, y + 0.5 - 200));
+    for (const [ring, radius] of [
+      [0, 60],
+      [1, 40],
+      [2, 20],
+    ]) {
+      assert.ok(Math.abs(lineMeanC(f.temps, f.width, f.height, three, ring) - radius) < 1, `ring ${ring}`);
+    }
+  });
+
+  test('a pixel without a reading is left out of a mean, and a line with none has no mean', () => {
+    const reading = (pos: number, tempC: number) => ({ pos, tempC });
+    assert.equal(profileMeanC([reading(0, 20), reading(0.5, -273.15), reading(1, 30)]), 25);
+    assert.ok(Number.isNaN(profileMeanC([reading(0, -273.15), reading(1, NaN)])));
+    const blank = frame(100, 100, () => -273.15);
+    assert.ok(Number.isNaN(lineMeanC(blank.temps, blank.width, blank.height, ruler)));
+  });
+
+  test('a ring is named by its radius as a part of the protractor’s own', () => {
+    const arc = withRings(arcOf(protractor)!, 3);
+    assert.deepEqual(
+      [0, 1, 2].map((ring) => ringLabel('P1', arc, ring)),
+      ['P1 100%', 'P1 67%', 'P1 33%'],
+    );
   });
 });

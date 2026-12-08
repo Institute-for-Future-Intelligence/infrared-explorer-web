@@ -10,6 +10,9 @@ import {
   PathShape,
   RulerGeometry,
   arcPoint,
+  arcRing,
+  arcRingScale,
+  arcRings,
   flowPoints,
   flowRegion,
   heatFlow,
@@ -327,3 +330,51 @@ export const sampleLineProfile = (
   }
   return out;
 };
+
+// ---- A line as one number a frame: its mean ------------------------------------------------------------
+// What T(ρ) plots against a ring's radius, and T(t) against time (LineChartSettings.lines).
+
+// How many readings a mean is taken over: about one per frame pixel of a half circle that fills the frame.
+export const MEAN_SAMPLES = 120;
+
+/** The mean of a profile's readings (°C); NaN when none of it has one (the format's -273.15 is no reading). */
+export const profileMeanC = (samples: readonly ProfileSample[]): number => {
+  let sum = 0;
+  let n = 0;
+  for (const s of samples) {
+    if (Number.isFinite(s.tempC) && s.tempC > -273) {
+      sum += s.tempC;
+      n++;
+    }
+  }
+  return n ? sum / n : NaN;
+};
+
+/** The mean temperature along one ring of a thermoprotractor (°C; ring 0 is its own arc). */
+export const ringMeanC = (temps: Float32Array, width: number, height: number, arc: ArcShape, ring: number): number =>
+  profileMeanC(sampleArcProfile(temps, width, height, arcRing(arc, ring), MEAN_SAMPLES));
+
+/**
+ * How many means a line has in a frame: one for a thermoruler (along it, every segment of a folded one),
+ * one for each ring of a thermoprotractor — and none for a heat flow arrow, whose reading is a direction.
+ */
+export const lineMeanCount = (line: Pick<ProfileLine, 'arc' | 'flow' | 'path'>): number => {
+  const arc = arcOf(line);
+  return arc ? arcRings(arc) : flowOf(line) ? 0 : 1;
+};
+
+/** A line's mean temperature in one frame (°C): along a thermoruler, or along ring `ring` of a thermoprotractor. */
+export const lineMeanC = (temps: Float32Array, width: number, height: number, line: ProfileLine, ring = 0): number => {
+  const arc = arcOf(line);
+  return arc
+    ? ringMeanC(temps, width, height, arc, ring)
+    : profileMeanC(sampleLineProfile(temps, width, height, line, MEAN_SAMPLES));
+};
+
+// How each ring of a thermoprotractor is stroked on a chart, from its own arc inward: every ring has the
+// line's colour, the inner ones a dash of their own.
+export const RING_DASH: (string | undefined)[] = [undefined, '7 3', '2 3', '9 3 2 3', '1 4'];
+
+/** A ring's name on a chart: the protractor's, and the ring's radius as a part of its own ("P1 67%"). */
+export const ringLabel = (name: string, arc: ArcShape, ring: number): string =>
+  `${name} ${Math.round(arcRingScale(arc, ring) * 100)}%`;

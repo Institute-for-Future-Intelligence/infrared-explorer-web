@@ -8,10 +8,11 @@ const hoveredOf = (kind: SensorKind): string | null => {
   const state = useCommonStore.getState();
   return kind === 'thermometer' ? state.hoveredThermometerId : state.hoveredProfileLineId;
 };
-const setHovered = (kind: SensorKind, id: string | null) => {
+// `ring`: which ring of a thermoprotractor (a profile line's own; null = the line as a whole).
+const setHovered = (kind: SensorKind, id: string | null, ring: number | null = null) => {
   const state = useCommonStore.getState();
   if (kind === 'thermometer') state.hoverThermometer(id);
-  else state.hoverProfileLine(id);
+  else state.hoverProfileLine(id, ring);
 };
 
 // A button held down is a drag across the plot (a fit window, a gradient interval), not a hover. recharts
@@ -24,7 +25,9 @@ const buttonHeld = (args: unknown[]) =>
  * the frame's own hover uses — so the sensor lights up on the frame, and its series stands out on every
  * chart while the others fade, exactly as when the sensor itself is hovered. `on(id)` is the pair of
  * handlers for an element that is one sensor's (a curve); `enter` / `leave` are for an element whose
- * handler learns the sensor from its data (a scatter's points, a legend's entries). The hover is dropped
+ * handler learns the sensor from its data (a scatter's points, a legend's entries). A curve that is one
+ * ring of a thermoprotractor says which (`on(id, ring)`, `enterRing`): that ring alone is then the hover —
+ * on the frame, and among the protractor's curves on T(t) and T(θ) (curveEmphasized). The hover is dropped
  * when the chart unmounts with the pointer still on a series.
  */
 export function useSeriesHover(kind: SensorKind) {
@@ -36,16 +39,17 @@ export function useSeriesHover(kind: SensorKind) {
       mine.current = null;
       if (id != null && hoveredOf(kind) === id) setHovered(kind, null);
     };
-    const enter = (id: string | null | undefined, ...event: unknown[]) => {
+    const enterRing = (id: string | null | undefined, ring: number | null, ...event: unknown[]) => {
       if (id == null || buttonHeld(event)) return;
       mine.current = id;
-      setHovered(kind, id);
+      setHovered(kind, id, ring);
     };
-    const on = (id: string) => ({
-      onMouseEnter: (...event: unknown[]) => enter(id, ...event),
+    const enter = (id: string | null | undefined, ...event: unknown[]) => enterRing(id, null, ...event);
+    const on = (id: string, ring: number | null = null) => ({
+      onMouseEnter: (...event: unknown[]) => enterRing(id, ring, ...event),
       onMouseLeave: leave,
     });
-    return { enter, leave, on };
+    return { enter, enterRing, leave, on };
   }, [kind]);
   useEffect(() => hover.leave, [hover]);
   return hover;
@@ -97,3 +101,33 @@ export function useEmphasizedProfileLines(): Set<string> | null {
   const hovered = useCommonStore((state) => state.hoveredProfileLineId);
   return useMemo(() => emphasisSet(selected, hovered), [selected, hovered]);
 }
+
+/** The one ring of a thermoprotractor under the pointer — on the frame, or on that ring's curve in a chart. */
+export interface HoveredRing {
+  id: string;
+  ring: number;
+}
+
+/** That ring, or null while the pointer is on no line, or on a line as a whole (its body, its label, a
+ * thermoruler). For the charts that give a protractor a curve for each ring: T(t) and T(θ). */
+export function useHoveredRing(): HoveredRing | null {
+  const id = useCommonStore((state) => state.hoveredProfileLineId);
+  const ring = useCommonStore((state) => state.hoveredProfileRing);
+  return useMemo(() => (id != null && ring != null ? { id, ring } : null), [id, ring]);
+}
+
+/**
+ * Whether a line's curve is one of those drawn emphasized. `emphasis` holds the lines that are (selected,
+ * or hovered); a curve that is ONE ring of a protractor (`ring` given) is narrowed by a hover on one ring
+ * of that protractor to that ring's curve — its other rings' curves fade with the rest, selected or not,
+ * so a ring can be picked out of a protractor one has just clicked. `ring` null: the curve stands for the
+ * whole line.
+ */
+export const curveEmphasized = (
+  emphasis: Set<string> | null,
+  hoveredRing: HoveredRing | null,
+  lineId: string,
+  ring: number | null,
+): boolean =>
+  !!emphasis?.has(lineId) &&
+  (ring == null || hoveredRing == null || hoveredRing.id !== lineId || hoveredRing.ring === ring);

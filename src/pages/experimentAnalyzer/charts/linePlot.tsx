@@ -2,6 +2,7 @@ import {
   CartesianGrid,
   Customized,
   Label,
+  Legend,
   Line,
   LineChart,
   ReferenceArea,
@@ -12,7 +13,14 @@ import {
 } from 'recharts';
 import { CHART_MARGIN, FPS, Y_AXIS_WIDTH, seriesColor } from '../../../utils/constants';
 import useCommonStore, { DEFAULT_LINE_CHART_SETTINGS } from '../../../stores/common';
-import { ExperimentGraphOption, LineChartSettings, LineplotData, TemperatureUnit, Thermometer } from '../../../types';
+import {
+  ExperimentGraphOption,
+  LineChartSettings,
+  LineplotData,
+  ProfileLine,
+  TemperatureUnit,
+  Thermometer,
+} from '../../../types';
 import React, { useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { getThermometerValue } from '../../../utils/temperatureReader';
@@ -33,8 +41,27 @@ import {
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
 import { ExpFit, MIN_FIT_POINTS, fitNewtonCooling, sampleExpFit } from '../../../utils/curveFit';
 import { formatDelta, referenceCsvRows, relativeToReference } from '../../../utils/referenceSeries';
+import {
+  arcOf,
+  lineColor,
+  lineLabel,
+  lineMeanC,
+  lineMeanCount,
+  pathOf,
+  RING_DASH,
+  ringLabel,
+} from '../../../utils/lineProfile';
+import { shapeKey } from '../../../measure/core/probeShapes';
 import ChartMenu from './chartMenu';
-import { hitCurveProps, useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
+import ChartLegend from './chartLegend';
+import {
+  curveEmphasized,
+  hitCurveProps,
+  useEmphasizedProfileLines,
+  useEmphasizedThermometers,
+  useHoveredRing,
+  useSeriesHover,
+} from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
@@ -67,6 +94,26 @@ const FRAME_SERIES = [
   { key: 'frameMean', name: 'Mean', color: '#888888' },
   { key: 'frameMin', name: 'Min', color: '#3b6fd4' },
 ] as const;
+
+// One curve a line sensor gives the chart (LineChartSettings.rulers / .protractors): the mean along a thermoruler, or along
+// one ring of a thermoprotractor, frame by frame (utils/lineProfile lineMeanC — the number T(ρ) sets against
+// the ring's radius). Named and coloured as on T(r) / T(θ): the line's name ("R1"), a ring's with its radius
+// ("P1 67%"), the line's colour on every ring and a dash of its own on each inner one.
+interface LineCurve {
+  line: ProfileLine;
+  ring: number;
+  // The ring a hover on the curve names, and a hover on which picks the curve out of its protractor's
+  // (chartEmphasis curveEmphasized): its own when the protractor has several, else null — the whole line.
+  hoverRing: number | null;
+  // Its column in the rows.
+  key: string;
+  name: string;
+  color: string;
+  dash?: string;
+}
+// Stable empties, for the experiment with no line and the chart with its thermometers off.
+const NO_LINES: ProfileLine[] = [];
+const NO_THERMOMETERS: Thermometer[] = [];
 
 interface SeriesPoint {
   name: string;
@@ -292,6 +339,11 @@ const ReadoutLabels = ({ xAxisMap, yAxisMap, offset, playhead, hover, hoverAxis,
 // fit), and how many finite points fell in the window (to explain a null as "too few points" vs "no decay").
 interface FitSeries {
   id: string;
+  // The thermometer or line the series is read from — what a selection / hover on the frame names. (A
+  // thermoprotractor's rings are several series of one line.)
+  sensorId: string;
+  // …and which of those rings, for a protractor with several (LineCurve.hoverRing); null otherwise.
+  ring: number | null;
   name: string;
   color: string;
   fit: ExpFit | null;
@@ -318,7 +370,7 @@ const fmtTau = (s: number): string => {
 // area (a weakly-constrained fit can extrapolate off-band). `fits` is threaded by the caller; the scale maps
 // and plot `offset` are injected by recharts.
 const FIT_CLIP_ID = 'tt-fit-clip';
-const FitCurves = ({ xAxisMap, yAxisMap, offset, fits, emphasis }: any) => {
+const FitCurves = ({ xAxisMap, yAxisMap, offset, fits, emphasis, hoveredRing }: any) => {
   if (!xAxisMap || !yAxisMap || !offset || !fits) return null;
   const xScale = xAxisMap[Object.keys(xAxisMap)[0]]?.scale;
   const yScale = yAxisMap[Object.keys(yAxisMap)[0]]?.scale;
@@ -339,7 +391,7 @@ const FitCurves = ({ xAxisMap, yAxisMap, offset, fits, emphasis }: any) => {
             .join(' ');
           // Track the data lines: the selected / hovered probes' fits are emphasized and the others' fade, so
           // only those probes' curves + fits stand out.
-          const emphasized = emphasis?.has(p.id) ?? false;
+          const emphasized = curveEmphasized(emphasis, hoveredRing, p.sensorId, p.ring);
           const faded = emphasis != null && !emphasized;
           return (
             <path
@@ -376,16 +428,21 @@ const Wrapper = ({ expId, thermometersId, thermalData, currFrameIndex, updateFra
 };
 
 const LinePlot = React.memo(
-  ({ expId, thermometers, thermalData, currFrameIndex, updateFrame, unit, alone }: Props) => {
+  ({ expId, thermometers: allThermometers, thermalData, currFrameIndex, updateFrame, unit, alone }: Props) => {
     // Data index the mouse is currently over — drives the grey hover line + its live value labels.
     const [hoverIndex, setHoverIndex] = useState<number | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     // The thermometers selected on the frame (and the one hovered on the image or the colour key) stand
-    // out; every other line dims. The selection keeps the highlight until it's cleared.
-    const emphasis = useEmphasizedThermometers();
+    // out; every other line dims. The selection keeps the highlight until it's cleared. Likewise the
+    // thermorulers and thermoprotractors, while the chart plots them (`emphasis`, below).
+    const thermometerEmphasis = useEmphasizedThermometers();
+    const lineEmphasis = useEmphasizedProfileLines();
+    // …and of a thermoprotractor with several rings, the one ring under the pointer: its curve alone.
+    const hoveredRing = useHoveredRing();
     // The other way round: the pointer on a thermometer's curve hovers that thermometer, on the frame and
-    // on every chart.
+    // on every chart — and on a line's curve, that line.
     const seriesHover = useSeriesHover('thermometer');
+    const lineHover = useSeriesHover('profileLine');
 
     // telelab-style chart display options, controlled from the chart menu. Stored on the experiment
     // (per-experiment, like graphsOptions), falling back to the defaults until first edited; the owner's
@@ -399,7 +456,69 @@ const LinePlot = React.memo(
       frameStats,
       referenceId = null,
       referenceZero = false,
+      thermometers: showThermometers = true,
+      rulers: showRulers = false,
+      protractors: showProtractors = false,
     } = useCommonStore((state) => state.experimentMap.get(expId)?.chartSettings?.line ?? DEFAULT_LINE_CHART_SETTINGS);
+    // Which sensors the chart plots — its Show menu's three ticks (user, 2026-12-07): the thermometers, as
+    // it always has, the thermorulers and the thermoprotractors, each line sensor as its mean (LineCurve).
+    // With the thermometers off nothing below knows of them: no curve, no fit, and no reference to subtract
+    // (the saved one is back with them).
+    const thermometers = showThermometers ? allThermometers : NO_THERMOMETERS;
+    const allLines = useCommonStore((state) => state.experimentMap.get(expId)?.profileLines) ?? NO_LINES;
+    const showLines = showRulers || showProtractors;
+    // A line of a kind that is ticked: a thermoprotractor, or a thermoruler (straight or folded). A heat
+    // flow arrow is neither (lineMeanCount gives it no curve).
+    const plotted = (line: ProfileLine) => (arcOf(line) ? showProtractors : showRulers);
+    // A line keeps the name and the colour of its place among ALL the lines, as on the frame and on T(r).
+    const lineCurves: LineCurve[] = showLines
+      ? allLines.flatMap((line, index) => {
+          if (!plotted(line)) return [];
+          const arc = arcOf(line);
+          const count = lineMeanCount(line);
+          const name = lineLabel(line, index);
+          return Array.from({ length: count }, (_, ring) => ({
+            line,
+            ring,
+            hoverRing: arc && count > 1 ? ring : null,
+            key: ring === 0 ? `line_${line.id}` : `line_${line.id}_r${ring}`,
+            name: arc && count > 1 ? ringLabel(name, arc, ring) : name,
+            color: lineColor(line, index),
+            dash: RING_DASH[ring],
+          }));
+        })
+      : [];
+    // What those curves are read from and drawn as: where each line is, its shape (an arc's numbers and
+    // rings, a folded ruler's points), its name and colour. The memos below recompute on a drag / add /
+    // delete / rename, not on playback.
+    const linesKey = showLines
+      ? allLines
+          .map((l, i) => {
+            if (!plotted(l)) return null;
+            const shape = shapeKey({
+              x1: l.x1,
+              y1: l.y1,
+              x2: l.x2,
+              y2: l.y2,
+              arc: arcOf(l) ?? undefined,
+              path: pathOf(l) ?? undefined,
+            });
+            return `${l.id}:${i}:${lineMeanCount(l)}:${l.name ?? ''}:${l.colorIndex ?? ''}:${l.x1},${l.y1},${l.x2},${l.y2},${shape.join(',')}`;
+          })
+          .filter((key) => key != null)
+          .join('|')
+      : '';
+    // The sensors to draw emphasized, of those the chart plots: a line hovered on the frame must not fade a
+    // chart it has no curve on — one with no line on it, or with only the other kind of line.
+    const emphasis = useMemo(() => {
+      const ids = [
+        ...(showThermometers && thermometerEmphasis ? thermometerEmphasis : []),
+        ...(lineEmphasis ? lineCurves.filter((c) => lineEmphasis.has(c.line.id)).map((c) => c.line.id) : []),
+      ];
+      return ids.length ? new Set(ids) : null;
+      // (lineCurves is rebuilt every render; linesKey says when it has changed.)
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showThermometers, thermometerEmphasis, lineEmphasis, linesKey]);
     const setLine = useCommonStore((state) => state.setLineChartSetting);
     const patch = (p: Partial<LineChartSettings>) => setLine(expId, p);
     // The control bar's clock — a time-lapse's axis counts in it (below).
@@ -429,9 +548,11 @@ const LinePlot = React.memo(
     const relative = referenceIndex >= 0;
     const referenceKey = `T${referenceIndex + 1}`;
     const referenceName = relative ? thermometers[referenceIndex].name?.trim() || referenceKey : '';
-    // Every series the rows carry, by its row key: the thermometers, then the frame envelope when it's on.
+    // Every series the rows carry, by its row key: the thermometers, the line sensors' means, then the
+    // frame envelope when it's on.
     const seriesKeys = [
       ...thermometers.map((_, i) => `T${i + 1}`),
+      ...lineCurves.map((c) => c.key),
       ...(frameStats ? FRAME_SERIES.map((s) => s.key as string) : []),
     ];
     // A reading in the readouts and the fit strip: a signed two-decimal difference while a reference is on
@@ -472,6 +593,19 @@ const LinePlot = React.memo(
         thermometers.forEach((thermometer, index) => {
           frameData[`T${index + 1}`] = displayTemp(getThermometerValue(arrayBuffer, thermometer), unit);
         });
+        // The line sensors' means for this frame. A mean with no reading under it (a line off a truncated
+        // frame) is a gap (null), like the envelope's below; the decode is cached.
+        if (lineCurves.length > 0) {
+          try {
+            const frame = getDecodedFrame(arrayBuffer);
+            for (const curve of lineCurves) {
+              const mean = lineMeanC(frame.temps, frame.width, frame.height, curve.line, curve.ring);
+              frameData[curve.key] = Number.isFinite(mean) ? displayTemp(mean, unit) : null;
+            }
+          } catch {
+            for (const curve of lineCurves) frameData[curve.key] = null;
+          }
+        }
         // Whole-frame envelope (max/mean/min), built only when the toggle is on so the frame keys — and
         // thus the Y-axis domain — carry only what's actually drawn. A truncated frame drops to a gap
         // (null) so the -273.15 sentinel never plots. The decode is cached, so this is cheap.
@@ -489,7 +623,7 @@ const LinePlot = React.memo(
       });
       return data;
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [positionsKey, thermalData, unit, frameStats]);
+    }, [positionsKey, linesKey, thermalData, unit, frameStats]);
 
     // The rows the chart draws: the measured ones, or — with a reference thermometer — each series as its
     // difference from the reference at the same row (the reference itself a flat 0), zeroed at the first
@@ -532,6 +666,12 @@ const LinePlot = React.memo(
             value: v,
             text: text(v),
           });
+        }
+      });
+      lineCurves.forEach((curve) => {
+        const v = row[curve.key];
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          out.push({ name: curve.name, color: curve.color, value: v, text: text(v) });
         }
       });
       if (frameStats) {
@@ -675,7 +815,7 @@ const LinePlot = React.memo(
     // whose temperatures are in the display unit, so τ comes out in seconds and T∞ in the shown unit.
     const thermoKey = thermometers.map((t, i) => `${t.id}:${t.name ?? ''}:${i}`).join('|');
     const fits: FitResult | null = useMemo(() => {
-      if (!fitMode || !data?.length || thermometers.length === 0) return null;
+      if (!fitMode || !data?.length || (thermometers.length === 0 && lineCurves.length === 0)) return null;
       const fullHi = data[data.length - 1].time;
       const lo = fitRange ? Math.min(fitRange[0], fitRange[1]) : 0;
       const hi = fitRange ? Math.max(fitRange[0], fitRange[1]) : fullHi;
@@ -683,15 +823,18 @@ const LinePlot = React.memo(
       // With a reference thermometer the rows are differences from it, so each fit is of a probe's ΔT — the
       // curve the drift used to bury — and its asymptote is the ΔT it settles to. The reference itself is a
       // flat 0 with nothing to fit, so it's left out.
-      const perTherm: FitSeries[] = thermometers.flatMap((t, i) => {
-        if (i === referenceIndex) return [];
-        const key = `T${i + 1}`;
-        const pts = inRange
+      const pointsOf = (key: string) =>
+        inRange
           .map((r: any) => ({ t: r.time as number, T: r[key] as number }))
           .filter((p: { t: number; T: number }) => typeof p.T === 'number' && Number.isFinite(p.T));
+      const perTherm: FitSeries[] = thermometers.flatMap((t, i) => {
+        if (i === referenceIndex) return [];
+        const pts = pointsOf(`T${i + 1}`);
         return [
           {
             id: t.id,
+            sensorId: t.id,
+            ring: null,
             name: t.name?.trim() || `T${i + 1}`,
             color: seriesColor(t, i),
             fit: fitNewtonCooling(pts),
@@ -699,9 +842,47 @@ const LinePlot = React.memo(
           },
         ];
       });
-      return { lo, hi, perTherm };
+      // A line sensor's mean cools and heats like a reading: each of its curves is fitted the same way.
+      const perLine: FitSeries[] = lineCurves.map((curve) => {
+        const pts = pointsOf(curve.key);
+        return {
+          id: curve.key,
+          sensorId: curve.line.id,
+          ring: curve.hoverRing,
+          name: curve.name,
+          color: curve.color,
+          fit: fitNewtonCooling(pts),
+          points: pts.length,
+        };
+      });
+      return { lo, hi, perTherm: [...perTherm, ...perLine] };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, fitMode, fitRange, thermoKey, referenceIndex]);
+    }, [data, fitMode, fitRange, thermoKey, linesKey, referenceIndex]);
+
+    // The CSV's rows. A line sensor's column is headed by its name ("R1", "P2 67%"), not by its row key —
+    // its difference column too ("P2 67% - T1"); a name two columns would share is numbered.
+    const csvRows = (): Record<string, unknown>[] => {
+      const rows: Record<string, unknown>[] = relative
+        ? referenceCsvRows(rawData, data, seriesKeys, referenceKey, referenceZero)
+        : data;
+      if (lineCurves.length === 0) return rows;
+      const taken = new Set<string>(['time', ...seriesKeys.filter((k) => !lineCurves.some((c) => c.key === k))]);
+      const headers = new Map<string, string>();
+      for (const curve of lineCurves) {
+        let header = curve.name;
+        for (let n = 2; taken.has(header); n++) header = `${curve.name} (${n})`;
+        taken.add(header);
+        headers.set(curve.key, header);
+      }
+      const headerOf = (column: string) => {
+        for (const [key, header] of headers) {
+          if (column === key) return header;
+          if (column.startsWith(`${key} - `)) return header + column.slice(key.length);
+        }
+        return column;
+      };
+      return rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [headerOf(k), v])));
+    };
 
     const unitSym = temperatureSymbol(unit);
     // Fit readout — a strip BELOW the plot (like the T(r) gradient panel), so it never covers the curves; the
@@ -742,7 +923,7 @@ const LinePlot = React.memo(
                     gap: 8,
                     whiteSpace: 'nowrap',
                     // Fade the other probes' readouts when some are emphasized, matching their curves.
-                    opacity: emphasis != null && !emphasis.has(p.id) ? 0.35 : 1,
+                    opacity: emphasis != null && !curveEmphasized(emphasis, hoveredRing, p.sensorId, p.ring) ? 0.35 : 1,
                   }}
                 >
                   <span style={{ width: 9, height: 9, borderRadius: '50%', background: p.color, flex: '0 0 auto' }} />
@@ -793,12 +974,7 @@ const LinePlot = React.memo(
             }
             // The CSV always holds the readings as measured; with a reference, the plotted differences
             // follow in their own columns ("T2 - T1").
-            onExportCSV={() =>
-              downloadCSV(
-                timestampedName('temperature-time', 'csv'),
-                relative ? referenceCsvRows(rawData, data, seriesKeys, referenceKey, referenceZero) : data,
-              )
-            }
+            onExportCSV={() => downloadCSV(timestampedName('temperature-time', 'csv'), csvRows())}
             maximized={maximized}
             onToggleMaximize={toggleMaximize}
             fitActive={fitMode}
@@ -815,6 +991,8 @@ const LinePlot = React.memo(
             }}
             onReference={(id) => patch({ referenceId: id })}
             onReferenceZero={(v) => patch({ referenceZero: v })}
+            sensors={{ thermometers: showThermometers, rulers: showRulers, protractors: showProtractors }}
+            onSensors={patch}
             overlay={overlay}
             onClose={close}
             controls={{
@@ -837,8 +1015,18 @@ const LinePlot = React.memo(
         <div style={{ flex: '1 1 auto', minHeight: 0, position: 'relative' }}>
           {/* Nothing plotted — no thermometer, and the frame min / max / mean off: the time axis and grid
               stay, with the hint inside them (the same empty state as T(x) / T(y) / T(r)). */}
-          {thermometers.length === 0 && !frameStats && (
-            <ChartEmptyHint>Add a thermometer to the image to plot its temperature over time.</ChartEmptyHint>
+          {thermometers.length === 0 && lineCurves.length === 0 && !frameStats && (
+            <ChartEmptyHint>
+              {showThermometers
+                ? 'Add a thermometer to the image to plot its temperature over time.'
+                : showRulers && showProtractors
+                  ? 'Add a thermoruler or a thermoprotractor from the toolbar to plot its mean temperature over time.'
+                  : showRulers
+                    ? 'Add a thermoruler from the toolbar to plot its mean temperature over time.'
+                    : showProtractors
+                      ? 'Add a thermoprotractor from the toolbar to plot the mean temperature of each of its rings over time.'
+                      : 'Nothing is set to show: tick a kind of sensor in this chart’s Show menu (the eye button).'}
+            </ChartEmptyHint>
           )}
           <ResponsiveContainer width="100%" height={'100%'}>
             <LineChart
@@ -935,6 +1123,35 @@ const LinePlot = React.memo(
               {/* No in-plot legend: the colour↔thermometer key is shared across T(t)/T(x)/T(y) and shown
                 once above the grid (chartColorKey) so a wrapped legend can't eat this short plot's height. */}
 
+              {/* The line sensors' curves have no chip in that key (it is the thermometers'), and a
+                  thermoprotractor's rings share a colour: they are named here, as on T(r) / T(θ). Every
+                  other series is kept out of it (legendType none). An entry stands out and fades with
+                  its curve, and hovers it (ChartLegend). */}
+              {lineCurves.length > 0 && (
+                <Legend
+                  verticalAlign="top"
+                  height={24}
+                  content={(legend) => (
+                    <ChartLegend
+                      payload={legend.payload}
+                      emphasized={
+                        emphasis == null
+                          ? null
+                          : (key) => {
+                              const curve = lineCurves.find((c) => c.key === key);
+                              return !!curve && curveEmphasized(emphasis, hoveredRing, curve.line.id, curve.hoverRing);
+                            }
+                      }
+                      onEnter={(key, ev) => {
+                        const curve = lineCurves.find((c) => c.key === key);
+                        lineHover.enterRing(curve?.line.id, curve?.hoverRing ?? null, ev);
+                      }}
+                      onLeave={lineHover.leave}
+                    />
+                  )}
+                />
+              )}
+
               {/* Grey line the mouse follows, with live per-line values; drawn under the orange playhead. */}
               {hoverX != null && <ReferenceLine x={hoverX} stroke={chrome.neutral ?? '#8c8c8c'} strokeWidth={1} />}
               <ReferenceLine x={refX} stroke="orange" strokeWidth={2} />
@@ -973,8 +1190,44 @@ const LinePlot = React.memo(
                       strokeOpacity={opacity}
                       strokeDasharray={isReference ? '7 5' : undefined}
                       dot={dotInterval && !isReference ? renderDot(color, opacity) : false}
+                      legendType="none"
                       isAnimationActive={false}
                       {...seriesHover.on(value.id)}
+                    />
+                  );
+                })}
+
+              {/* The line sensors' means (LineCurve): the hit bands, then the curves — a ring inward of a
+                  thermoprotractor's arc in its dash. */}
+              {data &&
+                lineCurves.map((curve) => (
+                  <Line
+                    key={`hit-${curve.key}`}
+                    type="monotone"
+                    dataKey={curve.key}
+                    connectNulls
+                    {...hitCurveProps(lineWidth)}
+                    {...lineHover.on(curve.line.id, curve.hoverRing)}
+                  />
+                ))}
+              {data &&
+                lineCurves.map((curve) => {
+                  const emphasized = curveEmphasized(emphasis, hoveredRing, curve.line.id, curve.hoverRing);
+                  const opacity = emphasis != null && !emphasized ? 0.2 : 1;
+                  return (
+                    <Line
+                      key={curve.key}
+                      type="monotone"
+                      dataKey={curve.key}
+                      name={curve.name}
+                      stroke={curve.color}
+                      strokeWidth={emphasized ? lineWidth + 1 : lineWidth}
+                      strokeOpacity={opacity}
+                      strokeDasharray={curve.dash}
+                      dot={dotInterval ? renderDot(curve.color, opacity) : false}
+                      isAnimationActive={false}
+                      connectNulls
+                      {...lineHover.on(curve.line.id, curve.hoverRing)}
                     />
                   );
                 })}
@@ -994,6 +1247,7 @@ const LinePlot = React.memo(
                     strokeDasharray="5 4"
                     strokeOpacity={emphasis != null ? 0.2 : 1}
                     dot={false}
+                    legendType="none"
                     isAnimationActive={false}
                     connectNulls
                   />
@@ -1003,7 +1257,11 @@ const LinePlot = React.memo(
                 the hover readouts. Drawn via a Customized SVG layer so a smooth exponential (not a polyline
                 through data points) can be sampled and clipped to the plot. */}
               {data && fits && (
-                <Customized component={(rc: any) => <FitCurves {...rc} fits={fits} emphasis={emphasis} />} />
+                <Customized
+                  component={(rc: any) => (
+                    <FitCurves {...rc} fits={fits} emphasis={emphasis} hoveredRing={hoveredRing} />
+                  )}
+                />
               )}
 
               {/* In-place readout for the mouse-hover column (replaces the tooltip box): its temperatures

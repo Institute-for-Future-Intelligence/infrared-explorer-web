@@ -25,12 +25,14 @@ import {
   lineKind,
   lineLabel,
   pathOf,
-  sampleArcProfile,
   sampleLineProfile,
   lineColor,
   linearFit,
   linePixelLength,
   LinearFit,
+  RING_DASH,
+  ringLabel,
+  ringMeanC,
 } from '../../../utils/lineProfile';
 import {
   ArcShape,
@@ -41,8 +43,15 @@ import {
   arcRings,
   shapeKey,
 } from '../../../measure/core/probeShapes';
+import ChartLegend from './chartLegend';
 import ChartMenu, { ChartPlaceholder } from './chartMenu';
-import { hitCurveProps, useEmphasizedProfileLines, useSeriesHover } from './chartEmphasis';
+import {
+  curveEmphasized,
+  hitCurveProps,
+  useEmphasizedProfileLines,
+  useHoveredRing,
+  useSeriesHover,
+} from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
@@ -72,11 +81,11 @@ const fmtDelta = (v: number): string => `${v >= 0 ? '+' : ''}${v.toFixed(Math.ab
 const calibratedCm = (line: ProfileLine): number | null =>
   typeof line.lengthCm === 'number' && line.lengthCm > 0 ? line.lengthCm : null;
 
-// Clamp a recharts activeLabel (the X value under the cursor) into the [0,1] position axis, or null when
-// it isn't a finite number (pointer off the plot area).
-const clampPos = (raw: unknown): number | null => {
+// Clamp a recharts activeLabel (the X value under the cursor) into the position axis — [0,1], or T(θ)'s
+// degrees up to `max` — or null when it isn't a finite number (pointer off the plot area).
+const clampPos = (raw: unknown, max = 1): number | null => {
   const p = typeof raw === 'number' ? raw : Number(raw);
-  return Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : null;
+  return Number.isFinite(p) ? Math.min(max, Math.max(0, p)) : null;
 };
 
 // T(θ)'s X ticks: every 30° of the axis, every 45° once it runs past a half turn.
@@ -120,31 +129,17 @@ interface Curve {
   line: ProfileLine;
   // Which of a thermoprotractor's rings on T(θ) (0 = its own arc, the outermost); 0 for everything else.
   ring: number;
+  // The ring a hover on the curve names, and a hover on which picks the curve out of its protractor's
+  // (chartEmphasis curveEmphasized): its own on T(θ) when the protractor has several, else null.
+  hoverRing: number | null;
   // Its column in the rows, and its name in the legend, the tooltip and the CSV.
   key: string;
   name: string;
-  // Every ring of a protractor has the line's colour; the inner ones a dash of their own.
+  // Every ring of a protractor has the line's colour; the inner ones a dash of their own (RING_DASH).
   dash?: string;
 }
-const RING_DASH: (string | undefined)[] = [undefined, '7 3', '2 3', '9 3 2 3', '1 4'];
 
 type Frame = { temps: Float32Array; width: number; height: number };
-
-// How many readings a ring's mean is taken over (T(ρ)): about one per frame pixel of a half circle that
-// fills the frame.
-const RING_SAMPLES = 120;
-// The mean temperature along one ring (°C); NaN when none of it has a reading.
-const ringMean = (frame: Frame, ring: ArcShape): number => {
-  let sum = 0;
-  let n = 0;
-  for (const s of sampleArcProfile(frame.temps, frame.width, frame.height, ring, RING_SAMPLES)) {
-    if (Number.isFinite(s.tempC) && s.tempC > -273) {
-      sum += s.tempC;
-      n++;
-    }
-  }
-  return n ? sum / n : NaN;
-};
 
 // A ring's radius as T(ρ) places it, as a part of its protractor's own: a few decimals, so two protractors'
 // rings at the same part share a row.
@@ -183,7 +178,10 @@ const sampleCurve = (
   if (kind === 'radial') {
     return positions.map((radius) => {
       for (let ring = 0; arc && ring < arcRings(arc); ring++) {
-        if (ringRadius(arc, ring) === radius) return displayTemp(ringMean(frame, arcRing(arc, ring)), unit);
+        // (The mean T(t) plots over time, with its Thermorulers & Thermoprotractors on: lineProfile ringMeanC.)
+        if (ringRadius(arc, ring) === radius) {
+          return displayTemp(ringMeanC(frame.temps, frame.width, frame.height, arc, ring), unit);
+        }
       }
       return NaN;
     });
@@ -300,6 +298,9 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   // The transects selected on the frame (and the one hovered on the image) stand out and the rest dim,
   // like the T(t) chart; the selection keeps the highlight until it's cleared.
   const emphasis = useEmphasizedProfileLines();
+  // On T(θ), where a protractor with several rings has a curve for each: the one ring under the pointer
+  // (on the frame, or on its curve here or on T(t)), whose curve alone then stands out of the protractor's.
+  const hoveredRing = useHoveredRing();
   // The other way round: the pointer on a line's curve — or its entry in the legend — hovers that line, on
   // the frame and on the chart.
   const seriesHover = useSeriesHover('profileLine');
@@ -311,11 +312,16 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   } = useCommonStore(
     (state) => state.experimentMap.get(expId)?.chartSettings?.profile ?? DEFAULT_PROFILE_CHART_SETTINGS,
   );
-  const storeHoveredProfilePos = useCommonStore((state) => state.setHoveredProfilePos);
-  // The dot a hover puts on the frame is a position along a thermoruler: T(θ) and T(ρ) leave it alone.
-  const setHoveredProfilePos = useMemo(
-    () => (kind !== 'ruler' ? (_pos: number | null) => undefined : storeHoveredProfilePos),
-    [kind, storeHoveredProfilePos],
+  // Where on the frame the pointer on this chart is, each chart through its own channel (user,
+  // 2026-12-07: "鼠标在图表上移动的时候，应该标注在尺上标明位置"): T(r) a position along every thermoruler
+  // (a dot), T(θ) an angle from end A on every thermoprotractor (a dot on each of its rings), T(ρ) a ring's
+  // radius (that ring, lit).
+  const setHoveredProfilePos = useCommonStore((state) =>
+    kind === 'arc'
+      ? state.setHoveredArcAngle
+      : kind === 'radial'
+        ? state.setHoveredArcRadius
+        : state.setHoveredProfilePos,
   );
   // Drop the probe marker if this chart unmounts (e.g. a tab switch) while the pointer is still over it,
   // so it doesn't linger on the image.
@@ -368,8 +374,9 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
     return Array.from({ length: rings }, (_, ring) => ({
       line,
       ring,
+      hoverRing: arc && rings > 1 ? ring : null,
       key: ring === 0 ? seriesKey(line) : `${seriesKey(line)}_r${ring}`,
-      name: arc && rings > 1 ? `${nameFor(line)} ${Math.round(arcRingScale(arc, ring) * 100)}%` : nameFor(line),
+      name: arc && rings > 1 ? ringLabel(nameFor(line), arc, ring) : nameFor(line),
       dash: RING_DASH[ring],
     }));
   });
@@ -675,7 +682,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
               setHoveredProfilePos(pos); // probe dot marks the press point on the image right away
             }}
             onMouseMove={(s) => {
-              const pos = clampPos(s?.activeLabel);
+              const pos = clampPos(s?.activeLabel, xMax);
               // Mirror the pointer onto the image overlay (probe dot on each transect) — during a gradient
               // drag too, so the moving selection edge is visible on the physical line as it sweeps.
               setHoveredProfilePos(pos);
@@ -748,13 +755,28 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
             </YAxis>
             <Tooltip content={<ProfileTooltip unit={unit} kind={kind} />} />
             {curves.length > 1 && (
+              // An entry stands out and fades with its curve, and hovers it (ChartLegend).
               <Legend
                 verticalAlign="top"
                 height={24}
-                onMouseEnter={(entry, _index, e) =>
-                  seriesHover.enter(curves.find((c) => c.key === entry.dataKey)?.line.id, e)
-                }
-                onMouseLeave={seriesHover.leave}
+                content={(legend) => (
+                  <ChartLegend
+                    payload={legend.payload}
+                    emphasized={
+                      emphasis == null
+                        ? null
+                        : (key) => {
+                            const curve = curves.find((c) => c.key === key);
+                            return !!curve && curveEmphasized(emphasis, hoveredRing, curve.line.id, curve.hoverRing);
+                          }
+                    }
+                    onEnter={(key, ev) => {
+                      const curve = curves.find((c) => c.key === key);
+                      seriesHover.enterRing(curve?.line.id, curve?.hoverRing ?? null, ev);
+                    }}
+                    onLeave={seriesHover.leave}
+                  />
+                )}
               />
             )}
             {/* Traces: every sampled frame's curve, faint, behind the current frame's (the app's playback
@@ -770,7 +792,11 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                     stroke={colorOf(curve.line)}
                     strokeWidth={1}
                     strokeDasharray={curve.dash}
-                    strokeOpacity={emphasis != null && !emphasis.has(curve.line.id) ? 0.06 : 0.3}
+                    strokeOpacity={
+                      emphasis != null && !curveEmphasized(emphasis, hoveredRing, curve.line.id, curve.hoverRing)
+                        ? 0.06
+                        : 0.3
+                    }
                     // (T(ρ): a protractor has a point only at its own rings' radii.)
                     connectNulls={radial}
                     dot={false}
@@ -790,11 +816,11 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                 dataKey={curve.key}
                 connectNulls={radial}
                 {...hitCurveProps(lineWidth)}
-                {...seriesHover.on(curve.line.id)}
+                {...seriesHover.on(curve.line.id, curve.hoverRing)}
               />
             ))}
             {curves.map((curve) => {
-              const emphasized = emphasis?.has(curve.line.id) ?? false;
+              const emphasized = curveEmphasized(emphasis, hoveredRing, curve.line.id, curve.hoverRing);
               const opacity = emphasis != null && !emphasized ? 0.2 : 1;
               return (
                 <Line
@@ -810,7 +836,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                   connectNulls={radial}
                   dot={radial ? { r: 3, fill: colorOf(curve.line), strokeWidth: 0 } : false}
                   isAnimationActive={false}
-                  {...seriesHover.on(curve.line.id)}
+                  {...seriesHover.on(curve.line.id, curve.hoverRing)}
                 />
               );
             })}

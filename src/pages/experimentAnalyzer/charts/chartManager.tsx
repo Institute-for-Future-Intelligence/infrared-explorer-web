@@ -50,8 +50,13 @@ const ChartManager = ({
   const savedOnPlayer = useCommonStore((state) => state.experimentMap.get(expId)?.chartSettings?.onPlayer);
   // The thermometer T(t) plots the others against, for the colour key to tag (never on a photo set, which
   // has no T(t) chart).
+  // T(t) can be set to plot no thermometer (its Show menu: only the thermorulers' and thermoprotractors' means);
+  // it then has no reference either, and is not one of the charts the colour key is for.
+  const timeThermometers = useCommonStore(
+    (state) => state.experimentMap.get(expId)?.chartSettings?.line?.thermometers ?? true,
+  );
   const referenceId = useCommonStore((state) =>
-    hideTime ? null : (state.experimentMap.get(expId)?.chartSettings?.line?.referenceId ?? null),
+    hideTime || !timeThermometers ? null : (state.experimentMap.get(expId)?.chartSettings?.line?.referenceId ?? null),
   );
 
   // A chart laid over the player (PlayerChartOverlay) leaves the grid — it shows in one place, never
@@ -209,10 +214,10 @@ const ChartManager = ({
   // above the grid whenever one of those is visible (in the grid, or as the maximized chart) and there's
   // at least one thermometer to key. T(r)/N(T) aren't thermometer-coloured, so it's hidden for those.
   const colorKeyRelevant = maximized
-    ? maximizedChart === ExperimentGraphOption.time ||
+    ? (maximizedChart === ExperimentGraphOption.time && timeThermometers) ||
       maximizedChart === ExperimentGraphOption.spaceX ||
       maximizedChart === ExperimentGraphOption.spaceY
-    : wantsTime || hasX || hasY;
+    : (wantsTime && timeThermometers) || hasX || hasY;
   const showColorKey = thermometersId.length > 0 && colorKeyRelevant;
 
   return (

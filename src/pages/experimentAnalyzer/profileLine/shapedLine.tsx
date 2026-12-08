@@ -118,6 +118,9 @@ const AREA_HANDLE_HIT = 8;
 // small ring the centre is still reached.
 const RING_HANDLE_R = 4;
 const RING_HANDLE_HIT = 9;
+// How wide an inner ring answers the pointer (its line is a hair): a few px either side, and narrower than
+// the arc's own band so two rings close together are still told apart.
+const RING_HIT_WIDTH = 14;
 const AREA_HANDLE_CURSOR = [
   'nwse-resize',
   'nesw-resize',
@@ -250,6 +253,15 @@ const HandleDot = ({ x, y }: { x: number; y: number }) => (
   />
 );
 
+// The dot that tracks a chart's hover on a marker: where on it the pointer on the chart is. Inert.
+const ProbeDot = ({ x, y, color }: { x: number; y: number; color: string }) => (
+  <g style={{ pointerEvents: 'none' }}>
+    <circle cx={x} cy={y} r={4.5} fill="#fff" stroke="rgba(0,0,0,0.7)" strokeWidth={3.5} />
+    <circle cx={x} cy={y} r={4.5} fill="#fff" stroke={color} strokeWidth={2} />
+    <circle cx={x} cy={y} r={2} fill={color} />
+  </g>
+);
+
 // The min-max and ø mean of the temperatures along the arc for the displayed frame (the thermoruler's
 // readout), in the display unit; null without a frame or a finite reading.
 const arcStats = (frame: DecodedFrame | null, arc: ArcShape, unit: TemperatureUnit) => {
@@ -285,6 +297,16 @@ const arcStats = (frame: DecodedFrame | null, arc: ArcShape, unit: TemperatureUn
  * the two ends, and under the centre the label with the angle it spans and the live min-max ø mean along
  * it. Grabbed anywhere in its fan — the band, the centre, what lies between (moves it) — or, while it is SELECTED, the thermometer's rule: its
  * handles show and are live only then — by an end (that end's angle, and the radius).
+ *
+ * With several rings, each ring is a thing to point at: the pointer on the arc's band (ring 0) or on an
+ * inner ring's line says so (`onRing`; null again when it moves off onto the rest of the marker), and the
+ * ring that is hovered — from here, or from its curve on a chart — is the one drawn in the hover accent
+ * (`hoveredRing`; null = the marker as a whole, which lights the band's edge as before).
+ *
+ * The pointer on the protractor's charts is shown on it: on T(θ) at an angle from end A (`probeAngle`,
+ * degrees) — a dot there on every ring, as T(r)'s hover puts one on a thermoruler, and none where the arc
+ * does not reach that far; on T(ρ) at a ring's radius (`probeRadius`, a part of the arc's own) — the ring
+ * it has at that radius wears the hover accent.
  */
 export const ArcMarker = ({
   arc,
@@ -292,6 +314,7 @@ export const ArcMarker = ({
   color,
   selected,
   hovered,
+  hoveredRing,
   w,
   h,
   frame,
@@ -300,7 +323,16 @@ export const ArcMarker = ({
   onMenu,
   onEnter,
   onLeave,
-}: MarkerProps & { arc: ArcShape }) => {
+  onRing,
+  probeAngle,
+  probeRadius,
+}: MarkerProps & {
+  arc: ArcShape;
+  hoveredRing: number | null;
+  onRing: (ring: number | null) => void;
+  probeAngle: number | null;
+  probeRadius: number | null;
+}) => {
   // Which way up the frame is shown, for where its label stands.
   const frameTurn = useFrameRotation((s) => s.rotation);
   const cx = arc.cx * w;
@@ -345,16 +377,20 @@ export const ArcMarker = ({
   }
   // Its further rings, inside the band: a thin line each, with a hole at each of its measure points — as
   // many as the band has, at the same angles (the app's arcRingRuns).
-  let rings = '';
-  for (let ring = 1; ring < arcRings(arc); ring++) {
+  // (A path each: one of them can be the hovered ring, and each answers the pointer for itself.)
+  const ringCount = arcRings(arc);
+  const rings: string[] = [];
+  for (let ring = 1; ring < ringCount; ring++) {
     const k = arcRingScale(arc, ring);
     const ringAt = (deg: number): [number, number] => [
       cx + rx * k * Math.cos(deg * RAD),
       cy - ry * k * Math.sin(deg * RAD),
     ];
-    rings += `${polyline(Array.from({ length: steps + 1 }, (_, i) => ringAt(arc.start + (arc.sweep * i) / steps)))}${
-      full ? ' Z' : ''
-    } `;
+    rings.push(
+      `${polyline(Array.from({ length: steps + 1 }, (_, i) => ringAt(arc.start + (arc.sweep * i) / steps)))}${
+        full ? ' Z' : ''
+      }`,
+    );
     for (let i = 0; i < points; i++) {
       const [x, y] = ringAt(arc.start + (arc.sweep * i) / points);
       holes += hole(x, y);
@@ -370,15 +406,45 @@ export const ArcMarker = ({
     const len = Math.hypot(tx, ty) || 1;
     return [tx / len, ty / len];
   };
-  const edge = selected ? SELECTED : hovered ? HOVERED : '#fff';
+  // The ring T(ρ)'s pointer is at: the one of this protractor's at that radius, when it has several (the
+  // chart plots no other).
+  let probeRing: number | null = null;
+  for (let ring = 0; probeRadius != null && ringCount > 1 && ring < ringCount; ring++) {
+    if (Math.abs(arcRingScale(arc, ring) - probeRadius) < 1e-5) probeRing = ring;
+  }
+  // The hover accent is on the ring that is hovered, or that T(ρ)'s pointer is at: the band's edge for the
+  // arc itself (and for the marker as a whole), an inner ring's own line for that ring.
+  const accentRing = probeRing ?? (hovered ? hoveredRing : null);
+  const innerHovered = accentRing != null && accentRing > 0 ? accentRing : null;
+  const edge = selected ? SELECTED : (hovered && innerHovered == null) || accentRing === 0 ? HOVERED : '#fff';
+  // T(θ)'s pointer: the point at that angle from end A on each ring, while the arc reaches it.
+  const probes: [number, number][] = [];
+  if (probeAngle != null && probeAngle <= arc.sweep + 1e-6) {
+    const a = (arc.start + probeAngle) * RAD;
+    for (let ring = 0; ring < ringCount; ring++) {
+      const k = arcRingScale(arc, ring);
+      probes.push([cx + rx * k * Math.cos(a), cy - ry * k * Math.sin(a)]);
+    }
+  }
   const stats = arcStats(frame, arc, unit);
+  // A ring says it is under the pointer only where there are several to tell apart.
+  const ringHover = (ring: number) =>
+    ringCount > 1 ? { onPointerEnter: () => onRing(ring), onPointerLeave: () => onRing(null) } : {};
 
   return (
     <g onPointerEnter={onEnter} onPointerLeave={onLeave}>
       <path d={band} fill={BAND_FILL} fillRule="evenodd" />
       <path d={band} fill="none" stroke={edge} strokeWidth={EDGE_STROKE} strokeLinejoin="miter" />
       <path d={ticks} fill="none" stroke="#fff" strokeWidth={HOLE_STROKE} />
-      {rings && <path d={rings} fill="none" stroke="rgba(255,255,255,0.85)" strokeWidth={HOLE_STROKE} />}
+      {rings.map((d, i) => (
+        <path
+          key={`ring${i + 1}`}
+          d={d}
+          fill="none"
+          stroke={innerHovered === i + 1 ? HOVERED : 'rgba(255,255,255,0.85)'}
+          strokeWidth={innerHovered === i + 1 ? EDGE_STROKE + 1 : HOLE_STROKE}
+        />
+      ))}
       <path d={holes} fill={HOLE_FILL} stroke="#fff" strokeWidth={HOLE_STROKE} />
       {/* The arms: from the centre to each end, so the angle the arc spans is seen, not just read. */}
       <path
@@ -410,7 +476,24 @@ export const ArcMarker = ({
         style={{ pointerEvents: 'stroke', cursor: 'move' }}
         onPointerDown={(e) => onGrab(e, 'line')}
         onContextMenu={onMenu}
+        {...ringHover(0)}
       />
+      {/* Each inner ring's own hit stroke, over the fan: the same grab and menu as the body it lies in, and
+          the pointer on it is on that ring. */}
+      {rings.map((d, i) => (
+        <path
+          key={`ringhit${i + 1}`}
+          className="profile-line-hit"
+          d={d}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={RING_HIT_WIDTH}
+          style={{ pointerEvents: 'stroke', cursor: 'move' }}
+          onPointerDown={(e) => onGrab(e, 'line')}
+          onContextMenu={onMenu}
+          {...ringHover(i + 1)}
+        />
+      ))}
 
       <LabelBlock
         x={cx}
@@ -502,6 +585,11 @@ export const ArcMarker = ({
           </g>
         );
       })}
+
+      {/* The dots tracking the T(θ) chart's hover, one a ring: the thermoruler's probe dot. */}
+      {probes.map(([x, y], i) => (
+        <ProbeDot key={`probe${i}`} x={x} y={y} color={color} />
+      ))}
     </g>
   );
 };
@@ -833,13 +921,7 @@ export const PathMarker = ({
       ))}
 
       {/* Probe dot tracking the T(r) chart hover, as on the straight thermoruler. */}
-      {probe && (
-        <g style={{ pointerEvents: 'none' }}>
-          <circle cx={probe.x} cy={probe.y} r={4.5} fill="#fff" stroke="rgba(0,0,0,0.7)" strokeWidth={3.5} />
-          <circle cx={probe.x} cy={probe.y} r={4.5} fill="#fff" stroke={color} strokeWidth={2} />
-          <circle cx={probe.x} cy={probe.y} r={2} fill={color} />
-        </g>
-      )}
+      {probe && <ProbeDot x={probe.x} y={probe.y} color={color} />}
     </g>
   );
 };

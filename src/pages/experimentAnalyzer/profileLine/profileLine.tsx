@@ -214,8 +214,13 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
   const selectFrameItem = useCommonStore((s) => s.selectFrameItem);
   const hoverProfileLine = useCommonStore((s) => s.hoverProfileLine);
   const hoveredId = useCommonStore((s) => s.hoveredProfileLineId);
+  // …and which ring of it, when it is a thermoprotractor's ring that is hovered (here or on a chart).
+  const hoveredRing = useCommonStore((s) => s.hoveredProfileRing);
   // Fractional position hovered in the T(r) chart (shared A→B axis), or null. Drives the probe dot below.
   const hoveredPos = useCommonStore((s) => s.hoveredProfilePos);
+  // …and in the thermoprotractors' charts: T(θ)'s angle from end A, T(ρ)'s ring radius (ArcMarker).
+  const hoveredAngle = useCommonStore((s) => s.hoveredArcAngle);
+  const hoveredRadius = useCommonStore((s) => s.hoveredArcRadius);
   const selectedIds = useCommonStore((s) => s.frameSelection.profileLines);
   const unit = useCommonStore((s) => s.temperatureUnit);
   const drawMode = useCommonStore((s) => s.profileLineDrawMode);
@@ -486,7 +491,15 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
               );
             }
             return arc ? (
-              <ArcMarker key={line.id} arc={arc} {...marker} />
+              <ArcMarker
+                key={line.id}
+                arc={arc}
+                {...marker}
+                hoveredRing={hovered ? hoveredRing : null}
+                onRing={(ring) => hoverProfileLine(line.id, ring)}
+                probeAngle={hoveredAngle}
+                probeRadius={hoveredRadius}
+              />
             ) : (
               <FlowMarker key={line.id} flow={flow!} {...marker} />
             );

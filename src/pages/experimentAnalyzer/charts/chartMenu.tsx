@@ -8,6 +8,7 @@ import {
   CloseOutlined,
   CompressOutlined,
   ExpandOutlined,
+  EyeOutlined,
   FunctionOutlined,
   MenuOutlined,
   RiseOutlined,
@@ -53,6 +54,13 @@ export interface ChartControls {
   onVerticalGrid: (v: boolean) => void;
 }
 
+/** Which sensors the T(t) chart plots, as its Show menu ticks them (Props.sensors). */
+export interface ChartSensors {
+  thermometers: boolean;
+  rulers: boolean;
+  protractors: boolean;
+}
+
 /** The T(t) chart's reference thermometer, as its corner menu shows it (Props.reference). */
 export interface ChartReference {
   id: string | null;
@@ -85,6 +93,13 @@ interface Props {
   reference?: ChartReference;
   onReference?: (id: string | null) => void;
   onReferenceZero?: (v: boolean) => void;
+  // Which sensors the chart plots — line chart only: the thermometers' readings, the mean along each
+  // thermoruler, the mean along each ring of a thermoprotractor (LineChartSettings.thermometers / .rulers /
+  // .protractors). A tick each, so any of them, all or none. A corner button with a menu of its own (Show), like the reference's
+  // and for its reason: it changes what the chart plots, which the ☰'s display options don't (user,
+  // 2026-12-07 — it was a section of the ☰ for a few hours). Omit both to hide the button.
+  sensors?: ChartSensors;
+  onSensors?: (v: Partial<ChartSensors>) => void;
   // Traces toggle — scatter and profile charts: every sampled frame's points / curves, faint, behind the
   // current frame's (the app's playback Traces). A corner button, not a menu checkbox (user, 2026-11-04).
   // Omit both to hide the button.
@@ -188,6 +203,35 @@ const ReferencePanel = ({
 );
 
 /**
+ * The T(t) chart's Show menu, under its own corner button: a tick for the thermometers, one for the
+ * thermorulers and one for the thermoprotractors (the two were one tick at first; user, 2026-12-07:
+ * "直尺和量角器也分开"). It swallows its clicks, so it stays open while they are tried against the chart —
+ * and it is there with nothing ticked, which is how they are ticked again.
+ */
+const SensorsPanel = ({
+  sensors,
+  onSensors,
+}: {
+  sensors: ChartSensors;
+  onSensors: (v: Partial<ChartSensors>) => void;
+}) => (
+  <div className="chart-menu-panel" onClick={(e) => e.stopPropagation()}>
+    <span className="chart-menu-label" style={{ fontWeight: 600 }}>
+      Show
+    </span>
+    <Checkbox checked={sensors.thermometers} onChange={(e) => onSensors({ thermometers: e.target.checked })}>
+      Thermometers
+    </Checkbox>
+    <Checkbox checked={sensors.rulers} onChange={(e) => onSensors({ rulers: e.target.checked })}>
+      <span title="The mean along each thermoruler">Thermorulers</span>
+    </Checkbox>
+    <Checkbox checked={sensors.protractors} onChange={(e) => onSensors({ protractors: e.target.checked })}>
+      <span title="The mean along each ring of each thermoprotractor">Thermoprotractors</span>
+    </Checkbox>
+  </div>
+);
+
+/**
  * Min / max inputs for a chart's X range. Each box always shows the range actually drawn (the stored value,
  * or what AUTO resolves to). Clicking a box's up/down arrows applies at once; typed text is held locally and
  * applied on Enter / blur, so a half-typed value ("-", "1" on the way to "15") never reaches the chart.
@@ -266,7 +310,7 @@ const RangeControl = ({
 };
 
 /**
- * Per-chart controls, pinned top-right: the tools (traces / gradient / the ΔT reference menu / fit), a
+ * Per-chart controls, pinned top-right: the tools (traces / gradient / the Show menu / the ΔT reference menu / fit), a
  * hamburger menu offering Save as CSV / Save as Image and, when `controls` are supplied, telelab-style
  * line/symbol/grid display options, maximize / restore, the move to / from the player (next to the ✕ —
  * user, 2026-11-12) — and the ✕ that turns the chart off, always last, in the corner. The row shows only while the pointer is over the chart (App.css
@@ -288,6 +332,8 @@ const ChartMenu = ({
   reference,
   onReference,
   onReferenceZero,
+  sensors,
+  onSensors,
   overlay,
   onClose,
 }: Props) => {
@@ -301,6 +347,9 @@ const ChartMenu = ({
   const hasReference = !!(reference && onReference && (reference.options.length > 1 || reference.id !== null));
   const [referenceOpen, setReferenceOpen] = useState(false);
   const referenceLabel = reference?.options.find((o) => o.id === reference.id)?.label;
+  // The Show menu, held open the same way.
+  const hasSensors = !!(sensors && onSensors);
+  const [sensorsOpen, setSensorsOpen] = useState(false);
   const isMobile = useIsMobile();
   // The move button's arrow points where the chart goes: onto the player, left of the workspace — or
   // back to the workspace, right of the player. (Up / down on a phone, where the two are stacked.)
@@ -405,7 +454,11 @@ const ChartMenu = ({
     // buttons no longer cover the top of the chart. A flex row, so every chip hangs from its top edge.
     <div
       data-html2canvas-ignore
-      className={(menuOpen && hasMenu) || (referenceOpen && hasReference) ? 'chart-corner is-open' : 'chart-corner'}
+      className={
+        (menuOpen && hasMenu) || (referenceOpen && hasReference) || (sensorsOpen && hasSensors)
+          ? 'chart-corner is-open'
+          : 'chart-corner'
+      }
       style={{ position: 'absolute', right: CHART_MARGIN.right, top: 2, zIndex: 1, display: 'flex', gap: 4 }}
     >
       {onToggleTraces && (
@@ -423,6 +476,19 @@ const ChartMenu = ({
           style={gradientActive ? ACTIVE_ICON_STYLE : ICON_STYLE}
           onClick={onToggleGradient}
         />
+      )}
+      {/* The Show menu: which sensors the chart plots. First of the chart's own tools, the others working
+          on what it lets through. */}
+      {hasSensors && sensors && onSensors && (
+        <Dropdown
+          trigger={['click']}
+          placement="bottomRight"
+          popupRender={() => <SensorsPanel sensors={sensors} onSensors={onSensors} />}
+          open={sensorsOpen}
+          onOpenChange={setSensorsOpen}
+        >
+          <EyeOutlined title="Show — which sensors this chart plots" style={ICON_STYLE} />
+        </Dropdown>
       )}
       {/* The reference menu. Its ΔT glyph is drawn inline like the Traces one (no Ant icon reads as
           "difference"), and is lit while a reference is on, as a tool that is armed. */}
