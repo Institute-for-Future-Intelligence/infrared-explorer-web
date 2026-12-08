@@ -1135,16 +1135,18 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     // switch must cache under the mode it belongs to, not the new one.
     const mode = viewModeRef.current;
     const epoch = pictureEpochRef.current;
-    // Where the frame's visible picture stands as its Blended picture is made (the panel's Align moves it).
-    const madeAt = mode === 'blended' ? shiftSig(index) : '';
-    const stale = () => epoch !== pictureEpochRef.current || (mode === 'blended' && madeAt !== shiftSig(index));
+    // Not the place of a picture made for what the cache held before (the Process panel's remake starts
+    // over the cache, and says so by the epoch). NOT "the Align sliders have moved since": a drag moves
+    // them faster than a Blended frame is made, and every picture the drag made was dropped as it landed —
+    // the frame stood still until the slider did (user, 2026-12-07). The remake puts each one up, as it
+    // does for the other sliders, and the next it makes is of where the slider is then.
+    const stale = () => epoch !== pictureEpochRef.current;
     const fetched = await fetchMade(index, mode);
     let blob = fetched.blob;
     const made = fetched.made;
     // The frame's picture goes into the cache and up. (`puts`: a picture put after another replaces it,
     // whichever is read first. `stale`: what the cache holds may have changed while this one was being
-    // made — the Process panel's settings, or where its Align has the visible picture — and then it is
-    // not this one's place.)
+    // made — the Process panel started its frame over — and then it is not this one's place.)
     // Resolves once the picture is up (or was not this one's to put): the Process panel's remake waits for
     // that before it starts the next, or a drag would drop every picture it made on the way.
     let puts = 0;
@@ -1343,12 +1345,14 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // Every Blended picture made before is of another place, and the one on screen is made again as the
   // panel's settings are (remakeShown). No other view changes: the Visible view is not moved.
   // `slot`: 0 for a recording — all of its frames move as one — or the photo of a set the panel is on.
+  // (The cache is started over by the remake, which bumps the epoch: a Blended frame still being made
+  // for the old place — a preload — is dropped as it lands, and the one the remake has in hand goes up.)
   const moveShift = (slot: number, next: VisibleShift) => {
     if (!workingRef.current) return;
     shiftDraftsRef.current = { ...shiftDraftsRef.current, [slot]: { x: next.x, y: next.y } };
     setShiftDraftTick((v) => v + 1);
-    cacheImageRef.current.blended = [];
     if (viewModeRef.current === 'blended') remakeShown();
+    else cacheImageRef.current.blended = [];
   };
   // The sliders are always on the panel; they can be MOVED on the Blended view only (user's call,
   // 2026-12-07 — the app moves them on Visible too), and only where Blended can be made here with the
