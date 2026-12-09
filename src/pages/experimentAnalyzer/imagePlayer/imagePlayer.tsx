@@ -7,6 +7,8 @@ import { firebaseStorage } from '../../../services/firebase';
 import ControlBar from './controlBar';
 import PhotoStrip from './photoStrip';
 import { ScrubThumbs, scrubThumbOf } from './scrubThumbnails';
+import SaveVideoDialog from './saveVideoDialog';
+import type { VideoSize } from './saveVideoDialog';
 import { throttle } from 'lodash';
 import {
   Experiment,
@@ -84,11 +86,19 @@ import { useAnalyzerHistory } from '../useAnalyzerHistory';
 import { usePlayheadMemory } from '../usePlayheadMemory';
 import { useTemperatureUnitMemory } from '../useTemperatureUnitMemory';
 import {
+  captureElementCanvas,
   captureElementImage,
   captureElementThumbnail,
   exportElementToPNG,
   timestampedName,
 } from '../../../utils/exporters';
+import {
+  VIDEO_KEEP_MAX_BYTES,
+  exportVideo,
+  videoBytesAbout,
+  videoBytesCeiling,
+  videoCaptureScale,
+} from '../../../utils/videoExport';
 import { setExperimentThumbnail } from '../setThumbnail';
 import { detectPaletteFromImageSource } from '../../../utils/paletteDetect';
 import { normalizePaletteName } from '../../../utils/palette';
@@ -158,6 +168,10 @@ const VIEW_MODE_CYCLE: ViewMode[] = ['ir', 'visible', 'blended'];
 // frame really is still coming, and the alternative is a capture with no overlays on it.
 const CAPTURE_WAIT_MS = 3000;
 const CAPTURE_POLL_MS = 60;
+// A video with the overlays drawn in: how long a frame is waited for to come up on the player before the
+// frame in front of it is written again, and how often it is looked for.
+const VIDEO_CAPTURE_WAIT_MS = 8000;
+const VIDEO_CAPTURE_POLL_MS = 15;
 
 // Playback-speed multipliers the control-bar button cycles through.
 const PLAYBACK_SPEEDS = [0.5, 1, 2, 4];
@@ -1340,8 +1354,12 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // is the frame as the player would show it — the view that is on, the scale lock, the view's Process
   // settings, the way up — made small, and never one of the player's own cached pictures: those are the
   // playhead's, and a camera-timed take keeps only the last few of them.
-  const makeScrubThumb = async (index: number) => {
-    const mode = viewModeRef.current;
+  const makeScrubThumb = async (index: number) =>
+    scrubThumbOf(await makeShownPicture(index, viewModeRef.current), frameRotationRef.current);
+  // Frame `index`'s picture in `mode` as the player would show it — the palette pick, the scale lock, the
+  // view's Process settings — at its full size and in the stored frame (not yet stood upright). Made for
+  // the asking and cached nowhere: the scrub pictures above, and the frames of a video (below).
+  const makeShownPicture = async (index: number, mode: ViewMode): Promise<Blob> => {
     let picture: FramePicture;
     let made = mode;
     try {
@@ -1354,8 +1372,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     }
     const asMade = picture.blob;
     const adjust = adjustOf(index, made);
-    const blob = adjust ? await adjustedFrameBlob(asMade, adjust).catch(() => asMade) : asMade;
-    return scrubThumbOf(blob, frameRotationRef.current);
+    return adjust ? await adjustedFrameBlob(asMade, adjust).catch(() => asMade) : asMade;
   };
   const makeScrubThumbRef = useRef(makeScrubThumb);
   makeScrubThumbRef.current = makeScrubThumb;
@@ -1363,6 +1380,179 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   if (!scrubThumbsRef.current) scrubThumbsRef.current = new ScrubThumbs((frame) => makeScrubThumbRef.current(frame));
   const scrubThumbs = scrubThumbsRef.current;
   useEffect(() => () => scrubThumbs.dispose(), [scrubThumbs]);
+
+  // EXPORT VIDEO (the title row's ⋮ menu, which asks through the store; saveVideoDialog.tsx asks which
+  // views, utils/videoExport writes the file): the recording as it plays here — the clip's frames in their
+  // order, each held as long as the player holds it at 1× (a fifth of a second on a grid take, a time-lapse
+  // included; its own span on a camera-timed take) — in one view, every frame made as the player would
+  // show it (makeShownPicture) and stood upright. By default the picture alone, as in the app: no sensors,
+  // notes, scale bar or charts; with the overlays, see further down.
+  const [saveVideoOpen, setSaveVideoOpen] = useState(false);
+  // Each request is taken once, and the one in the store at mount counts as taken (another recording's).
+  const saveVideoRequest = useCommonStore((state) => state.saveVideoRequest);
+  const takenSaveVideoNonce = useRef(useCommonStore.getState().saveVideoRequest?.nonce ?? 0);
+  useEffect(() => {
+    if (!saveVideoRequest || saveVideoRequest.nonce <= takenSaveVideoNonce.current) return;
+    takenSaveVideoNonce.current = saveVideoRequest.nonce;
+    if (!recordingId || isPhotoSet) return;
+    if (isPlayingRef.current) stop();
+    setSaveVideoOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveVideoRequest]);
+  const videoTimeOf = (index: number) => (cameraTimed ? clockRef.current.timeOf(index) : index / FPS);
+  // The video last made of each view is kept while the recording is open, with everything its pictures
+  // came of (`videoSig`): exporting the same view again with nothing changed hands the same file back at
+  // once instead of making it a second time. Anything that changes the pictures — another palette, the
+  // scale lock or its ends, the view's Process settings, Align, the way up, the clip — changes the
+  // signature, and the video is made again. (A recording's frames all share these; a photo set's would
+  // not, and a set is not exported.)
+  const madeVideosRef = useRef<Partial<Record<ViewMode, { sig: string; blob: Blob }>>>({});
+  const videoSig = (mode: ViewMode): string =>
+    JSON.stringify([
+      recordingId,
+      mode,
+      frameRotationRef.current,
+      lastFrameIndex,
+      segments ?? null,
+      paintSig(paintOf(0)),
+      adjustOf(0, mode),
+      // (A frame with no picture in this view is shown in infrared.)
+      mode === 'ir' ? null : adjustOf(0, 'ir'),
+      mode === 'blended' ? shiftSig(0) : '',
+    ]);
+  // What the dialog shows beside a view's tick: the size of the video held from an earlier export of the
+  // same thing; else what it is likely to weigh, told from the videos held of the other views (each came
+  // out at some part of its ceiling: videoBytesAbout); else, with none made yet, the most one is expected
+  // to weigh — from the size of the view's first picture, or with the overlays from the size the player
+  // box is captured at (always the ceiling: no video with the overlays is held to go by).
+  const videoCeilingsRef = useRef<Partial<Record<ViewMode, { sig: string; bytes: number }>>>({});
+  const videoCeilingOf = async (mode: ViewMode): Promise<number> => {
+    const sig = videoSig(mode);
+    const had = videoCeilingsRef.current[mode];
+    if (had?.sig === sig) return had.bytes;
+    const frames = lastFrameIndex + 1;
+    const bitmap = await createImageBitmap(await makeShownPicture(0, mode));
+    const { width, height } = bitmap;
+    bitmap.close();
+    const bytes = videoBytesCeiling(width, height, frameRotationRef.current, frames, videoTimeOf(frames));
+    videoCeilingsRef.current[mode] = { sig, bytes };
+    return bytes;
+  };
+  const videoSizeOfView = async (mode: ViewMode, overlays: boolean): Promise<VideoSize> => {
+    const frames = lastFrameIndex + 1;
+    if (overlays) {
+      const el = imageWrapperRef.current;
+      if (!el) throw new Error('The player is not on screen.');
+      const scale = videoCaptureScale(el.clientWidth, el.clientHeight);
+      return {
+        bytes: videoBytesCeiling(el.clientWidth * scale, el.clientHeight * scale, 0, frames, videoTimeOf(frames)),
+        kind: 'ceiling',
+      };
+    }
+    const kept = madeVideosRef.current[mode];
+    if (kept?.sig === videoSig(mode)) return { bytes: kept.blob.size, kind: 'made' };
+    const ceiling = await videoCeilingOf(mode);
+    const others = await Promise.all(
+      (['blended', 'ir', 'visible'] as ViewMode[]).map(async (other) => {
+        const held = madeVideosRef.current[other];
+        if (other === mode || !held || held.sig !== videoSig(other)) return null;
+        // (One whose first picture cannot be had again is not gone by.)
+        const itsCeiling = await videoCeilingOf(other).catch(() => 0);
+        return { bytes: held.blob.size, ceiling: itsCeiling };
+      }),
+    );
+    const about = videoBytesAbout(
+      ceiling,
+      others.filter((video): video is { bytes: number; ceiling: number } => !!video),
+    );
+    return about != null ? { bytes: about, kind: 'about' } : { bytes: ceiling, kind: 'ceiling' };
+  };
+
+  // WITH THE OVERLAYS (the dialog's option; the app has none for a video): every frame is the player box
+  // as its screenshot saves it — the picture with the thermometers and their readings, the lines, the
+  // notes, the isotherms, the scale bar and the charts laid over the player, whatever is showing. Nothing
+  // draws those but the player itself, so the player steps through the recording in that view, one frame
+  // at a time, and each is captured once it is up (the picture, then the readings and what is drawn from
+  // the frame's temperatures). Far slower than the clean video for it — a capture is a redraw of the box —
+  // and its picture is the size of the box on screen, not of the stored frames. The view and the playhead
+  // go back to where they were when it ends. The 3D surface, up in place, is left out: it has its own clock.
+  const shownSrcRef = useRef<ImageSrc>(undefined);
+  shownSrcRef.current = currFrameImg;
+  const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const showForCapture = async (index: number, mode: ViewMode) => {
+    // (A frame whose temperatures cannot be fetched is captured with the readings it has.)
+    await updateFrame(index).catch(() => {});
+    const up = () => {
+      const src = cacheImageRef.current[mode][index];
+      return viewModeRef.current === mode && imgFrameIdxRef.current === index && !!src && shownSrcRef.current === src;
+    };
+    for (let waited = 0; !up(); waited += VIDEO_CAPTURE_POLL_MS) {
+      if (waited >= VIDEO_CAPTURE_WAIT_MS) throw new Error('The frame did not come up.');
+      await later(VIDEO_CAPTURE_POLL_MS);
+    }
+    // The readings and the overlays follow the picture by a render: two turns of the event loop.
+    await later(0);
+    await later(0);
+  };
+  const exportViewWithOverlays = async (
+    mode: ViewMode,
+    options: { onProgress: (done: number, total: number) => void; signal: AbortSignal },
+  ): Promise<Blob> => {
+    const el = imageWrapperRef.current;
+    if (!el) throw new Error('The player is not on screen.');
+    const before = { mode: viewModeRef.current, index: wantedFrameIdxRef.current };
+    if (isPlayingRef.current) stop();
+    // The view, for the length of the export only: not changeViewMode, which keeps it on the experiment.
+    const showView = (view: ViewMode) => {
+      viewModeRef.current = view;
+      setViewMode(view);
+    };
+    const scale = videoCaptureScale(el.clientWidth, el.clientHeight);
+    try {
+      if (mode !== before.mode) showView(mode);
+      return await exportVideo({
+        frameCount: lastFrameIndex + 1,
+        timeOf: videoTimeOf,
+        makeFrame: async (index) => {
+          await showForCapture(index, mode);
+          // (The frames ahead are fetched while this one is drawn.)
+          preloadFrame(placeOfFrame(index) + 1, 3);
+          return captureElementCanvas(el, { scale, ignoreSelector: SURFACE3D_INLINE_SELECTOR });
+        },
+        // The box is upright already, and only one frame can be up at a time.
+        rotation: 0,
+        ahead: 1,
+        ...options,
+      });
+    } finally {
+      if (viewModeRef.current !== before.mode) showView(before.mode);
+      void updateFrame(before.index).catch(() => {});
+    }
+  };
+  const exportView = async (
+    mode: ViewMode,
+    options: { overlays: boolean; onProgress: (done: number, total: number) => void; signal: AbortSignal },
+  ): Promise<Blob> => {
+    if (options.overlays) return exportViewWithOverlays(mode, options);
+    const sig = videoSig(mode);
+    const kept = madeVideosRef.current[mode];
+    if (kept?.sig === sig) {
+      options.onProgress(lastFrameIndex + 1, lastFrameIndex + 1);
+      return kept.blob;
+    }
+    delete madeVideosRef.current[mode];
+    const blob = await exportVideo({
+      frameCount: lastFrameIndex + 1,
+      timeOf: videoTimeOf,
+      makeFrame: (index) => makeShownPicture(index, mode),
+      rotation: frameRotationRef.current,
+      onProgress: options.onProgress,
+      signal: options.signal,
+    });
+    // Kept only if nothing it came of changed while it was being made.
+    if (blob.size <= VIDEO_KEEP_MAX_BYTES && videoSig(mode) === sig) madeVideosRef.current[mode] = { sig, blob };
+    return blob;
+  };
 
   // `start` is a PLACE (see frameAtPlace): a recording's next frames in time, a set's next photos in its
   // order — so callers pass placeOfFrame(shown) + 1.
@@ -3008,6 +3198,19 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
         onTogglePlay={handleClickPlayButton}
         onSwap={() => setSurface3DView('modal')}
       />
+
+      {saveVideoOpen && (
+        <SaveVideoDialog
+          views={viewModesAvailable ? ['blended', 'ir', 'visible'] : ['ir']}
+          shown={viewModesAvailable ? viewMode : 'ir'}
+          title={experiment.displayName}
+          frameCount={lastFrameIndex + 1}
+          seconds={videoTimeOf(lastFrameIndex + 1)}
+          exportView={exportView}
+          sizeOf={videoSizeOfView}
+          onClose={() => setSaveVideoOpen(false)}
+        />
+      )}
 
       <Modal
         title="Save as"

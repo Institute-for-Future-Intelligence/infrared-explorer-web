@@ -618,6 +618,11 @@ interface CommonStoreState {
   openSaveCopyRequest: { nonce: number } | null;
   requestOpenSaveCopy: () => void;
 
+  // Header -> player: the ⋮ menu's "Export video…" opens the player's Export video dialog (the player
+  // makes the pictures a video is written from, so the dialog is its own). Each nonce is one request.
+  saveVideoRequest: { nonce: number } | null;
+  requestSaveVideo: () => void;
+
   // Which panel the analyzer's right-hand workspace shows. 'info' (description + facts) is the default;
   // 'charts' is co-visible with the player for the live probe/playback coupling; Ask AI and AI Report
   // are the wide-panel homes for the staff tools. Not persisted — resets to 'info' on entering an
@@ -1197,6 +1202,12 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         state.openAnalysisTabRequest = { nonce: (state.openAnalysisTabRequest?.nonce ?? 0) + 1 };
       });
     },
+    saveVideoRequest: null,
+    requestSaveVideo() {
+      immerSet((state) => {
+        state.saveVideoRequest = { nonce: (state.saveVideoRequest?.nonce ?? 0) + 1 };
+      });
+    },
     openSaveCopyRequest: null,
     requestOpenSaveCopy() {
       immerSet((state) => {
@@ -1594,6 +1605,7 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         state.snapshotMomentRequest = null;
         state.openAnalysisTabRequest = null;
         state.openSaveCopyRequest = null;
+        state.saveVideoRequest = null;
         state.workspaceMode = 'info';
         state.maximizedChart = null;
         state.maximizedPlayerChart = null;

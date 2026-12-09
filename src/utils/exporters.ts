@@ -41,11 +41,19 @@ export function downloadDataURL(filename: string, dataURL: string) {
   triggerDownload(dataURL, filename);
 }
 
+/** Download what is at `url` (an object URL the caller keeps, and revokes when it is done with it) as a file. */
+export function downloadURL(filename: string, url: string) {
+  triggerDownload(url, filename);
+}
+
 /** How a capture is produced: shared by the PNG downloads and the data-URL capture below. */
 interface CaptureOptions {
   /** Longest edge of the produced bitmap, in CSS pixels. Omitted = html2canvas's own default, which
    *  rasterizes at devicePixelRatio (what a downloaded screenshot wants on a HiDPI screen). */
   maxEdge?: number;
+  /** The raster scale itself (bitmap px per CSS px), whatever the screen's: a video's frames must all be
+   *  one size. Wins over `maxEdge`. */
+  scale?: number;
   /** Data URL swapped in for a cross-origin <video> inside the element (see captureElementImage). */
   replaceVideoWith?: string;
   /** Canvas background painted under the element. null = transparent (the PNG download's behaviour). */
@@ -65,13 +73,18 @@ interface CaptureOptions {
  * sized to the frame aspect, so there is no letterboxing to correct).
  */
 async function renderElementToCanvas(element: HTMLElement, options: CaptureOptions = {}): Promise<HTMLCanvasElement> {
-  const { maxEdge, replaceVideoWith, background = null, ignoreSelector } = options;
+  const { maxEdge, scale, replaceVideoWith, background = null, ignoreSelector } = options;
   const longEdge = Math.max(element.clientWidth || element.offsetWidth, element.clientHeight || element.offsetHeight);
   // Pin the raster scale only when a cap was asked for, and never above 1 — upscaling is bytes without
   // information. With no cap the key is left OUT entirely, which is what keeps html2canvas's
   // devicePixelRatio default (its options are assigned over the defaults, so an explicit
   // `scale: undefined` would blank it and give a NaN-sized canvas) — a download wants those retina pixels.
-  const scaled = maxEdge === undefined ? {} : { scale: Math.min(1, maxEdge / longEdge) };
+  const scaled =
+    scale !== undefined && scale > 0
+      ? { scale }
+      : maxEdge === undefined
+        ? {}
+        : { scale: Math.min(1, maxEdge / longEdge) };
   // The flat SVGs this capture will clone (the ones not left out), in document order — the order the
   // clone lists them in, which is how onclone pairs each clone with its original.
   const flatSvgs = [...element.querySelectorAll(FLAT_SVG)].filter(
@@ -117,6 +130,21 @@ async function renderElementToCanvas(element: HTMLElement, options: CaptureOptio
  */
 const FLAT_SVG_ATTR = 'data-capture-flat';
 const FLAT_SVG = `svg[${FLAT_SVG_ATTR}]`;
+
+/**
+ * An element as a canvas at `scale` bitmap px per CSS px, on `background` — one frame of a video with the
+ * overlays drawn in (the player box as its screenshot saves it). `ignoreSelector` as in the captures below.
+ */
+export function captureElementCanvas(
+  element: HTMLElement,
+  options: { scale: number; background?: string; ignoreSelector?: string },
+): Promise<HTMLCanvasElement> {
+  return renderElementToCanvas(element, {
+    scale: options.scale,
+    background: options.background ?? '#000',
+    ignoreSelector: options.ignoreSelector,
+  });
+}
 
 /**
  * Rasterize a DOM element (image + thermometer/annotation/isotherm overlays, or a chart) to a PNG

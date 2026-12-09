@@ -1,7 +1,7 @@
 import { Dropdown, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
-import { Experiment } from '../../../types';
+import { Experiment, ExperimentType } from '../../../types';
 import useCommonStore from '../../../stores/common';
 import { isStaff } from '../../../utils/staff';
 import { buildFeatureMenuItem, changeFeatured } from '../../../components/featureControl';
@@ -28,6 +28,9 @@ interface Props {
  *   Save as…      — everyone, signed out too: a private copy under a new name (useSaveToMyExperiments).
  *                   It was a button of its own in the row; a viewer's menu is this row alone, as on
  *                   someone else's experiment.
+ *   Export video… — everyone, on a recording (not a photo set, not a showcase clip): the recording as
+ *                   an .mp4 of each view ticked — the app's Save as ▸ Video. The dialog is the player's
+ *                   (imagePlayer/saveVideoDialog.tsx), asked for through the store.
  *   Share…        — the owner; the Share panel, as the tier button to the left of the ⋮ opens.
  *   Admin ›       — staff, on their own recording: the homepage-showcase toggle (buildFeatureMenuItem,
  *                   the one item the card menus use too; mirrors the Firestore rules).
@@ -46,6 +49,11 @@ const AnalyzerSettingsMenu = ({ experiment, onRename, onShare }: Props) => {
   const isOwner = !!user && user.id === experiment.ownerId;
   const { id, visibility, featured } = experiment;
   const showHomepage = isOwner && isStaff(user);
+  // Frames under recordings/<recordingId>/ that play as a film: what a video can be written from.
+  const canSaveVideo =
+    !!experiment.recordingId &&
+    experiment.sourceType !== ExperimentType.Video &&
+    experiment.sourceType !== ExperimentType.Photos;
 
   const setHomepage = async (next: boolean) => {
     const res = await changeFeatured(id, next, visibility);
@@ -96,6 +104,16 @@ const AnalyzerSettingsMenu = ({ experiment, onRename, onShare }: Props) => {
       ? [{ key: 'rename', icon: MENU_ICONS.rename, label: 'Rename', onClick: () => onRename() }]
       : []),
     { key: 'saveAs', icon: MENU_ICONS.saveAs, label: SAVE_AS_LABEL, onClick: () => saveAs.open() },
+    ...(canSaveVideo
+      ? [
+          {
+            key: 'saveVideo',
+            icon: MENU_ICONS.saveVideo,
+            label: 'Export video…',
+            onClick: () => useCommonStore.getState().requestSaveVideo(),
+          },
+        ]
+      : []),
     ...(isOwner && onShare
       ? [{ key: 'share', icon: MENU_ICONS.share, label: 'Share…', onClick: () => onShare() }]
       : []),
