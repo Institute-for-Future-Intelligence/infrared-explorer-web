@@ -125,6 +125,12 @@ export interface ChartSettings {
   // Which render of each frame the player shows — infrared / visible / blended (the toolbar's view
   // button; app-captured recordings only). Absent = infrared.
   viewMode?: ViewMode;
+  // The colour scale's lock (the padlock on the scale bar; utils/scaleLock.ts): the range, in °C, every
+  // frame's Infrared picture — and the infrared half of a Blended picture made here — is painted over
+  // from its temperatures, instead of each frame's own coldest to warmest. The shape the capture app
+  // keeps in a capture's workspace.json. null / absent = unlocked. Never undefined once written —
+  // chartSettings is persisted whole.
+  scaleLock?: { min: number; max: number } | null;
 }
 
 /**

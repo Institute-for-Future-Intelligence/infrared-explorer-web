@@ -89,6 +89,8 @@ import {
 } from '../../../utils/exporters';
 import { setExperimentThumbnail } from '../setThumbnail';
 import { detectPaletteFromImageSource } from '../../../utils/paletteDetect';
+import { normalizePaletteName } from '../../../utils/palette';
+import { ScaleRange, pinnedScale, scaleLockOf, scaleSig } from '../../../utils/scaleLock';
 import { useLongPressContextMenu } from '../../../hooks/useLongPressContextMenu';
 import { playerRegistry, PlayerController } from '../../../components/aiChat/playerRegistry';
 import { blendedFrameBlob } from '../../../utils/blendedFrame';
@@ -108,6 +110,22 @@ import { autoFor, effectPreviews } from '../../../pictureAdjust/panelPictures';
 import ProcessPanel from '../../../pictureAdjust/processPanel';
 
 type ImageSrc = string | undefined;
+
+/**
+ * A frame's picture and the scale lock it was painted over (utils/scaleLock.ts): `lock` is the range
+ * where the picture was painted from the frame's temperatures over the locked scale, null where it is
+ * the picture as recorded — the lock open, or a picture it does not reach (the visible frame, the
+ * camera's own Blended).
+ */
+interface FramePicture {
+  blob: Blob;
+  lock: ScaleRange | null;
+}
+/** What a cached picture knows of the lock: what it was painted over, and the lock asked of it (a key) when it was made. */
+interface PictureLock {
+  applied: ScaleRange | null;
+  wanted: string;
+}
 
 // Storage file for each ViewMode render: data_N.png is the classic palette render
 // (every recording has it); app-captured recordings additionally upload vis_N.jpg
@@ -399,6 +417,10 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     visible: [],
     blended: [],
   });
+  // What each cached picture knows of the scale lock (PictureLock), written with the picture; and the
+  // same of the picture on screen, which is what the scale bar and its padlock answer to.
+  const cacheLockRef = useRef<Record<ViewMode, (PictureLock | undefined)[]>>({ ir: [], visible: [], blended: [] });
+  const shownLockRef = useRef<PictureLock | null>(null);
   // Current view mode. The state drives the toggle UI; the ref is what the
   // fetch/play closures read (they outlive renders — same pattern as
   // currFrameIdxRef), so switching mid-playback takes effect on the next tick. It opens on the view saved
@@ -580,8 +602,39 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // Session-only (the player remounts per experiment); the resolved key feeds ScaleBar so its ramp
   // matches the baked image instead of the approximate fallback.
   const [detectedPalette, setDetectedPalette] = useState<string | null>(null);
+  const detectedPaletteRef = useRef(detectedPalette);
+  detectedPaletteRef.current = detectedPalette;
   const paletteDetectDoneRef = useRef(false);
   const paletteDetectingRef = useRef(false);
+
+  // THE SCALE LOCK (utils/scaleLock.ts; the capture app's padlock on its scale strip). Open, every frame
+  // is coloured over its own range. Closed, the range is the viewer's and holds for the whole recording:
+  // the Infrared picture, and the infrared half of a Blended picture that is made here, are painted from
+  // each frame's temperatures over it, through the palette the frame was recorded in (fetchPicture) — one
+  // range for the two views. The visible frame and the camera's own Blended picture (mix_N.jpg: a
+  // recording from before 2026-10-08, a photo that kept no visible picture) are renders no temperature
+  // grid reproduces: on those the lock is kept but not in force — the bar shows each frame's own numbers,
+  // never a legend for colours that do not follow it, and the padlock is dimmed and says why.
+  // It is the experiment's (chartSettings.scaleLock): the owner's is saved with the rest of the view and
+  // is there for everyone who opens it; a visitor's lasts the visit. Read through a ref by the loaders,
+  // which outlive renders.
+  const savedScaleLock = experiment.chartSettings?.scaleLock;
+  const scaleLock = useMemo(() => scaleLockOf(savedScaleLock), [savedScaleLock]);
+  const scaleLockRef = useRef(scaleLock);
+  scaleLockRef.current = scaleLock;
+  // The palette a frame is painted through under the lock: the one its picture was made in — a photo's
+  // own in a mixed set, the experiment's, or (a legacy upload that names none) the one read off its
+  // pictures. A camera-timed take is painted here anyway, through the painter's fallback where its
+  // document names none. Null: not known (yet), and the frame is not repainted — in another palette it
+  // would be another picture.
+  const lockPaletteOf = (index: number): string | null =>
+    normalizePaletteName(isPhotoSet ? experiment.photoPalettes?.[index] : null) ??
+    normalizePaletteName(experiment.palette) ??
+    (cameraTimed ? FALLBACK_PAINT_PALETTE : detectedPaletteRef.current);
+  // The lock as frame `index` is painted: null while it is open, and for a frame that cannot be painted
+  // from its temperatures (a picture-only photo, a palette not known).
+  const lockOf = (index: number): ScaleRange | null =>
+    scaleLockRef.current && hasThermal(index) && lockPaletteOf(index) ? scaleLockRef.current : null;
 
   // Hand the AI the frame the way the student sees it. A Q&A moment carries a capture of the player box —
   // the frame PLUS the probe markers, annotation callouts and transect lines drawn over it — so the model
@@ -979,9 +1032,9 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // made for the old state is dropped when it lands.
   const pictureEpochRef = useRef(0);
   // The cached Infrared picture of a frame AS MADE — what the Blended synthesis and the palette detection
-  // read. Not the cache's entry while that is a processed picture.
+  // read. Not the cache's entry while that is a processed picture, or one painted over the scale lock.
   const madeInfraredCached = (index: number): ImageSrc =>
-    adjustOf(index, 'ir') ? undefined : cacheImageRef.current.ir[index];
+    adjustOf(index, 'ir') || cacheLockRef.current.ir[index]?.applied ? undefined : cacheImageRef.current.ir[index];
 
   // Whether this recording's upload carries mix_N.jpg: null until the first Blended frame is asked for,
   // then what Storage said. A recording made with the app since 2026-10-08 has none, and after the one
@@ -995,22 +1048,25 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // recipe (utils/thermalPaint). Waits for the frame index, so the first frames are not painted over
   // another range than the rest.
   // Asks for one frame while it is being painted (the preloader and the playhead) share the one painting.
-  const pendingPaintRef = useRef<Map<number, Promise<Blob>>>(new Map());
-  const paintInfrared = (index: number): Promise<Blob> => {
-    const pending = pendingPaintRef.current.get(index);
+  // Under the scale lock (`lock`) ANY recording's frame is painted this way, one that has a data_N.png
+  // too: over the locked range, through the palette its picture was made in (lockPaletteOf).
+  const pendingPaintRef = useRef<Map<string, Promise<Blob>>>(new Map());
+  const paintInfrared = (index: number, lock: ScaleRange | null = null): Promise<Blob> => {
+    const key = `${index}:${scaleSig(lock)}`;
+    const pending = pendingPaintRef.current.get(key);
     if (pending) return pending;
     const painting = (async () => {
       const [buffer, frames] = await Promise.all([
         fetchThermalData(index),
-        recordingId ? loadFrameIndex(recordingId) : null,
+        !lock && recordingId ? loadFrameIndex(recordingId) : null,
       ]);
       return paintedFrameBlob(
         getDecodedFrame(buffer),
-        experiment.palette,
-        frameScaleOf(frames, getRecordingIndex(index)),
+        lock ? lockPaletteOf(index) : experiment.palette,
+        lock ?? frameScaleOf(frames, getRecordingIndex(index)),
       );
-    })().finally(() => pendingPaintRef.current.delete(index));
-    pendingPaintRef.current.set(index, painting);
+    })().finally(() => pendingPaintRef.current.delete(key));
+    pendingPaintRef.current.set(key, painting);
     return painting;
   };
 
@@ -1019,15 +1075,24 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // recordings before 2026-10-08, street takes); otherwise it is synthesized from the infrared render and
   // vis_N.jpg with the app's own recipe (utils/msxSynth) — the app no longer stores FLIR's blend. Rejects
   // when the frame has no visible-light still either; loadImage then shows infrared.
-  const fetchImage = async (index: number, mode: ViewMode): Promise<Blob> => {
+  // Under the scale lock (lockOf) the Infrared picture, and the infrared half of a Blended picture made
+  // here, are painted from the frame's temperatures over the locked range; the picture says so (`lock`).
+  // `locked` false: the picture as recorded, whatever the lock.
+  const fetchPicture = async (index: number, mode: ViewMode, locked = true): Promise<FramePicture> => {
     const mappedIndex = getRecordingIndex(index);
     const at = (file: string) => getBlob(ref(firebaseStorage, `recordings/${recordingId}/${file}`));
-    if (mode === 'ir' && cameraTimed) return paintInfrared(index);
-    if (mode !== 'blended') return at(VIEW_MODE_FILE[mode](mappedIndex));
+    const asRecorded = (blob: Blob): FramePicture => ({ blob, lock: null });
+    if (mode === 'visible') return asRecorded(await at(VIEW_MODE_FILE.visible(mappedIndex)));
+    const lock = locked ? lockOf(index) : null;
+    if (mode === 'ir') {
+      if (lock) return { blob: await paintInfrared(index, lock), lock };
+      return asRecorded(await (cameraTimed ? paintInfrared(index) : at(VIEW_MODE_FILE.ir(mappedIndex))));
+    }
     // The two pictures a Blended frame is made from. While the Process panel is open they are held: its
     // Align sliders make the frame on screen again at every move, and must not download them each time.
+    // And while the scale is locked, for the same reason: an end being set makes it again at every step.
     const half = (file: string): Promise<Blob> => {
-      if (!workingRef.current) return at(file);
+      if (!workingRef.current && !scaleLockRef.current) return at(file);
       const held = blendHalvesRef.current;
       const had = held.get(file);
       if (had) return had;
@@ -1039,16 +1104,28 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     };
     // A photo whose visible picture was aligned (in the app, or with the Process panel's Align here): the
     // stored blend has its outlines where the camera put them, so this one is made here, with the outlines
-    // moved — as the app shows it. One that cannot be made (no visible picture after all) falls back to
-    // the stored blend below.
+    // moved — as the app shows it. And a photo under the scale lock: the stored blend has the camera's
+    // colours printed in it, so this one is made here from the photo's temperatures over the locked range
+    // (the app's rule for a still that kept its visible picture). One that cannot be made (no visible
+    // picture after all) falls back to the stored blend below.
     const shift = shiftOfFrame(index);
-    if (isPhotoSet && shift) {
+    if (isPhotoSet && (shift || lock)) {
       try {
+        const visible = half(VIEW_MODE_FILE.visible(mappedIndex));
+        if (lock) {
+          const [dat, visBlob] = await Promise.all([fetchThermalData(index), visible]);
+          const blob = await blendedFrameBlob({
+            ir: { kind: 'temps', dat, palette: lockPaletteOf(index), scale: lock },
+            vis: visBlob,
+            shift,
+          });
+          return { blob, lock };
+        }
         const [ir, visBlob] = await Promise.all([
           madeInfraredCached(index) ?? half(VIEW_MODE_FILE.ir(mappedIndex)),
-          half(VIEW_MODE_FILE.visible(mappedIndex)),
+          visible,
         ]);
-        return await blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift });
+        return asRecorded(await blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift }));
       } catch {
         // The stored blend, then.
       }
@@ -1057,7 +1134,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       try {
         const mix = await at(VIEW_MODE_FILE.blended(mappedIndex));
         mixFramesRef.current = true;
-        return mix;
+        return asRecorded(mix);
       } catch {
         // A recording with mix frames can still miss one (the recorder skipped a still): synthesize
         // that frame and keep asking for the rest.
@@ -1067,23 +1144,36 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     // Made in a worker (utils/blendedFrame): on this thread the decodes, the blend and the encode of one
     // frame took longer than a camera-timed take's frame lasts, and Blended playback stuttered.
     const vis = half(VIEW_MODE_FILE.visible(mappedIndex));
-    if (cameraTimed) {
+    // The lock reaches a recording whose every Blended frame is made here. One that plays the camera's
+    // own keeps it throughout: a frame it happens to miss is made as its neighbours look, not re-coloured.
+    const synthLock = !isPhotoSet && mixFramesRef.current === false ? lock : null;
+    if (cameraTimed || synthLock) {
       // Its infrared half is painted there too, from the frame's temperatures — never made a picture
       // (a PNG) of its own on the way.
       const [dat, frames, visBlob] = await Promise.all([
         fetchThermalData(index),
-        recordingId ? loadFrameIndex(recordingId) : null,
+        !synthLock && recordingId ? loadFrameIndex(recordingId) : null,
         vis,
       ]);
-      return blendedFrameBlob({
-        ir: { kind: 'temps', dat, palette: experiment.palette, scale: frameScaleOf(frames, mappedIndex) },
+      const blob = await blendedFrameBlob({
+        ir: {
+          kind: 'temps',
+          dat,
+          palette: synthLock ? lockPaletteOf(index) : experiment.palette,
+          scale: synthLock ?? frameScaleOf(frames, mappedIndex),
+        },
         vis: visBlob,
         shift,
       });
+      return { blob, lock: synthLock };
     }
     const [ir, visBlob] = await Promise.all([madeInfraredCached(index) ?? half(VIEW_MODE_FILE.ir(mappedIndex)), vis]);
-    return blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift });
+    return asRecorded(await blendedFrameBlob({ ir: { kind: 'picture', picture: ir }, vis: visBlob, shift }));
   };
+  // The frame's picture AS RECORDED, whatever the scale lock: for what reads the picture for itself — the
+  // palette detection (which pairs the baked colours with the temperatures), the colour chart.
+  const fetchImage = (index: number, mode: ViewMode): Promise<Blob> =>
+    fetchPicture(index, mode, false).then((picture) => picture.blob);
 
   // The painted infrared frames kept as pictures, oldest first (PAINTED_FRAMES_KEPT). The frame on screen
   // and the one the playhead wants are never dropped; a dropped frame is painted again when next shown.
@@ -1104,26 +1194,30 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // A frame's picture AS MADE in `mode`, and the view it is of: `mode`, or infrared where the frame has
   // no picture in it. The last few are held (MADE_PICTURES_KEPT), which is what lets the Process panel
   // make the frame on screen again at every move of a slider, and read it for Auto and its thumbnails.
-  const madePicturesRef = useRef<Map<string, { blob: Blob; made: ViewMode }>>(new Map());
-  const fetchMade = async (index: number, mode: ViewMode): Promise<{ blob: Blob; made: ViewMode }> => {
+  // (`lock`: what it was painted over, and the lock asked of it — FramePicture, PictureLock.)
+  type MadePicture = { blob: Blob; made: ViewMode; lock: PictureLock };
+  const madePicturesRef = useRef<Map<string, MadePicture>>(new Map());
+  const fetchMade = async (index: number, mode: ViewMode): Promise<MadePicture> => {
     // (A Blended picture is of where the frame's visible picture stood when it was made: moved since, it
-    // is another picture.)
-    const key = mode === 'blended' ? `${mode}:${index}:${shiftSig(index)}` : `${mode}:${index}`;
+    // is another picture. And any picture is of the scale lock it was asked for under.)
+    const wanted = mode === 'visible' ? '' : scaleSig(lockOf(index));
+    const key = mode === 'blended' ? `${mode}:${index}:${wanted}:${shiftSig(index)}` : `${mode}:${index}:${wanted}`;
     const held = madePicturesRef.current.get(key);
     if (held) return held;
-    let blob: Blob;
+    let picture: FramePicture;
     let made = mode;
     try {
-      blob = await fetchImage(index, mode);
+      picture = await fetchPicture(index, mode);
     } catch (e) {
       // vis/mix can be missing per-frame (the app skips a still its recorder
       // failed to write). Degrade that frame to the IR render so playback
       // never sticks; a truly missing IR frame keeps the old behavior (throw).
+      // (In the Visible view's place it is the render as recorded: that view is never the lock's.)
       if (mode === 'ir') throw e;
-      blob = await fetchImage(index, 'ir');
+      picture = await fetchPicture(index, 'ir', mode !== 'visible');
       made = 'ir';
     }
-    const entry = { blob, made };
+    const entry: MadePicture = { blob: picture.blob, made, lock: { applied: picture.lock, wanted } };
     const kept = madePicturesRef.current;
     kept.set(key, entry);
     while (kept.size > MADE_PICTURES_KEPT) kept.delete(kept.keys().next().value as string);
@@ -1162,7 +1256,9 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
           const res = fileReader.result;
           if (res && mine === puts && !stale()) {
             cacheImageRef.current[mode][index] = res as string;
-            if (cameraTimed && mode === 'ir') keepPainted(index);
+            cacheLockRef.current[mode][index] = fetched.lock;
+            // (A frame painted under the scale lock is a picture made here too, like a camera-timed take's.)
+            if (mode === 'ir' && (cameraTimed || fetched.lock.applied)) keepPainted(index);
             onloadend && onloadend();
           }
           resolve();
@@ -1208,6 +1304,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     const src = cacheImageRef.current[viewModeRef.current][index];
     if (src) {
       imgFrameIdxRef.current = index;
+      shownLockRef.current = cacheLockRef.current[viewModeRef.current][index] ?? null;
       setCurrFrameImg(src);
     }
   };
@@ -1322,6 +1419,38 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     },
     [],
   );
+
+  // The scale lock changed what the Infrared and Blended pictures are painted over — the padlock, an end
+  // being set (every step of it), or the palette of a legacy upload being read off its pictures while a
+  // lock was waiting for it: every cached picture of the two views is stale. On one of them the frame on
+  // screen is made again now and the rest once the range has rested, as for the Process panel's sliders
+  // (remakeShown), so the picture follows an end while it is stepped — the app's, under a rolling wheel.
+  // On Visible nothing on screen changes; the other two views start over for when they are next shown.
+  const lockPaintSig = scaleLock ? `${scaleSig(scaleLock)}|${detectedPalette ?? ''}` : '';
+  const lockPaintSigRef = useRef(lockPaintSig);
+  useEffect(() => {
+    if (lockPaintSigRef.current === lockPaintSig) return;
+    lockPaintSigRef.current = lockPaintSig;
+    paintedKeptRef.current = [];
+    if (viewModeRef.current !== 'visible') {
+      cacheImageRef.current[viewModeRef.current === 'ir' ? 'blended' : 'ir'] = [];
+      remakeShown();
+      return;
+    }
+    // (The epoch: a picture of either view still being made for the old range is dropped as it lands —
+    // and so would the visible frame the playhead is waiting for be, so that one is asked for again.)
+    pictureEpochRef.current += 1;
+    cacheImageRef.current.ir = [];
+    cacheImageRef.current.blended = [];
+    const index = wantedFrameIdxRef.current;
+    if (!cacheImageRef.current.visible[index]) {
+      loadImage(index, () => showFrame(index)).catch(() => {
+        // The frame has no picture; the one up stays.
+      });
+    }
+    preloadFrame(placeOfFrame(index) + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockPaintSig]);
 
   const openProcess = () => {
     if (workingRef.current || adjustUnavailableRef.current) return;
@@ -1704,13 +1833,25 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     if (paletteDetectDoneRef.current || paletteDetectingRef.current) return;
     // (A camera-timed take's picture is painted here, through the doc's palette or the painter's
     // fallback: there is no baked render to read one from.)
-    if (experiment.palette || !showScaleBar || cameraTimed) return;
+    // (A scale lock kept with the experiment needs the palette as the bar does, whether the bar is shown
+    // or not: the frames are painted through it. With the bar hidden nothing else has asked for the
+    // frame's temperatures, so they are fetched here.)
+    if (experiment.palette || (!showScaleBar && !scaleLock) || cameraTimed) return;
     const idx = imgFrameIdxRef.current;
-    const buffer = cacheThermoArrayBufferRef.current[idx];
-    if (!buffer) return; // need the frame's thermal data to pair with the render
+    const cachedBuffer = cacheThermoArrayBufferRef.current[idx];
+    // need the frame's thermal data to pair with the render
+    if (!cachedBuffer && (!scaleLock || !hasThermal(idx))) return;
     paletteDetectingRef.current = true;
     let cancelled = false;
     (async () => {
+      let buffer = cachedBuffer;
+      if (!buffer) {
+        try {
+          buffer = await fetchThermalData(idx);
+        } catch {
+          return; // couldn't fetch the frame's data; a later frame retries
+        }
+      }
       let irSrc = madeInfraredCached(idx);
       let objectUrl: string | null = null;
       if (!irSrc) {
@@ -1734,7 +1875,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showScaleBar, currFrameImg, experiment.palette]);
+  }, [showScaleBar, !!scaleLock, currFrameImg, experiment.palette]);
 
   // Owner edits auto-persist (debounced, flushed on leave); a non-owner / signed-out viewer's edits
   // stay in the local sandbox and instead raise `sandboxDirty` so the workspace can offer to save a
@@ -2306,6 +2447,45 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const processSlot = isPhotoSet ? imgFrameIdxRef.current : 0;
   const scaleBarHidden = processedShown && hidesScale(viewMode, viewSettings);
   const scaleBarDrawn = showScaleBar && !showDiff && !scaleBarHidden;
+  // THE SCALE LOCK as the picture on screen has it (see scaleLock above). In force: the picture is painted
+  // over the locked range — which the picture itself says once it has been made under the lock as it now
+  // stands (shownLockRef); until then (the padlock just closed, an end just stepped) it is taken to be
+  // on a view the lock reaches, so the padlock does not blink while the frame is painted.
+  const shownFrame = imgFrameIdxRef.current;
+  const lockNow = lockOf(shownFrame);
+  const shownLock = shownLockRef.current;
+  const mixFrames = mixFramesRef.current;
+  const lockInForce =
+    !!lockNow &&
+    viewMode !== 'visible' &&
+    (shownLock && shownLock.wanted === scaleSig(lockNow)
+      ? shownLock.applied != null
+      : viewMode === 'ir' || isPhotoSet || mixFrames !== true);
+  // Why the padlock cannot act here (null: it can). It is dimmed then, and a click says this.
+  const lockBlocked: string | null = lockInForce
+    ? null
+    : !hasThermal(shownFrame)
+      ? 'This photo has no temperature data, so its colours cannot be painted over a locked scale.'
+      : !lockPaletteOf(shownFrame)
+        ? // (A lock kept from when the palette was known has no view to be opened on: the padlock opens it here.)
+          scaleLock
+          ? null
+          : `The palette this ${isPhotoSet ? 'photo' : 'recording'} was made in is not known, so it cannot be painted over a locked scale.`
+        : viewMode === 'visible'
+          ? scaleLock
+            ? 'The locked scale colours the Infrared and Blended views. Switch to one of them to change or unlock it.'
+            : 'Switch to Infrared or Blended to lock the colour scale.'
+          : viewMode === 'blended' && (isPhotoSet ? !!scaleLock : mixFrames === true)
+            ? `This ${isPhotoSet ? 'photo' : 'recording'} shows the camera’s own Blended picture, whose colours cannot be painted again. Switch to Infrared to ${scaleLock ? 'change or unlock the scale' : 'lock the colour scale'}.`
+            : null;
+  const toggleScaleLock = (shown: ScaleRange) => {
+    if (lockBlocked) {
+      message.info(lockBlocked);
+      return;
+    }
+    // Closing it pins what is showing, out to whole degrees (the app's rule); the ends are set from there.
+    useCommonStore.getState().setScaleLock(experiment.id, scaleLock ? null : pinnedScale(shown));
+  };
   // The 3D surface's timeline is indexed by place, so a set's surface steps through its chosen order.
   const loadSurfaceFrame = async (place: number) => {
     const i = frameAtPlace(place);
@@ -2446,6 +2626,14 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                   paintedRange={
                     cameraTimed ? frameScaleOf(frameIndex.index, getRecordingIndex(imgFrameIdxRef.current)) : null
                   }
+                  // The padlock: locked and in force, the bar's ends are the lock's, and can be set.
+                  lock={{
+                    range: scaleLock,
+                    inForce: lockInForce,
+                    blocked: lockBlocked,
+                    onToggle: toggleScaleLock,
+                    onChange: (next) => useCommonStore.getState().setScaleLock(experiment.id, next),
+                  }}
                 />
               )}
 

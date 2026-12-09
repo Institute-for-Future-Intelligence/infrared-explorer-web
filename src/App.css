@@ -2954,6 +2954,140 @@ body {
   right: 8px;
 }
 
+/* THE SCALE LOCK (scaleBar.tsx; utils/scaleLock.ts): the padlock at the scale bar's right end, and — while
+   the scale is locked — its two end temperatures, which can be set. The bar itself is inert (a probe
+   drops through it); these are raised above the later-painted, full-area #thermometers-wrapper /
+   #annotations-wrapper so they take their own presses, like the legends above. Amber is the locked
+   colour, as on the app's padlock. */
+/* The padlock stands on the bar's own line, centred on it (the bar is 10px tall: 5px of the key above it
+   and 5px below) — not on the block of bar and numbers, where it hung under the bar (user, 2026-12-08). */
+.scale-lock-button {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -5px 0 0 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.scale-lock-button:hover {
+  background: rgba(0, 0, 0, 0.8);
+}
+.scale-lock-button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+.scale-lock-button.locked {
+  color: #ffc53d;
+}
+/* Where it cannot act (a view the range does not reach): it still takes the click, to say why. */
+.scale-lock-button.dim {
+  opacity: 0.5;
+}
+/* An end of the locked scale while it is not being set: the bar's plain number, as on an unlocked bar —
+   but a button, which brings the steppers below back (they stand there when the padlock is closed, and
+   go at the first press elsewhere; user, 2026-12-08). The hand over it, and a faint amber ring, say so. */
+.scale-end-plain {
+  position: relative;
+  z-index: 5;
+  margin: 0;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.55);
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.scale-end-plain:hover,
+.scale-end-plain:focus-visible {
+  outline: 0;
+  background: rgba(0, 0, 0, 0.72);
+  box-shadow: 0 0 0 1px rgba(255, 197, 61, 0.7);
+}
+/* An end of the locked scale, drawn as the control it is: a stepper framed in amber — a − key, the number
+   (a field: the text cursor over it, and white like one while it is typed in), a + key. As the bar's plain
+   label with a thin underline it was not seen to be settable (user, 2026-12-08). */
+.scale-end {
+  position: relative;
+  z-index: 5;
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72);
+  box-shadow:
+    0 0 0 1px #ffc53d,
+    0 1px 4px rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+}
+.scale-end-step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  padding: 0;
+  border: 0;
+  background: rgba(255, 197, 61, 0.24);
+  color: #ffc53d;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.scale-end-step:hover {
+  background: #ffc53d;
+  color: #1f1f1f;
+}
+.scale-end-step:active {
+  background: #ffd666;
+  color: #1f1f1f;
+}
+.scale-end-value {
+  padding: 1px 6px;
+  color: #fff;
+  cursor: text;
+}
+.scale-end-value:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.scale-end-value:focus-visible {
+  outline: 0;
+  background: rgba(255, 255, 255, 0.24);
+}
+.scale-end.typing .scale-end-value {
+  background: #fff;
+  color: #1f1f1f;
+}
+.scale-end-input {
+  width: 4.5ch;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .control-bar .button-wrapper {
   height: 32px;
   width: 32px;
