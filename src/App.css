@@ -6902,6 +6902,12 @@ label.twin-field {
 .process-auto:hover {
   background: rgba(0, 0, 0, 0.1);
 }
+/* Auto while its pick is what the picture has on: filled, as a key that is held is. */
+.process-auto.on,
+.process-auto.on:hover {
+  background: var(--ifi-teal-fill);
+  color: #fff;
+}
 /* One slider: its name, the slider, its position (a key that puts it back to zero once it is off zero). */
 .process-slider {
   display: flex;

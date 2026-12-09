@@ -11,8 +11,9 @@
  * for want of room):
  *
  *  - The sliders, every one at once, each with its position. Auto, a key at their head, sets Brightness
- *    and Contrast for the picture on screen and leaves the others where they are. A click on a slider's
- *    number puts it back to zero.
+ *    and Contrast for the picture on screen and leaves the others where they are. Its key stays lit while
+ *    those two stand where it put them, and a click on it lit takes Auto off: the two go back to where they
+ *    stood before it (the app's rule). A click on a slider's number puts it back to zero.
  *  - The effects: the picture as the panel opened on it under each, small (made once; they do not follow
  *    the sliders or the frame). A click puts one on at the amount the app's
  *    old filter had; they STACK in the order they were put on, and each wears its place in that order. A
@@ -295,12 +296,39 @@ const ProcessPanel = ({
     },
     [],
   );
+  // What Auto last picked, and where its two sliders stood before (`from`). Its key is lit while they still
+  // stand where it put them: moving either, or stepping back past it, puts the light out, and stepping
+  // forward to it again lights it. Lit, the key takes Auto off: the two go back to `from`. Reset forgets
+  // the pick.
+  const [autoPick, setAutoPick] = useState<{
+    brightness: number;
+    contrast: number;
+    from: { brightness: number; contrast: number };
+  } | null>(null);
+  const autoPickRef = useRef(autoPick);
+  autoPickRef.current = autoPick;
   const auto = () => {
     const seq = ++autoSeqRef.current;
+    const lit = autoPickRef.current;
+    const at = valueRef.current;
+    if (lit != null && at.brightness === lit.brightness && at.contrast === lit.contrast) {
+      // The second click: off (a step, as putting it on was). The pick is kept, so stepping back to it
+      // lights the key again — unless Auto had moved nothing, where the sliders stay as they are and only
+      // the light goes.
+      if (lit.from.brightness === lit.brightness && lit.from.contrast === lit.contrast) setAutoPick(null);
+      put({ ...at, brightness: lit.from.brightness, contrast: lit.from.contrast });
+      return;
+    }
     onAuto()
       .then((picked) => {
         if (autoSeqRef.current !== seq || picked == null) return;
-        put({ ...valueRef.current, brightness: picked.brightness, contrast: picked.contrast });
+        const before = valueRef.current;
+        setAutoPick({
+          brightness: picked.brightness,
+          contrast: picked.contrast,
+          from: { brightness: before.brightness, contrast: before.contrast },
+        });
+        put({ ...before, brightness: picked.brightness, contrast: picked.contrast });
       })
       .catch(() => {});
   };
@@ -334,6 +362,7 @@ const ProcessPanel = ({
   }, []);
 
   const changed = isAdjusted(value);
+  const autoOn = autoPick != null && value.brightness === autoPick.brightness && value.contrast === autoPick.contrast;
   const undoable = canUndo(steps, { adjust: value, shift });
   const redoable = canRedo(steps, { adjust: value, shift });
   // The Align sliders' positions: the shift as it lies on the picture on screen.
@@ -412,7 +441,15 @@ const ProcessPanel = ({
             <UndoIcon flip />
           </button>
         </Tooltip>
-        <button type="button" className="process-reset" disabled={!changed} onClick={() => put({ ...NO_ADJUST })}>
+        <button
+          type="button"
+          className="process-reset"
+          disabled={!changed}
+          onClick={() => {
+            setAutoPick(null);
+            put({ ...NO_ADJUST });
+          }}
+        >
           Reset
         </button>
       </div>
@@ -420,7 +457,12 @@ const ProcessPanel = ({
       <div className="process-body">
         <div className="process-section">
           <span className="process-section-name">Adjust</span>
-          <button type="button" className="process-auto" onClick={auto}>
+          <button
+            type="button"
+            className={autoOn ? 'process-auto on' : 'process-auto'}
+            aria-pressed={autoOn}
+            onClick={auto}
+          >
             <AutoIcon />
             Auto
           </button>
