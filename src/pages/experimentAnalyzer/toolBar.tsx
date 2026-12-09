@@ -50,6 +50,18 @@ const ProcessedSVG: IconSVG = (props) => (
   </svg>
 );
 
+// Inline glyph for the Palette key, which opens scaleBar/palettePicker.tsx: the capture app's own Palette
+// glyph (material: palette, its MENU_ICONS.palette in src/theme/icons.ts), as the Process key carries the
+// app's.
+const PaletteSVG: IconSVG = (props) => (
+  <svg viewBox="0 0 24 24" {...props}>
+    <path
+      stroke="none"
+      d="M12,2C6.49,2 2,6.49 2,12s4.49,10 10,10c1.38,0 2.5,-1.12 2.5,-2.5c0,-0.61 -0.23,-1.2 -0.64,-1.67c-0.08,-0.1 -0.13,-0.21 -0.13,-0.33c0,-0.28 0.22,-0.5 0.5,-0.5H16c3.31,0 6,-2.69 6,-6C22,6.04 17.51,2 12,2zM17.5,13c-0.83,0 -1.5,-0.67 -1.5,-1.5c0,-0.83 0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5C19,12.33 18.33,13 17.5,13zM14.5,9C13.67,9 13,8.33 13,7.5C13,6.67 13.67,6 14.5,6S16,6.67 16,7.5C16,8.33 15.33,9 14.5,9zM5,11.5C5,10.67 5.67,10 6.5,10S8,10.67 8,11.5C8,12.33 7.33,13 6.5,13S5,12.33 5,11.5zM11,7.5C11,8.33 10.33,9 9.5,9S8,8.33 8,7.5C8,6.67 8.67,6 9.5,6S11,6.67 11,7.5z"
+    />
+  </svg>
+);
+
 // Isotherm button glyphs — one per cycle state (like the view-mode button shows its current mode), so the
 // icon itself distinguishes off / legend / on-line, not just the active tint. All share the wavy contour
 // lines; the on-states add a mark for how temperatures are shown.
@@ -205,6 +217,9 @@ interface ToolBarIconProps {
   // Greyed + inert (e.g. an absolute-image overlay while the Δ view owns the image). Click/drag do nothing.
   disabled?: boolean;
   onClick?: () => void;
+  // A class of its own beside .tool-bar-icon, for what has to know the key (the palette picker, which a
+  // press on its own key does not close).
+  className?: string;
   draggable?: boolean;
   onDragStart?: (e: React.DragEvent) => void;
 }
@@ -242,7 +257,17 @@ const labelFontPx = (name: string): number | undefined => {
 
 // A single uniformly-sized toolbar button (telelab parity). The active tint is the brand teal (lifted for
 // dark grounds) so it reads as "on" against the dark rail and matches the app's teal theme.
-const ToolBarIcon = ({ Img, name, hint, active, disabled, onClick, draggable, onDragStart }: ToolBarIconProps) => {
+const ToolBarIcon = ({
+  Img,
+  name,
+  hint,
+  active,
+  disabled,
+  onClick,
+  className,
+  draggable,
+  onDragStart,
+}: ToolBarIconProps) => {
   const color = disabled ? '#777' : active ? '#1fb6a6' : '#fff';
   // The bar is a vertical LEFT rail on desktop (tooltip opens to the right) and a horizontal strip above
   // the player on mobile (tooltip opens below). The antd tooltip replaces the native `title`: it reads
@@ -261,7 +286,7 @@ const ToolBarIcon = ({ Img, name, hint, active, disabled, onClick, draggable, on
   return (
     <Tooltip title={tip} placement={mobile ? 'bottom' : 'right'}>
       <span
-        className="tool-bar-icon"
+        className={className ? `tool-bar-icon ${className}` : 'tool-bar-icon'}
         role="button"
         aria-label={name}
         aria-disabled={disabled || undefined}
@@ -305,6 +330,17 @@ interface Props {
   // The scale bar is not drawn over a processed Infrared / Blended picture (its colours are no longer
   // the scale's — the app's rule): the button is greyed and says so.
   scaleBarHidden?: boolean;
+  // Palette: opens and closes the picker that shows the capture in another palette, laid over the picture
+  // (image player only; utils/palettePick.ts, scaleBar/palettePicker.tsx). Never lit, open or picked (user,
+  // 2026-12-09): the picture and the scale bar's ramp already show the palette. `picked` only words its
+  // tooltip; `blocked` is why the view on screen cannot be painted in another palette — the key is greyed
+  // and says it. Omit to hide the key.
+  palette?: {
+    open: boolean;
+    onToggle: () => void;
+    picked: boolean;
+    blocked?: string | null;
+  };
   // A time-lapse whose start is known: offer the capture-time overlay toggle — the shown frame's real time
   // of day on the image. Hidden on every other experiment, where the film's clock already IS the real time.
   captureTimeAvailable?: boolean;
@@ -344,6 +380,7 @@ const ToolBar = ({
   process,
   onToggleProcess,
   scaleBarHidden,
+  palette,
   captureTimeAvailable,
   onShow3D,
   surface3DOpen,
@@ -571,6 +608,33 @@ const ToolBar = ({
             disabled={diffOn || in3D || !!scaleBarHidden}
             onClick={() => toggleGraphOption(expId, ExperimentGraphOption.scaleBar)}
           />
+
+          {/* Beside the scale bar it re-colours. Waits where the picture is not the palette's to colour
+              (the Δ view, the 3D surface) and while Process has the frame; the player says why on a view
+              that cannot be painted again (palette.blocked). */}
+          {palette && (
+            <ToolBarIcon
+              Img={PaletteSVG}
+              name="Palette"
+              hint={
+                in3D
+                  ? tip3D
+                  : diffOn
+                    ? diffTip
+                    : processOpen
+                      ? tipProcess
+                      : (palette.blocked ??
+                        (palette.open
+                          ? 'Close the palettes'
+                          : palette.picked
+                            ? 'Shown in a palette picked here — choose another, or the one it was recorded in'
+                            : 'See the picture in another palette'))
+              }
+              disabled={diffOn || in3D || processOpen || !!palette.blocked}
+              className="palette-key"
+              onClick={palette.onToggle}
+            />
+          )}
 
           {/* Stays live in the Δ view: when a frame was taken holds whichever image is shown. */}
           {captureTimeAvailable && (

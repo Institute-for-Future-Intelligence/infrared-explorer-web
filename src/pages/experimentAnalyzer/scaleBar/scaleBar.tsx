@@ -46,6 +46,9 @@ interface Props {
   // The padlock (image player only). Absent: a bar with no lock, as on a showcase video, whose colours
   // are baked into its mp4.
   lock?: ScaleLockControl;
+  // A click on the ramp opens the palette picker (image player only; utils/palettePick.ts) — the app's
+  // tap on its colour scale. The player says why where the picture cannot be painted in another palette.
+  onPalette?: () => void;
 }
 
 const GRADIENT_STOPS = 12;
@@ -336,7 +339,7 @@ const ScaleEnd = ({
  * With `lock` it also carries the scale's padlock (ScaleLockControl above): locked and in force, the two
  * ends are the lock's — the range every frame is painted over — and can be set.
  */
-const ScaleBar = ({ buffer, paletteName, paintedRange, lock }: Props) => {
+const ScaleBar = ({ buffer, paletteName, paintedRange, lock, onPalette }: Props) => {
   const unit = useCommonStore((s) => s.temperatureUnit);
   // Draw the experiment's real palette LUT when we know it; otherwise the approximate HSL ramp, flagged.
   const paletteKey = normalizePaletteName(paletteName);
@@ -436,6 +439,21 @@ const ScaleBar = ({ buffer, paletteName, paintedRange, lock }: Props) => {
       <div style={{ position: 'absolute', top: 8, left: 8, right: 8, display: 'flex', alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
           <div
+            // The ramp is where the palette shows, and (in the image player) the way to another one.
+            className={onPalette ? 'scale-ramp pickable' : 'scale-ramp'}
+            role={onPalette ? 'button' : undefined}
+            aria-label={onPalette ? 'Change the palette' : undefined}
+            onPointerDown={onPalette ? keep : undefined}
+            onMouseDown={onPalette ? keep : undefined}
+            onDoubleClick={onPalette ? keep : undefined}
+            onClick={
+              onPalette
+                ? (e) => {
+                    e.stopPropagation();
+                    onPalette();
+                  }
+                : undefined
+            }
             style={{
               position: 'relative',
               height: 10,

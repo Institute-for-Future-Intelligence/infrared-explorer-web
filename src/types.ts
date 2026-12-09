@@ -131,6 +131,12 @@ export interface ChartSettings {
   // keeps in a capture's workspace.json. null / absent = unlocked. Never undefined once written —
   // chartSettings is persisted whole.
   scaleLock?: { min: number; max: number } | null;
+  // The palette the capture is looked at in (the toolbar's Palette key; utils/palettePick.ts): a
+  // paletteData key the Infrared picture — and the infrared half of a Blended picture made here — is
+  // painted through from each frame's temperatures, instead of the palette the camera coloured it in
+  // (the document's own `palette`, which this never changes). One for a whole photo set. null / absent =
+  // as recorded. Never undefined once written — chartSettings is persisted whole.
+  palette?: string | null;
 }
 
 /**

@@ -669,6 +669,9 @@ interface CommonStoreState {
   // The colour scale's lock (the padlock on the scale bar) — chartSettings.scaleLock, same path: the °C
   // range the frames are painted over, or null to open it.
   setScaleLock: (expId: string, range: { min: number; max: number } | null) => void;
+  // The palette the capture is looked at in (the toolbar's Palette key) — chartSettings.palette, same
+  // path: a paletteData key, or null for the capture as recorded.
+  setPlayerPalette: (expId: string, palette: string | null) => void;
 
   // The T(r) line-profile transects on the open experiment (experimentMap[id].profileLines), stored like
   // graphsOptions/chartSettings so the owner's auto-save persists them and a viewer edit rides in the session.
@@ -1387,6 +1390,18 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         // (null, not a missing key: nothing undefined reaches Firestore.)
         const scaleLock = range ? { min: range.min, max: range.max } : null;
         state.experimentMap.set(expId, { ...exp, chartSettings: { ...prev, line, scatter, scaleLock } });
+      });
+    },
+    setPlayerPalette(expId, palette) {
+      immerSet((state) => {
+        const exp = state.experimentMap.get(expId);
+        if (!exp) return;
+        const prev = exp.chartSettings;
+        if ((prev?.palette ?? null) === palette) return;
+        const line = prev?.line ?? DEFAULT_LINE_CHART_SETTINGS;
+        const scatter = prev?.scatter ?? DEFAULT_SCATTER_CHART_SETTINGS;
+        // (null, not a missing key: nothing undefined reaches Firestore.)
+        state.experimentMap.set(expId, { ...exp, chartSettings: { ...prev, line, scatter, palette } });
       });
     },
     addProfileLine(expId, endpoints) {

@@ -2992,6 +2992,164 @@ body {
 .scale-lock-button.dim {
   opacity: 0.5;
 }
+/* The scale bar's ramp where a click on it opens the palette picker (scaleBar.tsx onPalette): the bar is
+   ten pixels tall, so the hand reaches a little past it above and below. */
+.scale-ramp.pickable {
+  z-index: 5;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.scale-ramp.pickable::after {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
+}
+.scale-ramp.pickable:hover {
+  filter: brightness(1.12);
+}
+
+/* THE PALETTE PICKER (scaleBar/palettePicker.tsx), laid over the player's picture by the toolbar's Palette
+   key — as large as the frame box allows and never past it (user, 2026-12-09), on the rail's dark ground.
+   Each tile is the frame on screen through one palette, its name under it. */
+.palette-panel {
+  position: absolute;
+  inset: 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 12px;
+  border-radius: 8px;
+  background: rgba(45, 45, 45, 0.96);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.88);
+  pointer-events: auto;
+  cursor: default;
+}
+.palette-panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+.palette-panel-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: rgba(255, 255, 255, 0.75);
+  cursor: pointer;
+}
+.palette-panel-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+/* The room the tiles have: what is left of the frame box under the heading. */
+.palette-panel-body {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+}
+/* The tiles as large as fit that room both ways: four across and three down for a picture that stands
+   (3:4 tiles), three across and four down for one turned a quarter (4:3) — ten palettes, eleven with an
+   "As recorded" of its own. A tile's width is the smaller of its share of the width and what its share of
+   the height leaves once its name is under it. Too small a room scrolls, and never spills out. */
+.palette-picker {
+  --cols: 4;
+  --rows: 3;
+  --tile-aspect: 0.75; /* width / height */
+  --gap-x: 12px;
+  --gap-y: 12px;
+  --label-h: 36px;
+  --tile-w: max(
+    48px,
+    min(
+      calc((100cqw - 6px - (var(--cols) - 1) * var(--gap-x)) / var(--cols)),
+      calc(((100cqh - 6px - (var(--rows) - 1) * var(--gap-y)) / var(--rows) - var(--label-h)) * var(--tile-aspect))
+    )
+  );
+  display: grid;
+  grid-template-columns: repeat(var(--cols), var(--tile-w));
+  justify-content: center;
+  align-content: center;
+  gap: var(--gap-y) var(--gap-x);
+  height: 100%;
+  overflow-y: auto;
+  /* (Room for the chosen tile's ring, which the scroll box would clip.) */
+  padding: 3px;
+}
+.palette-picker.turned {
+  --cols: 3;
+  --rows: 4;
+  --tile-aspect: 1.3333;
+}
+.palette-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.palette-tile-box {
+  display: block;
+  width: 100%;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #595959;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+.palette-tile-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.palette-tile:hover .palette-tile-box {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6);
+}
+/* The chosen one: the rail's lit teal (toolBar.tsx, a key that is on). */
+.palette-tile.on .palette-tile-box {
+  box-shadow: 0 0 0 2px #1fb6a6;
+}
+.palette-tile:focus-visible {
+  outline: 0;
+}
+.palette-tile:focus-visible .palette-tile-box {
+  box-shadow:
+    0 0 0 2px rgb(45, 45, 45),
+    0 0 0 4px #fff;
+}
+.palette-tile-name {
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.palette-tile.on .palette-tile-name {
+  color: #1fb6a6;
+  font-weight: 600;
+}
+.palette-tile-note {
+  font-size: 11px;
+  line-height: 1.1;
+  color: rgba(255, 255, 255, 0.55);
+}
 /* An end of the locked scale while it is not being set: the bar's plain number, as on an unlocked bar —
    but a button, which brings the steppers below back (they stand there when the padlock is closed, and
    go at the first press elsewhere; user, 2026-12-08). The hand over it, and a faint amber ring, say so. */
