@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ConfigProvider, Slider } from 'antd';
 import dayjs from 'dayjs';
 import playButton from '../../../assets/play-button.svg';
@@ -6,6 +6,7 @@ import pauseButton from '../../../assets/pause-button.svg';
 import { FPS } from '../../../utils/constants';
 import { formatTransportTime, nextTransportClock, TransportClock } from '../../../utils/frameTime';
 import useCommonStore from '../../../stores/common';
+import type { ScrubThumbs } from './scrubThumbnails';
 
 /**
  * A time-lapse's other clocks, offered by a click on the readout (docs/time-lapse-experiments.md). Absent
@@ -17,6 +18,12 @@ export interface TimelapseClocks {
   /** Epoch ms a PLAYER index was taken (through the clip mapping and the take's pauses); absent when the start is unknown. */
   captureTimeOf?: (playerIndex: number) => number | null;
 }
+
+// The scrub preview's picture: the long side it is shown at, and the frame the preview draws round it.
+const SCRUB_THUMB_SHOWN_PX = 160;
+const SCRUB_PREVIEW_PAD_PX = 3;
+const noThumbs = () => () => {};
+const noVersion = () => 0;
 
 const CLOCK_TAG: Record<TransportClock, string> = { film: 'film', recording: 'real', capture: 'clock' };
 const CLOCK_NAME: Record<TransportClock, string> = {
@@ -48,6 +55,9 @@ interface Props {
   // are the camera's own, unevenly spaced, so the bar's one clock reads each frame's real time instead of
   // counting frames at FPS. Absent on every evenly-spaced recording.
   realTimeOf?: (playerIndex: number) => number;
+  // The pictures the scrub preview shows over the slider under the pointer (scrubThumbnails.ts). Absent:
+  // the preview is the time alone.
+  thumbnails?: ScrubThumbs;
 }
 
 // Inline transport glyphs (white on the dark bar) — no icon package in the project (parity with the
@@ -79,6 +89,7 @@ const ControlBar = ({
   onEditRangeChange,
   timelapseClocks,
   realTimeOf,
+  thumbnails,
 }: Props) => {
   // The bar's clock — the readout, the scrub preview and the slider tooltips all count in it. A
   // time-lapse opens on its REAL elapsed time (frames an interval apart; a 24 h take reads 00:00/24:00:00)
@@ -140,20 +151,45 @@ const ControlBar = ({
   const atEnd = shownIndex >= lastFrameIndex;
 
   // Scrubber hover preview: as the mouse moves over the playhead track, show the time at that x-position
-  // (video-player style), independent of antd's handle-only tooltip. hover.left is px from the track's left.
+  // (video-player style), independent of antd's handle-only tooltip — and over it a picture of the
+  // recording there (`thumbnails`). hover.left is px from the wrapper's left, hover.width the wrapper's.
   const playSliderRef = useRef<HTMLDivElement>(null);
-  const [hover, setHover] = useState<{ left: number; frame: number } | null>(null);
+  const [hover, setHover] = useState<{ left: number; frame: number; width: number } | null>(null);
+  // The pictures are for a pointer that hovers: a touch screen's tap arrives as a mouse move too, and
+  // never leaves — it would fetch every one of them for a preview nobody is shown.
+  const canHover = useMemo(
+    () => typeof window !== 'undefined' && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches,
+    [],
+  );
+  const thumbs = canHover ? thumbnails : undefined;
+  // A picture landing draws the preview again (the pictures are held outside React).
+  useSyncExternalStore(thumbs?.subscribe ?? noThumbs, thumbs?.getVersion ?? noVersion);
+  useEffect(() => () => thumbs?.hover(null), [thumbs]);
 
   const onScrubHover = (e: React.MouseEvent<HTMLDivElement>) => {
     const rail = playSliderRef.current?.querySelector('.ant-slider-rail');
     if (!rail) return;
     const rect = rail.getBoundingClientRect();
+    const wrapper = playSliderRef.current?.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    setHover({
-      left: rect.left - (playSliderRef.current?.getBoundingClientRect().left ?? 0) + ratio * rect.width,
-      frame: Math.round(ratio * lastFrameIndex),
-    });
+    const frame = Math.round(ratio * lastFrameIndex);
+    setHover({ left: rect.left - (wrapper?.left ?? 0) + ratio * rect.width, frame, width: wrapper?.width ?? 0 });
+    thumbs?.hover(frame);
   };
+  const onScrubLeave = () => {
+    setHover(null);
+    thumbs?.hover(null);
+  };
+  // The picture for the spot under the pointer, at the size it is shown; and where the preview stands:
+  // centred on the pointer, kept within the slider's ends once it has a picture's width.
+  const thumb = hover && thumbs ? thumbs.pick(hover.frame) : null;
+  const thumbScale = thumb ? SCRUB_THUMB_SHOWN_PX / Math.max(thumb.width, thumb.height) : 0;
+  const previewLeft = (() => {
+    if (!hover) return 0;
+    if (!thumb) return hover.left;
+    const half = (thumb.width * thumbScale) / 2 + SCRUB_PREVIEW_PAD_PX;
+    return hover.width > 2 * half ? Math.min(Math.max(hover.left, half), hover.width - half) : hover.left;
+  })();
 
   return (
     <div className="control-bar">
@@ -220,19 +256,42 @@ const ControlBar = ({
         )}
 
         {/* PLAY slider (always): the playhead. The wrapper tracks mouse-x to show a scrubber time preview. */}
-        <div
-          className="play-slider-wrapper"
-          ref={playSliderRef}
-          onMouseMove={onScrubHover}
-          onMouseLeave={() => setHover(null)}
-        >
+        <div className="play-slider-wrapper" ref={playSliderRef} onMouseMove={onScrubHover} onMouseLeave={onScrubLeave}>
           {hover && (
-            <span className="scrub-preview" style={{ left: hover.left }}>
-              {toTime(hover.frame)}
+            <span className={`scrub-preview${thumb ? ' scrub-preview-pictured' : ''}`} style={{ left: previewLeft }}>
+              {/* The picture of that spot — or, while it is on its way, its empty place: never another
+                  spot's picture under this one's time. */}
+              {thumb &&
+                (thumb.url ? (
+                  <img
+                    className="scrub-thumb"
+                    src={thumb.url}
+                    width={Math.round(thumb.width * thumbScale)}
+                    height={Math.round(thumb.height * thumbScale)}
+                    alt=""
+                    draggable={false}
+                  />
+                ) : (
+                  <span
+                    className="scrub-thumb scrub-thumb-pending"
+                    style={{
+                      width: Math.round(thumb.width * thumbScale),
+                      height: Math.round(thumb.height * thumbScale),
+                    }}
+                  />
+                ))}
+              <span className="scrub-time">{toTime(hover.frame)}</span>
             </span>
           )}
           <ConfigProvider theme={{ components: { Slider: { railBg: 'grey', railHoverBg: 'white' } } }}>
-            <Slider value={shownIndex} max={lastFrameIndex} onChange={slide} tooltip={{ formatter: toTime }} />
+            {/* (Under the pointer the preview says the time, with its picture: the handle's own tooltip would
+                lie over it.) */}
+            <Slider
+              value={shownIndex}
+              max={lastFrameIndex}
+              onChange={slide}
+              tooltip={{ formatter: toTime, open: hover && thumbs ? false : undefined }}
+            />
           </ConfigProvider>
         </div>
       </div>

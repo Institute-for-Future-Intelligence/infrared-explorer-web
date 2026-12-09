@@ -6,6 +6,7 @@ import type { MenuProps } from 'antd';
 import { firebaseStorage } from '../../../services/firebase';
 import ControlBar from './controlBar';
 import PhotoStrip from './photoStrip';
+import { ScrubThumbs, scrubThumbOf } from './scrubThumbnails';
 import { throttle } from 'lodash';
 import {
   Experiment,
@@ -514,6 +515,9 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const frameRotation: PictureRotation =
     rotationDraft && rotationDraft.slot === draftSlot ? rotationDraft.rotation : storedRotation;
   const frameTurnRef = useRef<HTMLDivElement>(null);
+  // (For what stands a picture upright off the page, between renders: the control bar's scrub pictures.)
+  const frameRotationRef = useRef(frameRotation);
+  frameRotationRef.current = frameRotation;
   // Where the visible picture stands against the infrared one, when its owner aligned it — in the app, or
   // with the Process panel's Align here (ExperimentDoc.visibleShift; a photo set says it photo by photo,
   // photoVisibleShifts): Blended's outlines are drawn there. The Visible view itself is NOT moved: it is
@@ -1331,6 +1335,35 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     await put(blob);
   };
 
+  // THE SCRUB PICTURES: what the control bar shows over its slider under the pointer (scrubThumbnails.ts
+  // — a few dozen of them at most over the recording, asked for only once the pointer is on the bar). Each
+  // is the frame as the player would show it — the view that is on, the scale lock, the view's Process
+  // settings, the way up — made small, and never one of the player's own cached pictures: those are the
+  // playhead's, and a camera-timed take keeps only the last few of them.
+  const makeScrubThumb = async (index: number) => {
+    const mode = viewModeRef.current;
+    let picture: FramePicture;
+    let made = mode;
+    try {
+      picture = await fetchPicture(index, mode);
+    } catch (e) {
+      // (A frame with no picture in this view is shown in infrared, as loadImage shows it.)
+      if (mode === 'ir') throw e;
+      picture = await fetchPicture(index, 'ir', mode !== 'visible');
+      made = 'ir';
+    }
+    const asMade = picture.blob;
+    const adjust = adjustOf(index, made);
+    const blob = adjust ? await adjustedFrameBlob(asMade, adjust).catch(() => asMade) : asMade;
+    return scrubThumbOf(blob, frameRotationRef.current);
+  };
+  const makeScrubThumbRef = useRef(makeScrubThumb);
+  makeScrubThumbRef.current = makeScrubThumb;
+  const scrubThumbsRef = useRef<ScrubThumbs | null>(null);
+  if (!scrubThumbsRef.current) scrubThumbsRef.current = new ScrubThumbs((frame) => makeScrubThumbRef.current(frame));
+  const scrubThumbs = scrubThumbsRef.current;
+  useEffect(() => () => scrubThumbs.dispose(), [scrubThumbs]);
+
   // `start` is a PLACE (see frameAtPlace): a recording's next frames in time, a set's next photos in its
   // order — so callers pass placeOfFrame(shown) + 1.
   const preloadAhead = cameraTimed ? PRELOAD_AHEAD_CAMERA_TIMED : PRELOAD_AHEAD;
@@ -1499,6 +1532,20 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     preloadFrame(placeOfFrame(index) + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lockPaintSig]);
+
+  // The scrub pictures are of the recording as it is shown now: when the view, the clip, the scale lock,
+  // the Process settings, where the visible picture stands or the way up changes, they are made again
+  // (the next time the pointer is on the bar — nothing is fetched meanwhile).
+  const scrubAdjustKey = useMemo(
+    () => (isPhotoSet || adjustUnavailable ? '' : JSON.stringify(working ?? adjusts)),
+    [isPhotoSet, adjustUnavailable, working, adjusts],
+  );
+  const scrubClipKey = useMemo(() => JSON.stringify(segments ?? null), [segments]);
+  const scrubPictureKey = [viewMode, lockPaintSig, scrubAdjustKey, shiftSig(0), frameRotation].join('|');
+  const scrubSig = `${recordingId}|${scrubClipKey}|${scrubPictureKey}`;
+  useEffect(() => {
+    scrubThumbs.reset(lastFrameIndex);
+  }, [scrubThumbs, scrubSig, lastFrameIndex]);
 
   const openProcess = () => {
     if (workingRef.current || adjustUnavailableRef.current) return;
@@ -2895,6 +2942,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
               timelapseClocks={isTimelapse(experiment) ? { secondsPerFrame: spf, captureTimeOf } : undefined}
               // A camera-timed take's one clock is its frames' real time, not frames at 5 fps.
               realTimeOf={cameraTimed ? clock.timeOf : undefined}
+              thumbnails={scrubThumbs}
             />
           )}
         </div>
