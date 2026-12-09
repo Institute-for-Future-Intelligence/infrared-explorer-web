@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Checkbox, Dropdown, Input, Spin, Table, Tag, Typography } from 'antd';
+import { Button, Checkbox, Dropdown, Input, Spin, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType, SortOrder } from 'antd/es/table/interface';
 import { FilterOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
@@ -102,6 +102,20 @@ const ROLE_COLORS: Record<string, string> = {
   other: 'default',
 };
 
+const stampText = (ms: number | null) => (ms ? dayjs(ms).format('MM/DD/YYYY HH:mm') : 'never');
+
+function signInTooltip(row: AdminUserRow) {
+  if (row.lastWebSignInMillis == null && row.lastAppSignInMillis == null) {
+    return 'No sign-in recorded: newest experiment edit or comment';
+  }
+  return (
+    <>
+      <div>Web: {stampText(row.lastWebSignInMillis)}</div>
+      <div>App: {stampText(row.lastAppSignInMillis)}</div>
+    </>
+  );
+}
+
 const columns: ColumnsType<AdminUserRow> = [
   {
     title: 'System ID',
@@ -165,11 +179,30 @@ const columns: ColumnsType<AdminUserRow> = [
     title: 'Last Activity',
     dataIndex: 'lastActivityMillis',
     key: 'lastActivityMillis',
-    width: 130,
-    // The user's recorded last sign-in (users/{id}.lastSignIn); falls back to their newest
-    // experiment edit or comment when no sign-in has been stamped yet. A dash means neither exists.
-    render: (ms: number | null) =>
-      ms ? dayjs(ms).format('MM/DD/YYYY') : <Typography.Text type="secondary">—</Typography.Text>,
+    width: 175,
+    // The user's newest recorded sign-in, marked with where it happened: the website stamps
+    // users/{id}.lastSignIn, the app users/{id}.lastAppSignIn (sign-in, startup, back to the
+    // foreground). With neither, the newest experiment edit or comment stands in, unmarked.
+    // A dash means none of these exists. Hovering shows both stamps to the minute.
+    render: (ms: number | null, row) =>
+      ms ? (
+        <Tooltip title={signInTooltip(row)}>
+          <span>
+            {dayjs(ms).format('MM/DD/YYYY')}
+            {row.lastActivityVia && (
+              <Tag
+                color={row.lastActivityVia === 'app' ? 'purple' : 'geekblue'}
+                bordered={false}
+                style={{ marginInlineStart: 6, marginInlineEnd: 0 }}
+              >
+                {row.lastActivityVia === 'app' ? 'App' : 'Web'}
+              </Tag>
+            )}
+          </span>
+        </Tooltip>
+      ) : (
+        <Typography.Text type="secondary">—</Typography.Text>
+      ),
     sorter: (a, b) => (a.lastActivityMillis ?? 0) - (b.lastActivityMillis ?? 0),
   },
   {
@@ -193,7 +226,7 @@ const columns: ColumnsType<AdminUserRow> = [
 
 // Phone subset: keep the identity + headline-activity columns (Name, Email, Role, Clips) and drop the
 // low-priority ones (System ID, Join Date, Last Activity, Comments) so the table fits without a forced
-// 1130px horizontal scroll. Picked by key from the full set above so every render fn / sorter / copy
+// 1175px horizontal scroll. Picked by key from the full set above so every render fn / sorter / copy
 // affordance is reused unchanged.
 const MOBILE_COLUMN_KEYS = ['displayName', 'email', 'role', 'clips'];
 const mobileColumns: ColumnsType<AdminUserRow> = columns.filter((c) => MOBILE_COLUMN_KEYS.includes(c.key as string));
@@ -352,8 +385,8 @@ const AllUsers = () => {
           size="middle"
           // Numeric min-width (sum of column widths) so antd confines horizontal scrolling to the
           // table's own container on narrow screens, instead of letting the table overflow the page.
-          // Phones use the narrower sum of the visible columns so there's no forced 1130px scroll.
-          scroll={{ x: isMobile ? MOBILE_SCROLL_X : 1130 }}
+          // Phones use the narrower sum of the visible columns so there's no forced 1175px scroll.
+          scroll={{ x: isMobile ? MOBILE_SCROLL_X : 1175 }}
           sortDirections={['descend', 'ascend']}
           onChange={(p, _filters, sorter, { action }) => {
             if (action === 'sort') {

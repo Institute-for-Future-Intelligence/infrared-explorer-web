@@ -467,7 +467,7 @@ service cloud.firestore {
     match /users/{userId} {
       // Owner reads their own profile; staff get read-only access for the Admin user list.
       //
-      // Owner WRITES are an allowlist: only the four keys the clients' own screens save. Everything
+      // Owner WRITES are an allowlist: only the five keys the clients' own screens save. Everything
       // else on this doc is stamped by the server (onUserSignIn, suspendAuthor, the report reviewers,
       // joinClass — Admin SDK, which bypasses these rules) and the server decides things from it:
       //  • uploadsSuspendedAt / suspendedReason / suspendedBy: uploadsNotSuspended() above and the AI
@@ -486,7 +486,8 @@ service cloud.firestore {
       // full overwrite that drops a server key is refused too. The allowed keys, and who writes them:
       //   displayName    web Settings / profile edit / ensureDisplayName, app Edit profile
       //   prefs          web Settings (replaces the whole map; the owner's own notification opt-out)
-      //   lastSignIn     web recordSignIn (staff All Users "last activity" only)
+      //   lastSignIn     web recordSignIn (staff All Users "last activity", marked Web)
+      //   lastAppSignIn  app recordAppSignIn (the same, marked App)
       //   joinedClasses  web + app "Leave class" (joinClass adds through the Admin SDK)
       // The allowed keys are bounded in VALUE as well (ownerProfileValuesOk). Unbounded, any one of them
       // could pad the doc up to Firestore's 1 MiB document limit, and then every Admin write that grows
@@ -501,6 +502,7 @@ service cloud.firestore {
       // the bounds (a migrated name longer than 120 characters) still accepts an edit to another key.
       //  • displayName    a string of at most 120 characters
       //  • lastSignIn     serverTimestamp() only
+      //  • lastAppSignIn  serverTimestamp() only (the app's REST commit transform REQUEST_TIME)
       //  • prefs          a map in which only the three boolean switches change; any other key already
       //                   in it rides along untouched (Settings writes the whole map back)
       //  • joinedClasses  a list drawn from the stored one and no longer than it: "Leave class" removes
@@ -511,6 +513,7 @@ service cloud.firestore {
         return (!('displayName' in changed)
                  || (after.get('displayName', null) is string && after.displayName.size() <= 120))
             && (!('lastSignIn' in changed) || after.get('lastSignIn', null) == request.time)
+            && (!('lastAppSignIn' in changed) || after.get('lastAppSignIn', null) == request.time)
             && (!('prefs' in changed)
                  || (after.get('prefs', null) is map
                      && ownerPrefsChangeOk(after.prefs, before.get('prefs', null) is map ? before.prefs : {})))
@@ -528,17 +531,18 @@ service cloud.firestore {
       }
 
       // Create is narrower still. The only client writes that can meet a missing doc are one-key upserts:
-      // recordSignIn {lastSignIn} and ensureDisplayName {displayName} (setDoc merge), and the app's profile
+      // recordSignIn {lastSignIn} and ensureDisplayName {displayName} (setDoc merge), the app's
+      // recordAppSignIn {lastAppSignIn} (a commit with no precondition), and the app's profile
       // PATCH {displayName} (no exists precondition). Settings (prefs) and Leave class (joinedClasses) are
       // updates that need the doc to exist. A doc created that way holds none of the server keys, so it is
       // unsuspended — which a missing doc already was — and it gives suspendAuthor (update-only, not-found
       // on a missing doc) something to write.
       allow create: if isOwner(userId)
-                    && request.resource.data.keys().hasOnly(['displayName', 'lastSignIn'])
+                    && request.resource.data.keys().hasOnly(['displayName', 'lastSignIn', 'lastAppSignIn'])
                     && ownerProfileValuesOk(request.resource.data.keys(), {});
       allow update: if isOwner(userId)
                     && request.resource.data.diff(resource.data).affectedKeys()
-                         .hasOnly(['displayName', 'prefs', 'lastSignIn', 'joinedClasses'])
+                         .hasOnly(['displayName', 'prefs', 'lastSignIn', 'lastAppSignIn', 'joinedClasses'])
                     && ownerProfileValuesOk(request.resource.data.diff(resource.data).affectedKeys(), resource.data);
       // No client delete: account deletion is the deleteAccount callable (recursiveDelete, Admin SDK).
       // A claim holder can still be without a doc, though. onUserSignIn writes the doc before minting the

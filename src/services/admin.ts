@@ -15,7 +15,12 @@ export interface AdminUserRow {
   email: string;
   role: string;
   createdAtMillis: number | null;
-  lastActivityMillis: number | null; // recorded last sign-in, else newest experiment edit/comment; null if unknown
+  lastActivityMillis: number | null; // newest recorded sign-in (web or app), else newest experiment edit/comment; null if unknown
+  // Where lastActivityMillis came from: the website's or the app's sign-in stamp, or null when it
+  // is the derived fallback (or unknown).
+  lastActivityVia: 'web' | 'app' | null;
+  lastWebSignInMillis: number | null; // users/{id}.lastSignIn
+  lastAppSignInMillis: number | null; // users/{id}.lastAppSignIn
   clips: number; // non-trashed experiments the user owns
   comments: number; // comments authored across all experiments
 }
@@ -66,6 +71,17 @@ export interface AdminUsersResult {
  * collection group, so this is three reads regardless of user count (vs. telelab's per-user
  * recompute loop).
  */
+function lastActivity(
+  web: number | null,
+  app: number | null,
+  derived: number | null,
+): Pick<AdminUserRow, 'lastActivityMillis' | 'lastActivityVia' | 'lastWebSignInMillis' | 'lastAppSignInMillis'> {
+  const stamps = { lastWebSignInMillis: web, lastAppSignInMillis: app };
+  if (web != null && (app == null || web >= app)) return { ...stamps, lastActivityMillis: web, lastActivityVia: 'web' };
+  if (app != null) return { ...stamps, lastActivityMillis: app, lastActivityVia: 'app' };
+  return { ...stamps, lastActivityMillis: derived, lastActivityVia: null };
+}
+
 export async function listAllUsers(): Promise<AdminUsersResult> {
   const [usersSnap, expSnap, commentsSnap] = await Promise.all([
     getDocs(collection(firebaseDatabase, 'users')),
@@ -73,10 +89,11 @@ export async function listAllUsers(): Promise<AdminUsersResult> {
     getDocs(collectionGroup(firebaseDatabase, 'comments')),
   ]);
 
-  // Last activity per user: prefer the recorded sign-in time (users/{id}.lastSignIn, stamped by
-  // the auth listener). When a user has no stamp yet — they last signed in before the feature
-  // shipped — fall back to the newest signal we can derive: an experiment created/edited or a
-  // comment posted.
+  // Last activity per user: prefer the newest recorded sign-in time — users/{id}.lastSignIn,
+  // stamped by the website's auth listener, or users/{id}.lastAppSignIn, stamped by the app on
+  // sign-in, startup and every return to the foreground. When a user has neither — they last
+  // signed in before the stamps shipped — fall back to the newest signal we can derive: an
+  // experiment created/edited or a comment posted.
   const lastActivityByUser = new Map<string, number>();
   const bumpActivity = (id: string, ms: number | null) => {
     if (ms == null) return;
@@ -120,7 +137,11 @@ export async function listAllUsers(): Promise<AdminUsersResult> {
       email: (data.email as string) ?? '',
       role,
       createdAtMillis: data.createdAt?.toMillis?.() ?? null,
-      lastActivityMillis: data.lastSignIn?.toMillis?.() ?? lastActivityByUser.get(id) ?? null,
+      ...lastActivity(
+        data.lastSignIn?.toMillis?.() ?? null,
+        data.lastAppSignIn?.toMillis?.() ?? null,
+        lastActivityByUser.get(id) ?? null,
+      ),
       clips: clipsByOwner.get(id) ?? 0,
       comments: commentsBySender.get(id) ?? 0,
     };
