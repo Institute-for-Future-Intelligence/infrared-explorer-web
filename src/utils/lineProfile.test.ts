@@ -137,8 +137,8 @@ describe('sampleHeatFlow', () => {
       [3, 5, 7].map((density) => count({ ...box, density })),
       [16, 49, 100],
     );
-    // twice as wide, twice the columns (to the cap of 11); half as tall, half the rows
-    assert.equal(count({ ...box, rx: box.rx * 2, density: 3 }), 9 * 4);
+    // twice as wide, twice the columns (to Low's cap of 8 a side); half as tall, half the rows
+    assert.equal(count({ ...box, rx: box.rx * 2, density: 3 }), 8 * 4);
     assert.equal(count({ ...box, ry: box.ry / 2 }), 7 * 4);
     const length = (arrowSize: number) => {
       const a = sampleHeatFlowArrows(even.temps, even.width, even.height, { ...flow, arrowSize }, 300, 400)[10];

@@ -1055,13 +1055,20 @@ const FLOW_SPACING: Record<number, number> = {3: 66, 5: 40, 7: 28};
  * are there because a region can be dragged as large as the picture, and every
  * point is a single-pixel read on the live camera and a series kept for every
  * frame of a recording: past them a larger region's points are simply set
- * wider apart. They are generous on purpose — at any size short of most of
- * the picture the three densities still give three different lattices.
+ * wider apart. They are High's; the other densities' are smaller in step with
+ * their spacing (flowCapScale: 14 a side and 147 in all at Medium, 8 and 54
+ * at Low), so a region large enough to reach the caps still has three
+ * different lattices — with one cap for all three, Medium and High came out
+ * the same on any region that filled much of the picture.
  */
 const FLOW_GRID_MIN = 2;
 const FLOW_GRID_MAX = 20;
 const FLOW_POINTS_MAX = 300;
 const FLOW_GRID_DEFAULT = 5;
+
+/** A density's caps as a part of High's: the ratio of High's spacing to its own. */
+const flowCapScale = (density: number): number =>
+  FLOW_SPACING[FLOW_DENSITIES[FLOW_DENSITIES.length - 1]] / FLOW_SPACING[density];
 
 const gridCount = (n: unknown): number =>
   typeof n === 'number' && Number.isInteger(n) && n >= FLOW_GRID_MIN && n <= FLOW_GRID_MAX
@@ -1084,15 +1091,19 @@ export const flowGrid = (flow: {cols?: number; rows?: number}): {cols: number; r
  * finds the same points without knowing the view.
  */
 export function fitFlowGrid(flow: FlowShape, w: number, h: number): FlowShape {
-  const spacing = (FLOW_SPACING[flowDensity(flow)] * w) / 1080;
-  const bound = (n: number): number => Math.max(FLOW_GRID_MIN, Math.min(FLOW_GRID_MAX, n));
+  const density = flowDensity(flow);
+  const spacing = (FLOW_SPACING[density] * w) / 1080;
+  const scale = flowCapScale(density);
+  const sideMax = Math.round(FLOW_GRID_MAX * scale);
+  const pointsMax = Math.round(FLOW_POINTS_MAX * scale * scale);
+  const bound = (n: number): number => Math.max(FLOW_GRID_MIN, Math.min(sideMax, n));
   const count = (extentPx: number): number =>
     spacing > 0 ? bound(Math.round(extentPx / spacing)) : FLOW_GRID_DEFAULT;
   let cols = count(2 * flow.rx * w);
   let rows = count(2 * flow.ry * h);
-  if (cols * rows > FLOW_POINTS_MAX) {
+  if (cols * rows > pointsMax) {
     // Too many in all: fewer of both, in the same proportion.
-    const shrink = Math.sqrt(FLOW_POINTS_MAX / (cols * rows));
+    const shrink = Math.sqrt(pointsMax / (cols * rows));
     cols = bound(Math.floor(cols * shrink));
     rows = bound(Math.floor(rows * shrink));
   }
