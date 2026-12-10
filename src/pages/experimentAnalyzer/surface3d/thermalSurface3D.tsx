@@ -493,6 +493,23 @@ const ThermalSurface3D = ({
   };
   const showBar = hasBar || onSwap || canFullscreen;
 
+  // The colour legend runs from the top down to just above the bottom bar, so it needs that bar's height.
+  const barRef = useRef<HTMLDivElement>(null);
+  const [barHeight, setBarHeight] = useState(0);
+  const hasBody = ready && !!data;
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) {
+      setBarHeight(0);
+      return;
+    }
+    const measure = () => setBarHeight(el.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [showBar, hasBody]);
+
   const body =
     ready && data ? (
       <>
@@ -533,12 +550,16 @@ const ThermalSurface3D = ({
           </button>
         </div>
 
-        {/* Color scale legend (in the user's display unit). */}
+        {/* Color scale legend (in the user's display unit), the full height between the top and the bar. */}
         <div
           style={{
             position: 'absolute',
             right: pad,
             top: pad,
+            bottom: (showBar ? barHeight : 0) + pad,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
             padding: compact ? '6px 8px' : '8px 10px',
             borderRadius: 6,
             background: 'rgba(0,0,0,0.55)',
@@ -554,7 +575,8 @@ const ThermalSurface3D = ({
           <div
             style={{
               width: compact ? 10 : 12,
-              height: compact ? 70 : 120,
+              flex: 1,
+              minHeight: 0,
               borderRadius: 3,
               background: `linear-gradient(to top, ${temp01ToCss(0)}, ${temp01ToCss(0.5)}, ${temp01ToCss(1)})`,
             }}
@@ -581,6 +603,7 @@ const ThermalSurface3D = ({
 
         {showBar && (
           <div
+            ref={barRef}
             style={{
               position: 'absolute',
               left: 0,
