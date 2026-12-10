@@ -227,6 +227,12 @@ export interface VideoExportJob {
    * frame cannot be made before the one in front of it is done: the player stepping through for a capture.
    */
   ahead?: number;
+  /**
+   * The pictures have fine detail in them (the overlays: text, thin lines), not a thermal picture's smooth
+   * shades alone: the whole bitrate is spent on them (see where the encoder is set up). Some five times
+   * the file.
+   */
+  fine?: boolean;
   /** Called as frames are written: `done` of `total`. */
   onProgress?: (done: number, total: number) => void;
   signal?: AbortSignal;
@@ -335,7 +341,24 @@ export async function exportVideo(job: VideoExportJob): Promise<Blob> {
 
   const target = new BufferTarget();
   const output = new Output({ format, target });
-  const source = new CanvasSource(canvas, { codec, quality, keyFrameInterval: 2 });
+  const source = new CanvasSource(canvas, {
+    codec,
+    quality,
+    keyFrameInterval: 2,
+    // A picture with fine detail: the encoder is told how many frames a second it is given. Untold, it
+    // reckons on thirty, and spends on each of these five or so a thirtieth of a second's share of the
+    // bitrate — the video comes out at about a fifth of the bitrate asked for. A smooth thermal picture
+    // looks no worse for that, and its videos are left the size they have been; the overlays' text and
+    // the isotherms came out as mush (2026-12-09). (Not the track's own frameRate, which would also move
+    // every frame's time onto a grid; a camera-timed take's frames are not on one.)
+    ...(job.fine
+      ? {
+          onEncoderConfig: (config: VideoEncoderConfig) => {
+            config.framerate = fps;
+          },
+        }
+      : {}),
+  });
   output.addVideoTrack(source);
   let started = false;
   try {

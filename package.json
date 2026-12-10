@@ -55,6 +55,7 @@
     "lodash": "^4.17.21",
     "lucide-react": "^1.24.0",
     "mediabunny": "^1.66.5",
+    "modern-screenshot": "^4.7.0",
     "pako": "^2.1.0",
     "pngjs": "^7.0.0",
     "react": "^18.3.1",

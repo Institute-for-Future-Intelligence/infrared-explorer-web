@@ -21,8 +21,9 @@ import type { VideoExportOutcome } from '../../../utils/videoExport';
  *
  * One thing here the app does not have: "Include overlays" draws what is on the player into the video —
  * thermometers with their readings, lines, notes, the scale bar, charts laid over the player — by having
- * the player step through the recording and capturing its box at every frame. Much slower, and the size
- * of the box on screen.
+ * the player step through the recording and capturing its box at every frame. Slower (a few times the
+ * clean video's time at worst, since 2026-12-09; it had been ten times), a larger file (the text and lines
+ * get the whole bitrate), and the size of the box on screen.
  *
  * The views are ticks, in the app's order — Blended, Infrared, Visible — and it opens with the one on
  * screen ticked; Export is dimmed with none. Each ticked view becomes a file of its own, made one after
@@ -324,7 +325,7 @@ const SaveVideoDialog = ({ views, shown, title, frameCount, seconds, exportView,
             </Checkbox>
             <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0 24px', fontSize: 12 }}>
               {overlays
-                ? 'Thermometers, lines, notes, the scale bar and charts on the player are drawn into the video, as they show now. Much slower: the player steps through every frame — keep this tab in front.'
+                ? 'Thermometers, lines, notes, the scale bar and charts on the player are drawn into the video, as they show now. Slower, and a larger file: the player steps through every frame — keep this tab in front.'
                 : 'Off: the picture alone, without thermometers, notes and charts.'}
             </Typography.Paragraph>
           </div>

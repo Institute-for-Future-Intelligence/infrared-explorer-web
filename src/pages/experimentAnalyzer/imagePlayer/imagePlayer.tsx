@@ -86,7 +86,7 @@ import { useAnalyzerHistory } from '../useAnalyzerHistory';
 import { usePlayheadMemory } from '../usePlayheadMemory';
 import { useTemperatureUnitMemory } from '../useTemperatureUnitMemory';
 import {
-  captureElementCanvas,
+  createElementCapturer,
   captureElementImage,
   captureElementThumbnail,
   exportElementToPNG,
@@ -171,7 +171,11 @@ const CAPTURE_POLL_MS = 60;
 // A video with the overlays drawn in: how long a frame is waited for to come up on the player before the
 // frame in front of it is written again, and how often it is looked for.
 const VIDEO_CAPTURE_WAIT_MS = 8000;
-const VIDEO_CAPTURE_POLL_MS = 15;
+const VIDEO_CAPTURE_POLL_MS = 4;
+// How many frames past the one coming up are fetched meanwhile, and how many captures are under way at
+// once (one at the player, the others being drawn).
+const VIDEO_CAPTURE_PRELOAD = 6;
+const VIDEO_CAPTURE_AHEAD = 3;
 
 // Playback-speed multipliers the control-bar button cycles through.
 const PLAYBACK_SPEEDS = [0.5, 1, 2, 4];
@@ -1424,7 +1428,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // same thing; else what it is likely to weigh, told from the videos held of the other views (each came
   // out at some part of its ceiling: videoBytesAbout); else, with none made yet, the most one is expected
   // to weigh — from the size of the view's first picture, or with the overlays from the size the player
-  // box is captured at (always the ceiling: no video with the overlays is held to go by).
+  // box is captured at (no video with the overlays is held to go by, but its encoder spends the bitrate
+  // asked for, so that is about its size).
   const videoCeilingsRef = useRef<Partial<Record<ViewMode, { sig: string; bytes: number }>>>({});
   const videoCeilingOf = async (mode: ViewMode): Promise<number> => {
     const sig = videoSig(mode);
@@ -1446,7 +1451,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       const scale = videoCaptureScale(el.clientWidth, el.clientHeight);
       return {
         bytes: videoBytesCeiling(el.clientWidth * scale, el.clientHeight * scale, 0, frames, videoTimeOf(frames)),
-        kind: 'ceiling',
+        // (The whole bitrate is spent on a video with the overlays, give or take: about that, not at most.)
+        kind: 'about',
       };
     }
     const kept = madeVideosRef.current[mode];
@@ -1473,9 +1479,15 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // notes, the isotherms, the scale bar and the charts laid over the player, whatever is showing. Nothing
   // draws those but the player itself, so the player steps through the recording in that view, one frame
   // at a time, and each is captured once it is up (the picture, then the readings and what is drawn from
-  // the frame's temperatures). Far slower than the clean video for it — a capture is a redraw of the box —
-  // and its picture is the size of the box on screen, not of the stored frames. The view and the playhead
-  // go back to where they were when it ends. The 3D surface, up in place, is left out: it has its own clock.
+  // the frame's temperatures). Its picture is the size of the box on screen, not of the stored frames. The
+  // view and the playhead go back to where they were when it ends. The 3D surface, up in place, is left
+  // out: it has its own clock.
+  // Its speed (2026-12-09: it had been some 0.4 s a frame, and was found too slow). The capture is
+  // utils/exporters' createElementCapturer — in Chromium the box copied into an SVG the browser draws
+  // itself, some 20 ms of copying where html2canvas took 400 — and only the copying needs the frame up:
+  // the next frame comes up while the last one's picture is drawn (VIDEO_CAPTURE_AHEAD at once, each
+  // waiting its turn at the player). What is left is mostly the player's own work on a frame: fetching
+  // it, a Blended picture's making, the isotherms' contours.
   const shownSrcRef = useRef<ImageSrc>(undefined);
   shownSrcRef.current = currFrameImg;
   const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -1508,23 +1520,45 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       setViewMode(view);
     };
     const scale = videoCaptureScale(el.clientWidth, el.clientHeight);
+    const capturer = await createElementCapturer(el, { scale, ignoreSelector: SURFACE3D_INLINE_SELECTOR });
+    // The frames come up one after another, in the order they are asked for; once the export is over
+    // (done, cancelled, failed) the ones still waiting their turn are not shown at all.
+    let over = false;
+    let turn: Promise<unknown> = Promise.resolve();
+    const inTurn = <T,>(step: () => Promise<T>): Promise<T> => {
+      const mine = turn.then(() => {
+        if (over) throw new Error('The export is over.');
+        return step();
+      });
+      turn = mine.catch(() => {});
+      return mine;
+    };
     try {
       if (mode !== before.mode) showView(mode);
       return await exportVideo({
         frameCount: lastFrameIndex + 1,
         timeOf: videoTimeOf,
         makeFrame: async (index) => {
-          await showForCapture(index, mode);
-          // (The frames ahead are fetched while this one is drawn.)
-          preloadFrame(placeOfFrame(index) + 1, 3);
-          return captureElementCanvas(el, { scale, ignoreSelector: SURFACE3D_INLINE_SELECTOR });
+          const taken = await inTurn(async () => {
+            await showForCapture(index, mode);
+            // (The frames ahead are fetched while this one is read.)
+            preloadFrame(placeOfFrame(index) + 1, VIDEO_CAPTURE_PRELOAD);
+            return capturer.take();
+          });
+          return taken.canvas;
         },
-        // The box is upright already, and only one frame can be up at a time.
+        // The box is upright already. Only one frame can be up at a time, but its picture is still being
+        // drawn while the next ones come up.
         rotation: 0,
-        ahead: 1,
+        ahead: VIDEO_CAPTURE_AHEAD,
+        // (Text and thin lines: the encoder spends the whole bitrate on them.)
+        fine: true,
         ...options,
       });
     } finally {
+      over = true;
+      await turn;
+      capturer.dispose();
       if (viewModeRef.current !== before.mode) showView(before.mode);
       void updateFrame(before.index).catch(() => {});
     }
