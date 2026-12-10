@@ -8,7 +8,7 @@ import {
   steadyColumn,
   steadyReference,
 } from './referenceSeries';
-import { fitNewtonCooling } from './curveFit';
+import { fitCurve } from './curveFit';
 
 describe('relativeToReference', () => {
   const rows = [
@@ -112,8 +112,11 @@ describe('relativeToReference', () => {
       return { time: t, T1: 20 + drift, T2: 20 + drift - Math.exp(-t / 300) };
     });
     const out = relativeToReference(measured, ['T1', 'T2'], 'T1');
-    const fit = fitNewtonCooling(out.map((r) => ({ t: r.time, T: r.T2 as number })));
-    assert.ok(fit);
+    const fit = fitCurve(
+      out.map((r) => ({ t: r.time, T: r.T2 as number })),
+      'exp',
+    );
+    assert.ok(fit && fit.model === 'exp');
     assert.ok(Math.abs(fit.tau - 300) < 3, `tau ${fit.tau}`);
     assert.ok(Math.abs(fit.tInf) < 0.01, `tInf ${fit.tInf}`);
     assert.equal(fit.direction, 'heating');

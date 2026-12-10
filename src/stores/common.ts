@@ -35,6 +35,7 @@ import { newThermometerIdentity, settleThermometers } from '../utils/sensorIdent
 import type { RulerGeometry } from '../measure/core/probeShapes';
 import { readViewerPref, writeViewerPref } from '../utils/viewerPrefs';
 import { TransportClock } from '../utils/frameTime';
+import type { FitChoice } from '../utils/curveFit';
 import { validColorIndex } from '../utils/constants';
 
 enableMapSet();
@@ -486,16 +487,21 @@ interface CommonStoreState {
   profileGradientRange: [number, number] | null;
   setProfileGradientRange: (range: [number, number] | null) => void;
 
-  // ---- T(t) cooling / heating curve fit ----
-  // Armed by the fit button on the T(t) chart: the user drag-selects a TIME window and each thermometer
-  // series gets a Newton cooling/heating exponential fit (τ, T∞, R²) shown in a readout strip. Transient UI
-  // state, mirroring the T(r) gradient tool above. timeFitRange holds the selected [t0, t1] in SECONDS, or
+  // ---- T(t) curve fit ----
+  // Armed from the fit menu on the T(t) chart: the user drag-selects a TIME window and each series is
+  // fitted over it with the chosen model (utils/curveFit: a line, one or two exponentials, √t, a smooth
+  // trend — or Auto, the simplest law each curve supports), its numbers shown in a readout strip. Transient
+  // UI state, mirroring the T(r) gradient tool above. timeFitRange holds the selected [t0, t1] in SECONDS, or
   // null = the whole clip (the default on arm — unlike the profile tool's fixed [0,1], the time axis max
   // varies per clip, so "full span" is expressed as null and the chart fills it in). Like the gradient
   // tool: arming draws the fitted curves at once without maximizing, the readout strip shows only on the
   // maximized chart or the grid's only chart, and the mode ends when the T(t) chart is turned off.
+  // timeFitModel is the model last chosen: it outlives the tool being turned off and the window being
+  // redrawn, so the next arming fits the same way.
   timeFitMode: boolean;
   setTimeFitMode: (on: boolean) => void;
+  timeFitModel: FitChoice;
+  setTimeFitModel: (model: FitChoice) => void;
   timeFitRange: [number, number] | null;
   setTimeFitRange: (range: [number, number] | null) => void;
 
@@ -1004,6 +1010,12 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         // The whole clip (null) either way: on, every series shows its whole-curve fit immediately and a
         // drag then narrows the window (a bare click resets back to full); off, the selection is dropped.
         state.timeFitRange = null;
+      });
+    },
+    timeFitModel: 'auto',
+    setTimeFitModel(model) {
+      immerSet((state) => {
+        state.timeFitModel = model;
       });
     },
     timeFitRange: null,

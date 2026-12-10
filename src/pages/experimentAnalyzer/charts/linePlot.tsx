@@ -39,7 +39,17 @@ import {
   TransportClock,
 } from '../../../utils/frameTime';
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
-import { ExpFit, MIN_FIT_POINTS, fitNewtonCooling, sampleExpFit } from '../../../utils/curveFit';
+import {
+  CurveFit,
+  FIT_CHOICES,
+  FitChoice,
+  FitModel,
+  fitCurve,
+  fitMeanRate,
+  fitNetChange,
+  minFitPoints,
+  sampleFit,
+} from '../../../utils/curveFit';
 import { formatDelta, referenceCsvRows, relativeToReference, steadyReference } from '../../../utils/referenceSeries';
 import { arcOf, lineMeanC, lineMeanCount, pathOf } from '../../../utils/lineProfile';
 import { shapeKey } from '../../../measure/core/probeShapes';
@@ -311,8 +321,8 @@ const ReadoutLabels = ({ xAxisMap, yAxisMap, offset, playhead, hover, hoverAxis,
   );
 };
 
-// One thermometer series' fit over the selected window: its label/colour, the fit (null when it couldn't be
-// fit), and how many finite points fell in the window (to explain a null as "too few points" vs "no decay").
+// One series' fit over the selected window: its label/colour, the fit (null when it couldn't be fit), and how
+// many finite points fell in the window (to explain a null as "too few points" vs "nothing to fit").
 interface FitSeries {
   id: string;
   // The thermometer or line the series is read from — what a selection / hover on the frame names. (A
@@ -322,7 +332,7 @@ interface FitSeries {
   ring: number | null;
   name: string;
   color: string;
-  fit: ExpFit | null;
+  fit: CurveFit | null;
   points: number;
 }
 interface FitResult {
@@ -332,19 +342,65 @@ interface FitResult {
 }
 
 // Adaptive time-constant formatting: τ can be sub-second or many minutes. Keep the primary read in seconds
-// (the chart's x-unit), adding a minutes hint once seconds get hard to eyeball.
-const fmtTau = (s: number): string => {
+// (the chart's x-unit), adding a minutes hint once seconds get hard to eyeball. With its standard error
+// when the fit has one worth writing (a thousandth of τ or more): "62.0 ± 4.8 s".
+const fmtSeconds = (s: number): string =>
+  s < 1 ? `${Number(s.toPrecision(2))}` : s < 100 ? s.toFixed(1) : s.toFixed(0);
+const fmtTau = (s: number, err?: number | null): string => {
   if (!Number.isFinite(s) || s <= 0) return '—';
-  if (s < 1) return `${Number(s.toPrecision(2))} s`;
-  if (s < 100) return `${s.toFixed(1)} s`;
-  if (s < 600) return `${s.toFixed(0)} s`;
-  return `${s.toFixed(0)} s (${(s / 60).toFixed(1)} min)`;
+  const pm = err != null && Number.isFinite(err) && err >= s * 1e-3 ? ` ± ${fmtSeconds(err)}` : '';
+  return `${fmtSeconds(s)}${pm} s${s >= 600 ? ` (${(s / 60).toFixed(1)} min)` : ''}`;
 };
 
-// The fitted cooling/heating curves, drawn as dashed SVG paths over the plot through one <Customized> layer so
-// they share the chart's x/y scales. Each fit is sampled across the selected window and clipped to the plot
-// area (a weakly-constrained fit can extrapolate off-band). `fits` is threaded by the caller; the scale maps
-// and plot `offset` are injected by recharts.
+// The time unit a window's rates are written in — per second on a short window, per minute on one of
+// minutes to hours, per hour on a long time-lapse — so every row of the readout reads in one unit and
+// none of them as "0.003 °C/s".
+interface RateUnit {
+  per: string;
+  seconds: number;
+}
+const rateUnitFor = (windowSeconds: number): RateUnit =>
+  windowSeconds < 180
+    ? { per: 's', seconds: 1 }
+    : windowSeconds < 3 * 3600
+      ? { per: 'min', seconds: 60 }
+      : { per: 'h', seconds: 3600 };
+// A signed number to about three figures: "+0.19", "-12.4", "+0.004".
+const fmtSigned = (v: number): string => formatDelta(v, Math.abs(v) >= 10 ? 1 : Math.abs(v) >= 0.1 ? 2 : 3);
+const fmtRate = (perSecond: number, ru: RateUnit, unitSym: string): string =>
+  `${fmtSigned(perSecond * ru.seconds)} ${unitSym}/${ru.per}`;
+
+// What Auto writes beside a curve: the law it kept for it.
+const MODEL_TAG: Record<FitModel, string> = {
+  linear: 'linear',
+  exp: 'exp',
+  exp2: '2 exp',
+  sqrt: '√t',
+  smooth: 'trend',
+};
+
+// The model's law as the readout's heading writes it, in T or — with a reference — ΔT.
+const fitFormula = (choice: FitChoice, y: string): string => {
+  switch (choice) {
+    case 'auto':
+      return 'the simplest law each curve supports';
+    case 'linear':
+      return `${y} = ${y}₀ + r·t`;
+    case 'exp':
+      return `${y} = ${y}∞ + (${y}₀−${y}∞)·e^(−t/τ)`;
+    case 'exp2':
+      return `${y} = ${y}∞ + A₁·e^(−t/τ₁) + A₂·e^(−t/τ₂)`;
+    case 'sqrt':
+      return `${y} = ${y}₀ + c·√t, t counted from the window’s start`;
+    case 'smooth':
+      return 'no law assumed';
+  }
+};
+
+// The fitted curves, drawn as dashed SVG paths over the plot through one <Customized> layer so they share
+// the chart's x/y scales. Each fit is sampled across the selected window and clipped to the plot area (a
+// weakly-constrained fit can extrapolate off-band). `fits` is threaded by the caller; the scale maps and
+// plot `offset` are injected by recharts.
 const FIT_CLIP_ID = 'tt-fit-clip';
 const FitCurves = ({ xAxisMap, yAxisMap, offset, fits, emphasis, hoveredRing }: any) => {
   if (!xAxisMap || !yAxisMap || !offset || !fits) return null;
@@ -361,7 +417,7 @@ const FitCurves = ({ xAxisMap, yAxisMap, offset, fits, emphasis, hoveredRing }: 
       <g clipPath={`url(#${FIT_CLIP_ID})`}>
         {(fits.perTherm as FitSeries[]).map((p) => {
           if (!p.fit) return null;
-          const pts = sampleExpFit(p.fit, fits.lo, fits.hi, 64);
+          const pts = sampleFit(p.fit, fits.lo, fits.hi);
           const d = pts
             .map((q, i) => `${i === 0 ? 'M' : 'L'}${xScale(q.t).toFixed(1)},${yScale(q.T).toFixed(1)}`)
             .join(' ');
@@ -525,12 +581,16 @@ const LinePlot = React.memo(
     // (the effects it exists to show are tenths of a degree), else the plain value.
     const fmtValue = (v: number, digits = 1) => (delta ? formatDelta(v) : v.toFixed(digits));
 
-    // Cooling/heating curve-fit tool: drag-select a time window and fit an exponential per thermometer. Mode +
-    // window are transient store state (cleared on leave), mirroring the T(r) gradient tool. Arming it just
-    // draws the fitted curves, wherever the chart is; the numbers (τ, T∞, R²) need room, so their strip shows
-    // only on the maximized chart or the grid's only chart — never in a shared grid cell or on the player.
+    // Curve-fit tool: drag-select a time window and fit each series over it with the model chosen in the
+    // fit menu (utils/curveFit — Auto, a line, one or two exponentials, √t, a smooth trend). Mode + window
+    // are transient store state (cleared on leave), mirroring the T(r) gradient tool; the model is kept.
+    // Arming it just draws the fitted curves, wherever the chart is; the numbers need room, so their strip
+    // shows only on the maximized chart or the grid's only chart — never in a shared grid cell or on the
+    // player.
     const fitMode = useCommonStore((state) => state.timeFitMode);
     const setFitMode = useCommonStore((state) => state.setTimeFitMode);
+    const fitModel = useCommonStore((state) => state.timeFitModel);
+    const setFitModel = useCommonStore((state) => state.setTimeFitModel);
     const fitRange = useCommonStore((state) => state.timeFitRange);
     const setFitRange = useCommonStore((state) => state.setTimeFitRange);
     const showFitDetails = !overlay.active && (maximized || alone);
@@ -785,10 +845,11 @@ const LinePlot = React.memo(
       return Number.isFinite(t) ? Math.min(maxTime, Math.max(0, t)) : null;
     };
 
-    // Per-thermometer exponential fit over the selected window (whole clip when nothing is dragged). Keyed on
-    // the sampled series + window + thermometer set, so it recomputes on a drag / add / delete — not on every
-    // playback frame (the fit is over the window, not the current frame). Reads the already-built `data` rows,
-    // whose temperatures are in the display unit, so τ comes out in seconds and T∞ in the shown unit.
+    // Each series' fit over the selected window (whole clip when nothing is dragged), with the chosen model.
+    // Keyed on the sampled series + window + model + thermometer set, so it recomputes on a drag / add /
+    // delete — not on every playback frame (the fit is over the window, not the current frame). Reads the
+    // already-built `data` rows, whose temperatures are in the display unit, so a τ comes out in seconds, a
+    // rate in shown degrees per second and an asymptote in the shown unit.
     const thermoKey = thermometers.map((t, i) => `${t.id}:${t.name ?? ''}:${i}`).join('|');
     const fits: FitResult | null = useMemo(() => {
       if (!fitMode || !data?.length || (thermometers.length === 0 && lineCurves.length === 0)) return null;
@@ -813,12 +874,12 @@ const LinePlot = React.memo(
             ring: null,
             name: t.name?.trim() || `T${i + 1}`,
             color: seriesColor(t, i),
-            fit: fitNewtonCooling(pts),
+            fit: fitCurve(pts, fitModel),
             points: pts.length,
           },
         ];
       });
-      // A line sensor's mean cools and heats like a reading: each of its curves is fitted the same way.
+      // A line sensor's mean changes like a reading: each of its curves is fitted the same way.
       const perLine: FitSeries[] = lineCurves.map((curve) => {
         const pts = pointsOf(curve.key);
         return {
@@ -827,13 +888,13 @@ const LinePlot = React.memo(
           ring: curve.hoverRing,
           name: curve.name,
           color: curve.color,
-          fit: fitNewtonCooling(pts),
+          fit: fitCurve(pts, fitModel),
           points: pts.length,
         };
       });
       return { lo, hi, perTherm: [...perTherm, ...perLine] };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, fitMode, fitRange, thermoKey, linesKey, referenceIndex]);
+    }, [data, fitMode, fitModel, fitRange, thermoKey, linesKey, referenceIndex]);
 
     // The CSV's rows. A line sensor's column is headed by its name ("R1", "P2 67%"), not by its row key —
     // its difference column too ("P2 67% - T1"); a name two columns would share is numbered.
@@ -861,10 +922,67 @@ const LinePlot = React.memo(
     };
 
     const unitSym = temperatureSymbol(unit);
+    // One fit's numbers, as the readout strip writes them. What a law's numbers are differs by law — a rate,
+    // a time constant and an asymptote, two of each, a √t coefficient, a trend's net change — and a number
+    // the window does not pin down is not written at all: an exponential whose τ is undetermined (`weak`)
+    // reads as the mean rate it does show, and the slow half of two exponentials that is only a drift
+    // (`slowUnresolved`) as that drift's rate. R² closes every row.
+    const fitNumbers = (fit: CurveFit, ru: RateUnit): React.ReactNode => {
+      const primary: React.CSSProperties = { fontVariantNumeric: 'tabular-nums', fontWeight: 600 };
+      const secondary: React.CSSProperties = { color: '#555', fontVariantNumeric: 'tabular-nums' };
+      const muted: React.CSSProperties = { color: '#888', fontSize: 11 };
+      const asymptote = (v: number) => (
+        <span style={secondary}>{`${delta ? 'ΔT∞' : 'T∞'} ${fmtValue(v)}${unitSym}`}</span>
+      );
+      const approxRate = (note: string) => (
+        <>
+          <span style={primary}>{`≈ ${fmtRate(fitMeanRate(fit), ru, unitSym)}`}</span>
+          <span style={muted}>{note}</span>
+        </>
+      );
+      switch (fit.model) {
+        case 'linear':
+          return <span style={primary}>{fmtRate(fit.rate, ru, unitSym)}</span>;
+        case 'exp':
+          return fit.weak ? (
+            approxRate('time constant not determined in this window')
+          ) : (
+            <>
+              <span style={primary}>{`τ ${fmtTau(fit.tau, fit.tauErr)}`}</span>
+              {asymptote(fit.tInf)}
+              <span style={muted}>{fit.direction === 'heating' ? 'heat' : 'cool'}</span>
+            </>
+          );
+        case 'exp2':
+          if (fit.weak) return approxRate('two time constants not determined in this window');
+          return fit.slowUnresolved ? (
+            <>
+              <span style={primary}>{`τ ${fmtTau(fit.fast.tau, fit.fast.tauErr)}`}</span>
+              <span style={secondary}>{`then ${fmtRate(fit.slowRate, ru, unitSym)}`}</span>
+            </>
+          ) : (
+            <>
+              <span style={primary}>{`τ₁ ${fmtTau(fit.fast.tau, fit.fast.tauErr)}`}</span>
+              <span style={primary}>{`τ₂ ${fmtTau(fit.slow.tau, fit.slow.tauErr)}`}</span>
+              {asymptote(fit.tInf)}
+            </>
+          );
+        case 'sqrt':
+          return <span style={primary}>{`${fmtSigned(fit.coef * Math.sqrt(ru.seconds))} ${unitSym}/√${ru.per}`}</span>;
+        case 'smooth':
+          return (
+            <>
+              <span style={primary}>{`net ${fmtSigned(fitNetChange(fit))}${unitSym}`}</span>
+              <span style={secondary}>{`mean ${fmtRate(fitMeanRate(fit), ru, unitSym)}`}</span>
+            </>
+          );
+      }
+    };
     // Fit readout — a strip BELOW the plot (like the T(r) gradient panel), so it never covers the curves; the
-    // plot shrinks to make room. One entry per thermometer: τ, T∞, R², and cool/heat. Part of the
-    // chart-container, so it's included in the PNG export. Only while the tool is armed and the chart has the
-    // room (showFitDetails); elsewhere the fit shows as its curves alone.
+    // plot shrinks to make room. One entry per series: its numbers (fitNumbers) and R², and under Auto the
+    // law that was kept for it. Part of the chart-container, so it's included in the PNG export. Only while
+    // the tool is armed and the chart has the room (showFitDetails); elsewhere the fit shows as its curves
+    // alone.
     const fitPanel =
       fitMode && showFitDetails ? (
         <div
@@ -882,10 +1000,11 @@ const LinePlot = React.memo(
           }}
         >
           <div style={{ marginBottom: 3 }}>
-            <span style={{ fontWeight: 700 }}>Cooling / heating fit</span>
+            <span style={{ fontWeight: 700 }}>
+              {`Curve fit · ${FIT_CHOICES.find((c) => c.value === fitModel)?.label ?? ''}`}
+            </span>
             <span style={{ color: '#999', marginLeft: 8, fontSize: 11 }}>
-              {delta ? 'ΔT = ΔT∞ + (ΔT₀−ΔT∞)·e^(−t/τ)' : 'T = T∞ + (T₀−T∞)·e^(−t/τ)'} · drag to select a time window
-              (click to reset)
+              {fitFormula(fitModel, delta ? 'ΔT' : 'T')} · drag to select a time window (click to reset)
             </span>
           </div>
           {fits && (
@@ -906,20 +1025,26 @@ const LinePlot = React.memo(
                   <span style={{ fontWeight: 600 }}>{p.name}</span>
                   {p.fit ? (
                     <>
-                      <span
-                        style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}
-                      >{`τ ${fmtTau(p.fit.tau)}`}</span>
-                      <span
-                        style={{ color: '#555', fontVariantNumeric: 'tabular-nums' }}
-                      >{`${delta ? 'ΔT∞' : 'T∞'} ${fmtValue(p.fit.tInf)}${unitSym}`}</span>
+                      {fitModel === 'auto' && (
+                        <span
+                          style={{
+                            color: '#137c7c',
+                            fontSize: 11,
+                            lineHeight: '15px',
+                            padding: '0 5px',
+                            border: '1px solid rgba(19,124,124,0.4)',
+                            borderRadius: 3,
+                          }}
+                        >
+                          {MODEL_TAG[p.fit.model]}
+                        </span>
+                      )}
+                      {fitNumbers(p.fit, rateUnitFor(fits.hi - fits.lo))}
                       <span style={{ color: '#999' }}>{`R² ${p.fit.r2.toFixed(2)}`}</span>
-                      <span style={{ color: '#888', fontSize: 11 }}>
-                        {p.fit.direction === 'heating' ? 'heat' : 'cool'}
-                      </span>
                     </>
                   ) : (
                     <span style={{ color: '#c0392b' }}>
-                      {p.points < MIN_FIT_POINTS ? 'too few points in window' : 'no clear curve'}
+                      {p.points < minFitPoints(fitModel) ? 'too few points in window' : 'nothing to fit in this window'}
                     </span>
                   )}
                 </span>
@@ -954,8 +1079,12 @@ const LinePlot = React.memo(
             onExportCSV={() => downloadCSV(timestampedName('temperature-time', 'csv'), csvRows())}
             maximized={maximized}
             onToggleMaximize={toggleMaximize}
-            fitActive={fitMode}
-            onToggleFit={() => setFitMode(!fitMode)}
+            // The fit menu: a model arms the tool (and is kept for the next arming), Off disarms it.
+            fit={fitMode ? fitModel : null}
+            onFit={(model) => {
+              if (model !== null) setFitModel(model);
+              setFitMode(model !== null);
+            }}
             // The ΔT menu lists the thermometers here; a saved id that names none of them shows as None.
             reference={{
               id: relative ? referenceId : null,
@@ -1236,9 +1365,9 @@ const LinePlot = React.memo(
                   />
                 ))}
 
-              {/* Fitted cooling/heating curves over the selected window, dashed, above the data lines and below
-                the hover readouts. Drawn via a Customized SVG layer so a smooth exponential (not a polyline
-                through data points) can be sampled and clipped to the plot. */}
+              {/* Fitted curves over the selected window, dashed, above the data lines and below the hover
+                readouts. Drawn via a Customized SVG layer so a smooth curve (not a polyline through data
+                points) can be sampled and clipped to the plot. */}
               {data && fits && (
                 <Customized
                   component={(rc: any) => (

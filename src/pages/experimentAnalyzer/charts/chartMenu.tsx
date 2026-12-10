@@ -16,6 +16,7 @@ import {
 import { CHART_MARGIN } from '../../../utils/constants';
 import { MAX_OVERLAY_CHARTS, MAX_VISIBLE_CHARTS } from '../../../stores/common';
 import { ExperimentGraphOption } from '../../../types';
+import { FIT_CHOICES, FitChoice } from '../../../utils/curveFit';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { ChartOverlayControl, useChartClose, useChartOverlay } from './useChartOverlay';
 
@@ -86,9 +87,11 @@ interface Props {
   // T(r) gradient tool (dT/dx) toggle — profile chart only. Omit both to hide the button.
   gradientActive?: boolean;
   onToggleGradient?: () => void;
-  // T(t) cooling/heating curve-fit tool toggle — line chart only. Omit both to hide the button.
-  fitActive?: boolean;
-  onToggleFit?: () => void;
+  // T(t) curve-fit tool — line chart only: a corner button with a menu of its own (ƒx), Off and the models
+  // a curve can be fitted with (utils/curveFit FIT_CHOICES). `fit` is the model in force, null while the
+  // tool is off; onFit(null) turns it off. Omit both to hide the button.
+  fit?: FitChoice | null;
+  onFit?: (model: FitChoice | null) => void;
   // Reference thermometer — line chart only: T(t) then plots every series as its difference from this probe
   // (LineChartSettings.referenceId). A corner button with a menu of its own (ΔT), beside the fit tool —
   // it changes what the chart plots, which the ☰'s display options don't (user, 2026-11-12). `id` null =
@@ -227,6 +230,35 @@ const ReferencePanel = ({
   </div>
 );
 
+// The fit menu's "off" row: a sentinel in the radio list, null to the chart (like NO_REFERENCE).
+const FIT_OFF = '__off__';
+
+/**
+ * The T(t) chart's fit menu, under its own corner button: Off, or the model every curve is fitted with over
+ * the selected time window — Auto picks, per curve, the simplest law the data supports. It swallows its
+ * clicks like the reference menu, so it stays open while one model after another is tried against the
+ * chart: which law a curve follows is the question the tool is there to answer.
+ */
+const FitPanel = ({ fit, onFit }: { fit: FitChoice | null; onFit: (model: FitChoice | null) => void }) => (
+  <div className="chart-menu-panel" style={{ minWidth: 170 }} onClick={(e) => e.stopPropagation()}>
+    <span className="chart-menu-label" style={{ fontWeight: 600 }}>
+      Curve fit
+    </span>
+    <Radio.Group
+      style={{ display: 'flex', flexDirection: 'column', rowGap: 6 }}
+      value={fit ?? FIT_OFF}
+      onChange={(e) => onFit(e.target.value === FIT_OFF ? null : e.target.value)}
+    >
+      <Radio value={FIT_OFF}>Off</Radio>
+      {FIT_CHOICES.map((c) => (
+        <Radio key={c.value} value={c.value}>
+          <span title={c.hint}>{c.label}</span>
+        </Radio>
+      ))}
+    </Radio.Group>
+  </div>
+);
+
 /**
  * The T(t) chart's Show menu, under its own corner button: a tick for the thermometers, one for the
  * thermorulers and one for the thermoprotractors (the two were one tick at first; user, 2026-12-07:
@@ -335,7 +367,7 @@ const RangeControl = ({
 };
 
 /**
- * Per-chart controls, pinned top-right: the tools (traces / gradient / the Show menu / the ΔT reference menu / fit), a
+ * Per-chart controls, pinned top-right: the tools (traces / gradient / the Show menu / the ΔT reference menu / the fit menu), a
  * hamburger menu offering Save as CSV / Save as Image and, when `controls` are supplied, telelab-style
  * line/symbol/grid display options, maximize / restore, the move to / from the player (next to the ✕ —
  * user, 2026-11-12) — and the ✕ that turns the chart off, always last, in the corner. The row shows only while the pointer is over the chart (App.css
@@ -352,8 +384,8 @@ const ChartMenu = ({
   onToggleGradient,
   tracesActive,
   onToggleTraces,
-  fitActive,
-  onToggleFit,
+  fit,
+  onFit,
   reference,
   onReference,
   onReferenceZero,
@@ -383,6 +415,9 @@ const ChartMenu = ({
   // The Show menu, held open the same way.
   const hasSensors = !!(sensors && onSensors);
   const [sensorsOpen, setSensorsOpen] = useState(false);
+  // The fit menu, held open the same way.
+  const [fitOpen, setFitOpen] = useState(false);
+  const fitLabel = FIT_CHOICES.find((c) => c.value === fit)?.label;
   const isMobile = useIsMobile();
   // The move button's arrow points where the chart goes: onto the player, left of the workspace — or
   // back to the workspace, right of the player. (Up / down on a phone, where the two are stacked.)
@@ -488,7 +523,7 @@ const ChartMenu = ({
     <div
       data-html2canvas-ignore
       className={
-        (menuOpen && hasMenu) || (referenceOpen && hasReference) || (sensorsOpen && hasSensors)
+        (menuOpen && hasMenu) || (referenceOpen && hasReference) || (sensorsOpen && hasSensors) || (fitOpen && !!onFit)
           ? 'chart-corner is-open'
           : 'chart-corner'
       }
@@ -567,14 +602,24 @@ const ChartMenu = ({
           </span>
         </Dropdown>
       )}
-      {onToggleFit && (
-        <FunctionOutlined
-          title={
-            fitActive ? 'Exit curve-fit tool' : 'Curve fit — draws a cooling/heating curve; drag to fit a time window'
-          }
-          style={fitActive ? ACTIVE_ICON_STYLE : ICON_STYLE}
-          onClick={onToggleFit}
-        />
+      {/* The fit menu: lit while a model is on, as a tool that is armed. */}
+      {onFit && (
+        <Dropdown
+          trigger={['click']}
+          placement="bottomRight"
+          popupRender={() => <FitPanel fit={fit ?? null} onFit={onFit} />}
+          open={fitOpen}
+          onOpenChange={setFitOpen}
+        >
+          <FunctionOutlined
+            title={
+              fitLabel
+                ? `Curve fit: ${fitLabel} — change or turn off`
+                : 'Curve fit — fits each curve over time; drag on the chart to fit a time window'
+            }
+            style={fit != null ? ACTIVE_ICON_STYLE : ICON_STYLE}
+          />
+        </Dropdown>
       )}
       {hasMenu && (
         <Dropdown
