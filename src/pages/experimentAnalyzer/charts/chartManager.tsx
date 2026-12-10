@@ -33,6 +33,9 @@ export interface ChartManagerProps {
   // A frame's visible-light picture, for the colour–temperature chart (see useVisibleGrid). Absent on a
   // capture that kept none; the chart then says so.
   visibleFrame?: VisibleFrameFetcher;
+  // Which frame the per-frame charts (every one but T(t)) are drawn from, named on the control bar's
+  // clock (utils/frameTime frameInstantLabel) or as a photo's place in the set; each shows it over its plot.
+  frameLabel?: string;
 }
 
 // The Charts tab body: a chip row to pick which graphs to plot, then the plots themselves. Always
@@ -49,6 +52,7 @@ const ChartManager = ({
   buffer,
   hideTime = false,
   visibleFrame,
+  frameLabel,
 }: ChartManagerProps) => {
   const maximizedChart = useCommonStore((state) => state.maximizedChart);
   const savedOnPlayer = useCommonStore((state) => state.experimentMap.get(expId)?.chartSettings?.onPlayer);
@@ -113,6 +117,7 @@ const ChartManager = ({
       type="X"
       thermalData={thermalData}
       alone={alone}
+      frameLabel={frameLabel}
     />
   ) : null;
   const yChart = hasY ? (
@@ -123,20 +128,44 @@ const ChartManager = ({
       type="Y"
       thermalData={thermalData}
       alone={alone}
+      frameLabel={frameLabel}
     />
   ) : null;
   // Mounted whenever T(r) is on; ProfilePlot renders its own empty ("add a line") / loading states so the
   // slot stays put and the manager row above it is reachable even before a line exists or the frame lands.
   const profileChart = wantsProfile ? (
-    <ProfilePlot key="line" expId={expId} buffer={buffer} thermalData={thermalData} alone={alone} />
+    <ProfilePlot
+      key="line"
+      expId={expId}
+      buffer={buffer}
+      thermalData={thermalData}
+      alone={alone}
+      frameLabel={frameLabel}
+    />
   ) : null;
   // T(θ): the same chart over the thermoprotractors, against the angle along their arc.
   const angleChart = wantsAngle ? (
-    <ProfilePlot key="angle" kind="arc" expId={expId} buffer={buffer} thermalData={thermalData} alone={alone} />
+    <ProfilePlot
+      key="angle"
+      kind="arc"
+      expId={expId}
+      buffer={buffer}
+      thermalData={thermalData}
+      alone={alone}
+      frameLabel={frameLabel}
+    />
   ) : null;
   // T(ρ): the same chart again, over the protractors' rings — each ring's mean against its radius.
   const radialChart = wantsRadial ? (
-    <ProfilePlot key="radial" kind="radial" expId={expId} buffer={buffer} thermalData={thermalData} alone={alone} />
+    <ProfilePlot
+      key="radial"
+      kind="radial"
+      expId={expId}
+      buffer={buffer}
+      thermalData={thermalData}
+      alone={alone}
+      frameLabel={frameLabel}
+    />
   ) : null;
   // Colour against temperature; it renders its own empty states (no visible-light picture, no thermometer).
   const colorChart = wantsColor ? (
@@ -147,6 +176,7 @@ const ChartManager = ({
       currFrameIndex={currFrameIndex}
       visibleFrame={visibleFrame}
       alone={alone}
+      frameLabel={frameLabel}
     />
   ) : null;
   // Hue against temperature: the same chart on its other axis — next to the colour chart in the grid, so
@@ -160,12 +190,20 @@ const ChartManager = ({
       currFrameIndex={currFrameIndex}
       visibleFrame={visibleFrame}
       alone={alone}
+      frameLabel={frameLabel}
     />
   ) : null;
   // Mounted whenever N(T) is on; TempHistogram renders its own loading state (undefined buffer) so the slot
   // stays put and the manager row above it is reachable even before the frame's thermal data lands.
   const histogramChart = wantsHistogram ? (
-    <TempHistogram key="hist" expId={expId} buffer={buffer} thermalData={thermalData} alone={alone} />
+    <TempHistogram
+      key="hist"
+      expId={expId}
+      buffer={buffer}
+      thermalData={thermalData}
+      alone={alone}
+      frameLabel={frameLabel}
+    />
   ) : null;
 
   // Show one chart full-panel while it's maximized — but only while it's actually enabled (toggling it

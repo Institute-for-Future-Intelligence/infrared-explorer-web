@@ -56,6 +56,7 @@ import { getThermometerValue } from '../../../utils/temperatureReader';
 import { renderThermalFrameThumbnail } from '../../../utils/thermalThumbnail';
 import { LINEPLOT_POINTS_VIDEO, VIDEO_PIXEL_CORS_READY } from '../../../utils/constants';
 import { sampleFrameIndices } from '../../../utils/sampleFrames';
+import { frameInstantLabel } from '../../../utils/frameTime';
 import { detectPaletteFromVideo } from '../../../utils/paletteDetect';
 import { OnProgressProps } from 'react-player/base';
 import { useAnalysisPersistence } from '../useAnalysisPersistence';
@@ -865,6 +866,11 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
     updateFrame: updateFrameIndexByPlot,
     graphsOptions,
     buffer: thermalData?.[currFrameIndex],
+    // The instant the per-frame charts are drawn from: the clip's frames spread evenly over its length.
+    frameLabel:
+      thermalData && thermalData.length > 0 && videoDuration
+        ? frameInstantLabel(currFrameIndex, (i) => (i * videoDuration) / thermalData.length)
+        : undefined,
   };
 
   return (

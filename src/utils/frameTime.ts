@@ -246,6 +246,36 @@ export const formatTransportTime = (seconds: number): string => {
   return h > 0 ? `${h}:${mmss}` : mmss;
 };
 
+/**
+ * The transport clock's `mm:ss` to the tenth of a second (`00:12.4`, `1:02:05.0`): a frame's own instant,
+ * where the readout's whole seconds would give the five frames of one second the same name.
+ */
+export const formatTransportTenths = (seconds: number): string => {
+  const tenths = Math.round(Math.max(0, Number.isFinite(seconds) ? seconds : 0) * 10);
+  return `${formatTransportTime(Math.floor(tenths / 10))}.${tenths % 10}`;
+};
+
+/**
+ * Which instant a per-frame chart (T(x), T(r), N(T) …) is drawn from, on the clock the control bar counts
+ * in, so the chart and the readout name the frame alike: `t = 00:12.4` on an ordinary or camera-timed
+ * recording (`timeOf`, the player's clock, to the tenth); on a time-lapse the bar's chosen clock —
+ * `t = 1:02:05` real elapsed time (whole seconds, as the readout), `Film 00:12.4`, or the time of day the
+ * frame was taken, `Taken 14:32:05` (a 'capture' on a take without a start reads as real time).
+ */
+export const frameInstantLabel = (
+  playerIndex: number,
+  timeOf: (playerIndex: number) => number,
+  lapse?: { clock: TransportClock; captureTimeOf?: (playerIndex: number) => number | null },
+): string => {
+  if (!lapse) return `t = ${formatTransportTenths(timeOf(playerIndex))}`;
+  if (lapse.clock === 'film') return `Film ${formatTransportTenths(playerIndex / FPS)}`;
+  if (lapse.clock === 'capture') {
+    const ms = lapse.captureTimeOf?.(playerIndex);
+    if (ms != null) return `Taken ${dayjs(ms).format('HH:mm:ss')}`;
+  }
+  return `t = ${formatTransportTime(timeOf(playerIndex))}`;
+};
+
 // ---- The elapsed-time axis ----
 // The T(t) chart's x-axis on a time-lapse's real and film clocks: ticks at round elapsed times from 0,
 // clockTickStepSec apart (a clock's round steps: 15 s, 1 min, 30 min, 1 h …), each written as the control

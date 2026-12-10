@@ -61,6 +61,7 @@ import dayjs from 'dayjs';
 import {
   captureTimeIsExact,
   frameCaptureTimeMs,
+  frameInstantLabel,
   isCameraTimed,
   isTimelapse,
   playerClock,
@@ -335,6 +336,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
 
   const navigate = useNavigate();
   const user = useCommonStore((state) => state.user);
+  // The control bar's clock, which the per-frame charts name their frame in (chartFrameLabel, below).
+  const transportClock = useCommonStore((state) => state.transportClock);
   // Gate the owner-hidden Reset button on this: `user` is null until auth hydrates, so without it an owner
   // opening their OWN public clip would briefly see the button (isOwner false) until the session resolves.
   const authReady = useCommonStore((state) => state.authReady);
@@ -2855,6 +2858,22 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     await loadThermalDataOnFrame(i);
     return cacheThermoArrayBufferRef.current[i];
   };
+  // Which frame the per-frame charts are drawn from — the one whose buffer they get — named as the control
+  // bar names it: on its clock (a time-lapse's chosen one; a time of day on a take without a start reads as
+  // real time), or a photo's place in the set's order.
+  const chartFrame = imgFrameIdxRef.current;
+  const chartFrameLabel = isPhotoSet
+    ? `Photo ${placeOfFrame(chartFrame) + 1} of ${photoCount}`
+    : frameInstantLabel(
+        chartFrame,
+        clock.timeOf,
+        isTimelapse(experiment)
+          ? {
+              clock: transportClock === 'capture' && !captureTimeOf ? 'recording' : transportClock,
+              captureTimeOf,
+            }
+          : undefined,
+      );
   // The live props the charts plot from — the same for the Charts tab's grid and for the charts laid over
   // the frame (PlayerChartOverlay); each chart is rendered by exactly one of the two.
   const chartProps = {
@@ -2869,6 +2888,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     // The colour–temperature chart reads the frame's visible-light picture (vis_N.jpg), where the capture
     // kept them — the same probe that offers the Visible view.
     visibleFrame: viewModesAvailable ? (index: number) => fetchImage(index, 'visible').catch(() => null) : undefined,
+    frameLabel: chartFrameLabel,
   };
   return (
     <>

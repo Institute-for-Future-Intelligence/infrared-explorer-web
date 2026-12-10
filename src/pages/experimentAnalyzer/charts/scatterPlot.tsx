@@ -21,7 +21,7 @@ import { useFrameRotation } from '../../../measure/frameRotation';
 import ChartMenu from './chartMenu';
 import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
-import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
+import { chartChrome, renderXAxisTitle, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
 
 interface Props {
@@ -31,6 +31,9 @@ interface Props {
   thermalData: LineplotData | null;
   // This is the only chart in the Charts grid: it already fills the panel, so no maximize button.
   alone?: boolean;
+  // Which frame the chart is drawn from, as the player names it (`t = 00:12.4`, `Photo 3 of 12`); shown
+  // at the right end of the X axis title row (renderXAxisTitle). Absent: no label.
+  frameLabel?: string;
 }
 
 /** Population standard deviation, matching telelab's error-bar metric. */
@@ -155,7 +158,7 @@ const ScatterTooltip = ({
   );
 };
 
-const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }: Props) => {
+const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false, frameLabel }: Props) => {
   // Which way up the frame on the player is: T(x) / T(y) plot the thermometers where they stand on it.
   const frameRotation = useFrameRotation((s) => s.rotation);
   const thermometerMap = useCommonStore((state) => state.thermometerMap);
@@ -321,7 +324,13 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
           <CartesianGrid horizontal={horizontalGrid} vertical={verticalGrid} {...chrome.grid} />
 
           <XAxis dataKey="x" name="X" type="number" domain={[0, 1]} allowDataOverflow={true} {...chrome.axis}>
-            <Label value={`${type} (Image ${labelText})`} offset={-5} position="bottom" {...chrome.text} />
+            <Label
+              content={renderXAxisTitle(
+                `${type} (Image ${labelText})`,
+                data.length > 0 ? frameLabel : undefined,
+                chrome.text,
+              )}
+            />
           </XAxis>
           <YAxis
             dataKey="y"

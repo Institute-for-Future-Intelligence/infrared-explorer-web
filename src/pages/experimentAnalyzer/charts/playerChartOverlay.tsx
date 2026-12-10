@@ -36,6 +36,7 @@ const PlayerChartOverlay = ({
   buffer,
   hideTime = false,
   visibleFrame,
+  frameLabel,
   belowScaleBar = false,
 }: Props) => {
   // The list is part of the experiment's chart setup (saved with it, so it's back after a reload).
@@ -69,17 +70,37 @@ const PlayerChartOverlay = ({
           </ChartPlaceholder>
         );
       case ExperimentGraphOption.spaceX:
-        return <ScatterPlot expId={expId} thermometersId={thermometersId} type="X" thermalData={thermalData} />;
+        return (
+          <ScatterPlot
+            expId={expId}
+            thermometersId={thermometersId}
+            type="X"
+            thermalData={thermalData}
+            frameLabel={frameLabel}
+          />
+        );
       case ExperimentGraphOption.spaceY:
-        return <ScatterPlot expId={expId} thermometersId={thermometersId} type="Y" thermalData={thermalData} />;
+        return (
+          <ScatterPlot
+            expId={expId}
+            thermometersId={thermometersId}
+            type="Y"
+            thermalData={thermalData}
+            frameLabel={frameLabel}
+          />
+        );
       case ExperimentGraphOption.lineProfile:
-        return <ProfilePlot expId={expId} buffer={buffer} thermalData={thermalData} />;
+        return <ProfilePlot expId={expId} buffer={buffer} thermalData={thermalData} frameLabel={frameLabel} />;
       case ExperimentGraphOption.histogram:
-        return <TempHistogram expId={expId} buffer={buffer} thermalData={thermalData} />;
+        return <TempHistogram expId={expId} buffer={buffer} thermalData={thermalData} frameLabel={frameLabel} />;
       case ExperimentGraphOption.angleProfile:
-        return <ProfilePlot kind="arc" expId={expId} buffer={buffer} thermalData={thermalData} />;
+        return (
+          <ProfilePlot kind="arc" expId={expId} buffer={buffer} thermalData={thermalData} frameLabel={frameLabel} />
+        );
       case ExperimentGraphOption.radialProfile:
-        return <ProfilePlot kind="radial" expId={expId} buffer={buffer} thermalData={thermalData} />;
+        return (
+          <ProfilePlot kind="radial" expId={expId} buffer={buffer} thermalData={thermalData} frameLabel={frameLabel} />
+        );
       case ExperimentGraphOption.colorTemp:
         return (
           <ColorTempPlot
@@ -87,6 +108,7 @@ const PlayerChartOverlay = ({
             thermometersId={thermometersId}
             currFrameIndex={currFrameIndex}
             visibleFrame={visibleFrame}
+            frameLabel={frameLabel}
           />
         );
       case ExperimentGraphOption.hueTemp:
@@ -97,6 +119,7 @@ const PlayerChartOverlay = ({
             thermometersId={thermometersId}
             currFrameIndex={currFrameIndex}
             visibleFrame={visibleFrame}
+            frameLabel={frameLabel}
           />
         );
       default:

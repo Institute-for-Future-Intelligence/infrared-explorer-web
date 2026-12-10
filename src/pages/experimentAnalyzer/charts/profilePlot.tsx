@@ -53,7 +53,7 @@ import {
   useSeriesHover,
 } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
-import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
+import { chartChrome, renderXAxisTitle, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
 
 // Minimum selected span (in position units, 0→1) for the gradient tool to fit — a shorter drag reads as a
@@ -118,6 +118,9 @@ interface Props {
   // This is the only chart in the Charts grid, so it has the panel to itself — room for the gradient
   // tool's readout strip, as on the maximized chart — and no maximize button.
   alone?: boolean;
+  // Which frame the chart is drawn from, as the player names it (`t = 00:12.4`, `Photo 3 of 12`); shown
+  // at the right end of the X axis title row (renderXAxisTitle). Absent: no label.
+  frameLabel?: string;
 }
 
 const seriesKey = (line: ProfileLine) => `t_${line.id}`;
@@ -284,7 +287,7 @@ const ProfileTooltip = ({
  * degrees, a curve for each of its rings; with kind 'radial', T(ρ): each ring's mean against its radius
  * (see PlotKind).
  */
-const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false }: Props) => {
+const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false, frameLabel }: Props) => {
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
   const allLines = useCommonStore((state) => state.experimentMap.get(expId)?.profileLines) ?? [];
   const angle = kind === 'arc';
@@ -751,16 +754,15 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
               {...chrome.axis}
             >
               <Label
-                value={
+                content={renderXAxisTitle(
                   angle
                     ? 'Angle along thermoprotractor (A→B)'
                     : radial
                       ? 'Radius of thermoprotractor ring (centre→arc)'
-                      : 'Position along thermoruler (A→B)'
-                }
-                offset={-5}
-                position="bottom"
-                {...chrome.text}
+                      : 'Position along thermoruler (A→B)',
+                  noLines ? undefined : frameLabel,
+                  chrome.text,
+                )}
               />
             </XAxis>
             <YAxis

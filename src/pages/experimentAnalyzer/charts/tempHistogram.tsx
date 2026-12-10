@@ -9,7 +9,7 @@ import { getDecodedFrame } from '../../../utils/thermalFrame';
 import { temp01ToCss } from '../../../utils/colormap';
 import ChartMenu, { ChartPlaceholder } from './chartMenu';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
-import { chartChrome, renderYAxisTitle, TOOLTIP_BG } from './chartLabels';
+import { chartChrome, renderXAxisTitle, renderYAxisTitle, TOOLTIP_BG } from './chartLabels';
 
 interface Props {
   expId: string;
@@ -22,6 +22,9 @@ interface Props {
   thermalData: LineplotData | null;
   // This is the only chart in the Charts grid: it already fills the panel, so no maximize button.
   alone?: boolean;
+  // Which frame the chart is drawn from, as the player names it (`t = 00:12.4`, `Photo 3 of 12`); shown
+  // at the right end of the X axis title row (renderXAxisTitle). Absent: no label.
+  frameLabel?: string;
 }
 
 /** Nice 1/2/5×10ⁿ tick values for an axis (shared shape with the scatter / profile plots). */
@@ -103,7 +106,7 @@ const HistTooltip = ({
  * frame downsample so the shape moves within a stable frame instead of the axes rescaling every tick.
  * Bin count / grid from the shared ChartMenu; CSV / PNG export via the same menu.
  */
-const TempHistogram = ({ expId, buffer, thermalData, alone = false }: Props) => {
+const TempHistogram = ({ expId, buffer, thermalData, alone = false, frameLabel }: Props) => {
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
   const {
     bins,
@@ -287,7 +290,7 @@ const TempHistogram = ({ expId, buffer, thermalData, alone = false }: Props) => 
             tickFormatter={(v: number) => v.toFixed(1)}
             {...chrome.axis}
           >
-            <Label value={`T (${unit})`} offset={-5} position="bottom" {...chrome.text} />
+            <Label content={renderXAxisTitle(`T (${unit})`, frameLabel, chrome.text)} />
           </XAxis>
           <YAxis
             type="number"

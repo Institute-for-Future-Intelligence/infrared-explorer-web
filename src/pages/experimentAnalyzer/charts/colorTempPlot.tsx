@@ -35,6 +35,7 @@ import ChartMenu from './chartMenu';
 import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
+import FrameTimeLabel from './frameTimeLabel';
 import ChartEmptyHint from './chartEmptyHint';
 import { VisibleFrameFetcher, useVisibleGrid } from './useVisibleGrid';
 
@@ -50,6 +51,9 @@ interface Props {
   // What the dots are set against: 'lightness' is the colour chart (ExperimentGraphOption.colorTemp),
   // 'hue' the hue chart (hueTemp) — two charts in the panel, this one component.
   axis?: ColorAxis;
+  // Which frame the chart is drawn from, as the player names it (`t = 00:12.4`, `Photo 3 of 12`); shown
+  // over the plot (FrameTimeLabel). Absent: no label.
+  frameLabel?: string;
 }
 
 // The hue axis's span (the wavelength strip, 0 … 1, and to its left the slot the surfaces with no hue
@@ -278,6 +282,7 @@ const ColorTempPlot = ({
   visibleFrame,
   alone = false,
   axis = 'lightness',
+  frameLabel,
 }: Props) => {
   const thermometerMap = useCommonStore((state) => state.thermometerMap);
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
@@ -416,6 +421,7 @@ const ColorTempPlot = ({
           onVerticalGrid: (v: boolean) => patch({ verticalGrid: v }),
         }}
       />
+      {!hint && <FrameTimeLabel label={frameLabel} onPlayer={overlay.active} />}
       {hint && <ChartEmptyHint>{hint}</ChartEmptyHint>}
       {note && !hint && (
         <div
