@@ -4,14 +4,12 @@ import { confirmDelete } from './thermometers/playerContextMenu';
 import { LINE_NOUN, lineKind } from '../../utils/lineProfile';
 
 // Presses that leave the frame selection as it is: on a selectable item (a thermometer, a T(r) line's
-// hit shapes, an annotation callout — the annotation wrapper itself never takes a press), in the menus
-// and dialogs that act on the selection (the player's right-click menu, the annotation menu, a confirm),
-// or on a chart and the colour key, which show the selection: seeking, dragging a fit window or using a
-// chart's menus (their panels are portalled out of the chart — the ☰'s options, the ΔT reference list)
-// must not drop the highlight they're displaying.
+// hit shapes, an annotation callout — the annotation wrapper itself never takes a press), or in the menus
+// and dialogs that act on the selection (the player's right-click menu, the annotation menu, a confirm).
+// Anywhere else — the charts and their colour key included — a press clears it, as one on the frame's own
+// empty ground does: the charts keep the selected series emphasized only until then.
 const KEEPS_SELECTION =
-  '.draggable-div, .profile-line-hit, #annotations-wrapper, .ant-dropdown-menu, .annotation-menu, .ant-modal-root, ' +
-  '.chart-container, .chart-color-key, .chart-menu-panel';
+  '.draggable-div, .profile-line-hit, #annotations-wrapper, .ant-dropdown-menu, .annotation-menu, .ant-modal-root';
 
 // On a Mac, Ctrl-click is a right-click (it opens the menu), so there only Shift and ⌘ select several.
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
