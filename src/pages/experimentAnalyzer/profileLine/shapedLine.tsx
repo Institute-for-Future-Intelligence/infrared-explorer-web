@@ -406,6 +406,11 @@ export const ArcMarker = ({
     const len = Math.hypot(tx, ty) || 1;
     return [tx / len, ty / len];
   };
+  // On a full ring, how far round from the seam the A and B letters stand: about 9 px of arc each way.
+  const seamOffset = Math.min(
+    30,
+    9 / (Math.hypot(rx * Math.sin(arc.start * RAD), ry * Math.cos(arc.start * RAD)) || 1) / RAD,
+  );
   // The ring T(ρ)'s pointer is at: the one of this protractor's at that radius, when it has several (the
   // chart plots no other).
   let probeRing: number | null = null;
@@ -419,6 +424,8 @@ export const ArcMarker = ({
   const edge = selected ? SELECTED : (hovered && innerHovered == null) || accentRing === 0 ? HOVERED : '#fff';
   // T(θ)'s pointer: the point at that angle from end A on each ring, while the arc reaches it.
   const probes: [number, number][] = [];
+  // …and T(ρ)'s at radius 0: the centre, whose reading the chart has there.
+  if (probeRadius != null && ringCount > 1 && Math.abs(probeRadius) < 1e-5) probes.push([cx, cy]);
   if (probeAngle != null && probeAngle <= arc.sweep + 1e-6) {
     const a = (arc.start + probeAngle) * RAD;
     for (let ring = 0; ring < ringCount; ring++) {
@@ -551,12 +558,19 @@ export const ArcMarker = ({
         const [x, y] = end === 'A' ? endA : endB;
         const [tx, ty] = tangent(end === 'A' ? arc.start : arc.start + arc.sweep);
         const dir = end === 'A' ? -1 : 1;
+        // Past the ends along the arc — except on a full ring, where A and B meet: there "past A" is the
+        // arc's last stretch and "past B" its first, so the letters would sit on each other's side of the
+        // seam and read as running the wrong way round. Each goes instead just outside the ring on its own
+        // side: A beside where the arc sets off, B beside where it comes back.
+        const [lx, ly] = full
+          ? at(end === 'A' ? arc.start + seamOffset : arc.start + arc.sweep - seamOffset, HALF_WIDTH + END_HANDLE_R + 4)
+          : [x + tx * dir * (END_HANDLE_R + 8), y + ty * dir * (END_HANDLE_R + 8)];
         return (
           <g key={end}>
             {selected && <HandleDot x={x} y={y} />}
             <text
-              x={x + tx * dir * (END_HANDLE_R + 8)}
-              y={y + ty * dir * (END_HANDLE_R + 8)}
+              x={lx}
+              y={ly}
               dominantBaseline="central"
               textAnchor="middle"
               fontSize={10}
