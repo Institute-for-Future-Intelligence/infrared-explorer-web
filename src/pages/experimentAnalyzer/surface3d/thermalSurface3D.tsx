@@ -10,6 +10,7 @@ import useCommonStore from '../../../stores/common';
 import { readViewerPref, writeViewerPref } from '../../../utils/viewerPrefs';
 import { useFrameRotation } from '../../../measure/frameRotation';
 import { rotateGrid } from '../../../measure/core/pictureRotation';
+import type { ScaleRange } from '../../../utils/scaleLock';
 
 // The miniplayer's resting corner (its fixed top-left before any drag), and where its drag offset and
 // size are remembered in this browser (viewerPrefs).
@@ -86,6 +87,10 @@ interface Props {
   // comes back in full screen, where the host's is off screen. A video's native controls are under the
   // surface, so a video host leaves this unset.
   hostTransport?: boolean;
+  // The player's colour scale lock (utils/scaleLock.ts, chartSettings.scaleLock; °C), when it is closed:
+  // the surface's height, colours, legend and isotherms are then over this range on every frame, as the
+  // player's picture is, instead of each frame's own. Null / absent: each frame's own range.
+  scaleLock?: ScaleRange | null;
 }
 
 const overlayBtn: React.CSSProperties = {
@@ -184,6 +189,14 @@ const ExitFullscreenIcon = () => (
 
 const playIconStyle: React.CSSProperties = { width: 18, height: 18, display: 'block' };
 
+// Marks the legend's range as the player's locked one (a closed padlock, as on the scale bar).
+const LockIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} style={{ width: 10, height: 10 }}>
+    <rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor" stroke="none" />
+    <path d="M8 11 V7.5 a4 4 0 0 1 8 0 V11" />
+  </svg>
+);
+
 const PlayIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} style={playIconStyle}>
     <circle cx="12" cy="12" r="9" />
@@ -217,6 +230,7 @@ const ThermalSurface3D = ({
   floating,
   onSwap,
   hostTransport,
+  scaleLock,
 }: Props) => {
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
   // Which way up the capture on the player is (measure/frameRotation.ts — the image player's own word,
@@ -444,6 +458,9 @@ const ThermalSurface3D = ({
     }
   }, [frameBuffer, frameRotation]);
 
+  // The range the surface is drawn over: the player's locked scale, or this frame's own.
+  const range = scaleLock ?? (data ? { min: data.min, max: data.max } : null);
+
   const sym = temperatureSymbol(temperatureUnit);
   // The surface's own transport: whenever the host's isn't on screen (see Props.hostTransport).
   const ownTransport = !hostTransport || fullscreen;
@@ -511,15 +528,15 @@ const ThermalSurface3D = ({
   }, [showBar, hasBody]);
 
   const body =
-    ready && data ? (
+    ready && data && range ? (
       <>
         <Suspense fallback={<div style={centered}>Loading 3D…</div>}>
           <Surface3DScene
             grid={data.grid}
             nx={data.nx}
             ny={data.ny}
-            min={data.min}
-            max={data.max}
+            min={range.min}
+            max={range.max}
             unit={temperatureUnit}
             showGrid={showGrid}
             showIsotherms={showIsotherms}
@@ -569,8 +586,9 @@ const ThermalSurface3D = ({
             pointerEvents: 'none',
           }}
         >
-          <div style={{ marginBottom: 4 }}>
-            {displayTemp(data.max, temperatureUnit).toFixed(1)} {sym}
+          <div style={{ marginBottom: 4, display: 'flex', alignItems: 'center', gap: 3 }}>
+            {scaleLock && <LockIcon />}
+            {displayTemp(range.max, temperatureUnit).toFixed(1)} {sym}
           </div>
           <div
             style={{
@@ -582,7 +600,7 @@ const ThermalSurface3D = ({
             }}
           />
           <div style={{ marginTop: 4 }}>
-            {displayTemp(data.min, temperatureUnit).toFixed(1)} {sym}
+            {displayTemp(range.min, temperatureUnit).toFixed(1)} {sym}
           </div>
         </div>
 

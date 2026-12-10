@@ -3120,6 +3120,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                 onSeek={(place) => handleSlide(frameAtPlace(place))}
                 onTogglePlay={handleClickPlayButton}
                 onSwap={() => setSurface3DView('window')}
+                // The surface is drawn over the player's locked colour scale, when there is one.
+                scaleLock={scaleLock}
                 // The control bar / photo strip under the frame stays the one transport.
                 hostTransport
               />
@@ -3225,6 +3227,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
         onSeek={(place) => handleSlide(frameAtPlace(place))}
         onTogglePlay={handleClickPlayButton}
         onSwap={() => setSurface3DView('modal')}
+        scaleLock={scaleLock}
       />
 
       {saveVideoOpen && (

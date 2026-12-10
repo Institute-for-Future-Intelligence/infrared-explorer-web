@@ -4,7 +4,7 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls, Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { temp01ToRgb } from '../../../utils/colormap';
-import { computeIsotherms } from '../../../utils/isotherms';
+import { computeIsothermsAt } from '../../../utils/isotherms';
 import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from '../../../utils/constants';
 import { displayTemp, temperatureSymbol } from '../../../utils/helpers';
 import { TemperatureUnit } from '../../../types';
@@ -13,6 +13,14 @@ const ISO_LEVELS = 6;
 
 // A decoded frame's Celsius plane (utils/thermalFrame.ts) or a plain array.
 type Grid = readonly number[] | Float32Array;
+
+// Where a temperature stands in the range the surface is drawn over, 0..1. The range is the frame's own
+// unless the player's colour scale is locked (thermalSurface3D), and then a pixel outside it saturates —
+// pinned to the floor or the lid in height, and to the ramp's end in colour — as it does on the player.
+const unitOf = (v: number, min: number, span: number) => {
+  const t = (v - min) / span;
+  return t < 0 ? 0 : t > 1 ? 1 : t;
+};
 
 // This module imports three.js and is code-split (loaded lazily on first modal open).
 
@@ -59,7 +67,7 @@ const SurfaceMesh = forwardRef<THREE.Mesh, SurfaceMeshProps>(({ grid, nx, ny, mi
     const colors = new Float32Array(pos.count * 3);
     const span = max - min || 1;
     for (let i = 0; i < pos.count; i++) {
-      const t = (grid[i] - min) / span; // 0..1 within this frame's range
+      const t = unitOf(grid[i], min, span); // 0..1 within the range drawn
       pos.setZ(i, t * RELIEF); // displace before rotation → becomes "up"
       const [r, g, b] = temp01ToRgb(t);
       colors[i * 3] = r;
@@ -217,8 +225,11 @@ const AxesLabels = ({ min, max, unit, occludeRef, box }: LabelProps) => {
 const Isotherms3D = ({ grid, nx, ny, min, max }: { grid: Grid; nx: number; ny: number; min: number; max: number }) => {
   const geometry = useMemo(() => {
     const { x0: X0, x1: X1, z0: Z0, z1: Z1 } = boxOf(nx, ny);
-    const lines = computeIsotherms(grid, nx, ny, ISO_LEVELS);
+    // Evenly spaced through the range drawn: the frame's own (as before), or the locked one — so under a
+    // lock a contour stands at the same temperature on every frame.
     const span = max - min || 1;
+    const levels = Array.from({ length: ISO_LEVELS }, (_, l) => min + (span * (l + 1)) / (ISO_LEVELS + 1));
+    const lines = computeIsothermsAt(grid, nx, ny, levels);
     const p: number[] = [];
     const c: number[] = [];
     for (const line of lines) {
