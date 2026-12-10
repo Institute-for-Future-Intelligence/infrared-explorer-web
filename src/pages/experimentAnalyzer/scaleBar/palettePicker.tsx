@@ -19,8 +19,8 @@ import type { PictureRotation } from '../../../measure/core/pictureRotation';
  * inside the frame): the tiles are sized to the frame box (App.css .palette-picker), four across for a
  * picture that stands, three for one turned a quarter. Left out of a screenshot of the frame.
  *
- * A click picks and the picker stays, to try another; it goes with its ×, Escape, the Palette key again,
- * or a press anywhere outside it.
+ * A click on a tile picks it and closes the picker (user, 2026-12-10); it also goes with its ×, Escape, the
+ * Palette key again, or a press anywhere outside it.
  */
 interface Props {
   /** The temperatures of the frame on screen (its data_N.dat); absent while they are being read. */
@@ -166,7 +166,10 @@ const PalettePicker = ({ buffer, scale, rotation, recorded, picked, onPick, onCl
                 role="option"
                 aria-selected={on}
                 className={on ? 'palette-tile on' : 'palette-tile'}
-                onClick={() => onPick(tile.pick)}
+                onClick={() => {
+                  onPick(tile.pick);
+                  onClose();
+                }}
               >
                 <span
                   className="palette-tile-box"
