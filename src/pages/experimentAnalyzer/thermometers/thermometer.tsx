@@ -23,6 +23,28 @@ const DEFAULT_AREA = 0.15; // fractional default size when switching to a measur
 const HANDLE_SIZE = 8; // px – measuring-area resize handle
 const MIN_AREA_PX = 24; // px – smallest measuring area while dragging a handle
 
+/**
+ * One axis of a measuring-area resize, in px of the frame (0…size): the area from the pointer `at`, on the
+ * dragged handle's `side` of the probe, to its mirror image about `c0` — the probe as the gesture found it,
+ * so the area grows both ways about the probe. It never leaves the frame: where the mirrored side would
+ * pass the frame's edge it stops there and the dragged side goes on alone, so the area (and the probe at
+ * its centre) moves inward along the edge instead of stopping short. Dragging back undoes it the same way.
+ */
+const resizedSpan = (c0: number, at: number, size: number, side: number) => {
+  const a = Math.min(Math.max(at, 0), size);
+  // The dragged side keeps to its own side of the probe, half the smallest area away from it at least.
+  const near = side > 0 ? Math.max(a, c0 + MIN_AREA_PX / 2) : Math.min(a, c0 - MIN_AREA_PX / 2);
+  const far = 2 * c0 - near;
+  let lo = Math.max(0, Math.min(near, far));
+  let hi = Math.min(size, Math.max(near, far));
+  // A probe standing right at the edge: the smallest area still fits, pushed inward.
+  if (hi - lo < MIN_AREA_PX) {
+    if (lo <= 0) hi = Math.min(size, lo + MIN_AREA_PX);
+    else lo = Math.max(0, hi - MIN_AREA_PX);
+  }
+  return { lo, hi };
+};
+
 // 8 selection handles: 4 corners (resize width+height) + 4 edge midpoints (resize one axis).
 // dx/dy ∈ {-1,0,1} mark the handle's position on the box edge and which dimension(s) it drives.
 // Thermometer glyph (28×36 viewBox): the capsule tube + bulb merged into ONE silhouette path — a
@@ -225,11 +247,30 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
   const showArea = measuringAreaType === MeasuringAreaType.Rectangle || measuringAreaType === MeasuringAreaType.Ellipse;
   const areaW = (measuringAreaWidth ?? DEFAULT_AREA) * wrapperSize.w;
   const areaH = (measuringAreaHeight ?? DEFAULT_AREA) * wrapperSize.h;
+  // The part of the area that is on the frame, in px from the probe point: an area whose probe stands
+  // nearer an edge than half its size (dragged there, or saved so by the app) is drawn, like it is read
+  // (temperatureReader skips the samples off the frame), only as far as the edge.
+  const areaLeft = Math.max(-areaW / 2, -position.x);
+  const areaTop = Math.max(-areaH / 2, -position.y);
+  const shownW = Math.max(0, Math.min(areaW / 2, wrapperSize.w - position.x) - areaLeft);
+  const shownH = Math.max(0, Math.min(areaH / 2, wrapperSize.h - position.y) - areaTop);
+  const isEllipse = measuringAreaType === MeasuringAreaType.Ellipse;
+  // The border the handles' box carries (they show on a selected rectangle; an ellipse's box has none).
+  const areaBorder = isEllipse ? 0 : 2;
+  // The area's outline and tint: on the box itself for a rectangle, on the whole ellipse inside it.
+  const areaLook: React.CSSProperties = {
+    // Selected: a solid, thicker amber border instead of the dashes, so it reads at a glance.
+    border: selected ? `2px solid ${accent}` : `1.5px dashed ${accent}`,
+    // faint fill so the area reads against the image (amber-tinted while selected)
+    backgroundColor: selected ? 'rgba(255, 197, 61, 0.14)' : 'rgba(255, 255, 255, 0.1)',
+    boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.28)', // dark rim so the white dashes read on bright areas
+  };
 
-  // Drag a selection handle to resize the measuring area. The box stays centred on the
-  // thermometer, so the new size = twice the cursor's distance from the centre, clamped to a
-  // minimum and to the wrapper bounds, then stored as [0,1] fractions. Works for both mouse and
-  // touch (the handles are grabbable with a finger on phones).
+  // Drag a selection handle to resize the measuring area. The box grows both ways about the thermometer
+  // — the handle follows the cursor, the opposite side mirrors it — until that side meets the frame's
+  // edge; from there the handle's side goes on alone and the thermometer moves to stay the box's centre
+  // (resizedSpan). Stored as [0,1] fractions. Works for both mouse and touch (the handles are grabbable
+  // with a finger on phones).
   const startResize = (e: React.MouseEvent | React.TouchEvent, dx: number, dy: number) => {
     const isTouch = 'touches' in e;
     if (!isTouch && (e as React.MouseEvent).button !== 0) return; // ignore right/middle click so the menu still opens
@@ -241,38 +282,36 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
     useCommonStore.getState().selectFrameItem('thermometers', id, 'ensure');
 
     const wrapper = wrapperRef.current ?? document.getElementById('thermometers-wrapper');
-    const node = nodeRef.current as HTMLElement | null;
-    if (!wrapper || !node) return;
+    if (!wrapper) return;
 
-    // Re-read the wrapper + node rects on EVERY move (not once at drag start): the analyzer page now
-    // scrolls, so a wheel mid-resize would otherwise compare live cursor coords against stale rects and
-    // jump the measuring area. (Mirrors annotations.tsx's per-move getBoundingClientRect.) Both points are
-    // taken in the wrapper's own box — the frame as stored — so a handle that widens the area widens it
-    // whichever way up the frame is shown (measure/framePointer.ts).
+    // Where the probe stood when the handle was pressed (the box mirrors about it), and where the gesture
+    // has it now — it moves once a side of the box has met the frame's edge.
+    const x0 = x;
+    const y0 = y;
+    let cx = x;
+    let cy = y;
+    // The pointer is read against the wrapper's rect on EVERY move (not once at drag start): the analyzer
+    // page scrolls, so a wheel mid-resize would otherwise compare live cursor coords against a stale rect
+    // and jump the measuring area. It is taken in the wrapper's own box — the frame as stored — so a handle
+    // that widens the area widens it whichever way up the frame is shown (measure/framePointer.ts).
     const apply = (clientX: number, clientY: number) => {
-      const c = node.getBoundingClientRect(); // 1px node → its centre is the thermometer point
-      const center = framePointAt(wrapper, c.left + c.width / 2, c.top + c.height / 2);
       const at = framePointAt(wrapper, clientX, clientY);
       if (at.width <= 0 || at.height <= 0) return;
       const fields: Partial<Thermometer> = {};
       if (dx !== 0) {
-        const wPx = Math.min(
-          Math.max(2 * Math.abs(at.x - center.x), MIN_AREA_PX),
-          2 * Math.min(center.x, at.width - center.x),
-        );
-        fields.measuringAreaWidth = wPx / at.width;
+        const span = resizedSpan(x0 * at.width, at.x, at.width, dx);
+        fields.measuringAreaWidth = (span.hi - span.lo) / at.width;
+        cx = (span.lo + span.hi) / 2 / at.width;
       }
       if (dy !== 0) {
-        const hPx = Math.min(
-          Math.max(2 * Math.abs(at.y - center.y), MIN_AREA_PX),
-          2 * Math.min(center.y, at.height - center.y),
-        );
-        fields.measuringAreaHeight = hPx / at.height;
+        const span = resizedSpan(y0 * at.height, at.y, at.height, dy);
+        fields.measuringAreaHeight = (span.hi - span.lo) / at.height;
+        cy = (span.lo + span.hi) / 2 / at.height;
       }
       useCommonStore.getState().updateThermometer(id, fields);
       // The reading is the average over the area, so it changes with the area's size: re-read it on every
-      // move (at the unchanged position), and the charts follow with it.
-      onUpdateRef.current(id, x, y);
+      // move (at the box's centre, wherever the resize has it), and the charts follow with it.
+      onUpdateRef.current(id, cx, cy);
     };
 
     const onMouseMove = (ev: MouseEvent) => apply(ev.clientX, ev.clientY);
@@ -292,7 +331,7 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
     };
     const onUp = () => {
       cleanup();
-      onUpdateRef.current(id, x, y); // refresh the reading from the current frame at the unchanged position
+      onUpdateRef.current(id, cx, cy); // refresh the reading from the current frame, where the resize left the probe
     };
 
     document.addEventListener('mousemove', onMouseMove);
@@ -343,22 +382,33 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
             <div
               style={{
                 position: 'absolute',
-                left: -areaW / 2,
-                top: -areaH / 2,
-                width: areaW,
-                height: areaH,
-                // Selected: a solid, thicker amber border instead of the dashes, so it reads at a glance.
-                border: selected ? `2px solid ${accent}` : `1.5px dashed ${accent}`,
+                left: areaLeft,
+                top: areaTop,
+                width: shownW,
+                height: shownH,
                 // Square corners on purpose: rawAreaAverageCelsius samples the full square grid
                 // (only the ellipse is shape-masked), so rounding the drawn corners would exclude
                 // pixels visually that the average still includes.
-                borderRadius: measuringAreaType === MeasuringAreaType.Ellipse ? '50%' : 0,
-                // faint fill so the area reads against the image (amber-tinted while selected)
-                backgroundColor: selected ? 'rgba(255, 197, 61, 0.14)' : 'rgba(255, 255, 255, 0.1)',
-                boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.28)', // dark rim so the white dashes read on bright areas
+                ...(isEllipse ? null : areaLook),
                 pointerEvents: 'none',
               }}
             >
+              {/* An ellipse keeps its full shape; the frame's edge cuts it where it would pass it. */}
+              {isEllipse && (
+                <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: -areaW / 2 - areaLeft,
+                      top: -areaH / 2 - areaTop,
+                      width: areaW,
+                      height: areaH,
+                      borderRadius: '50%',
+                      ...areaLook,
+                    }}
+                  />
+                </div>
+              )}
               {selected &&
                 HANDLES.map((h) => (
                   <div
@@ -370,8 +420,9 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
                       position: 'absolute',
                       width: handleSize,
                       height: handleSize,
-                      left: (h.dx < 0 ? 0 : h.dx > 0 ? areaW : areaW / 2) - handleSize / 2,
-                      top: (h.dy < 0 ? 0 : h.dy > 0 ? areaH : areaH / 2) - handleSize / 2,
+                      // On the box's outer edge (these offsets count from inside a rectangle's border).
+                      left: (h.dx < 0 ? 0 : h.dx > 0 ? shownW : shownW / 2) - handleSize / 2 - areaBorder,
+                      top: (h.dy < 0 ? 0 : h.dy > 0 ? shownH : shownH / 2) - handleSize / 2 - areaBorder,
                       background: '#fff',
                       border: '1px solid rgba(0, 0, 0, 0.35)',
                       borderRadius: '50%',

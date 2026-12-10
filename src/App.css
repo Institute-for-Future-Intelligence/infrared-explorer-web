@@ -3549,15 +3549,18 @@ body {
   /* Claim the gesture so dragging a thermometer with a finger moves it instead of scrolling/zooming
      the page (react-draggable handles the touch drag itself). */
   touch-action: none;
-  /* Above the line markers' layer (ProfileLineOverlay, a later sibling with no z-index of its own): a heat
-     flow arrow's region is one large grab area, and a thermometer standing inside it must still be the
-     one a press on it reaches. (position: relative with no offsets doesn't move it.) */
-  position: relative;
+  /* Out of the flow, at the wrapper's corner, so the transform alone says where the probe stands: left in
+     the flow, each 1px-tall probe pushed the next one a pixel down, and the fourth stood 3px under its
+     point. Positioned also puts it above the line markers' layer (ProfileLineOverlay, a later sibling with
+     no z-index of its own): a heat flow arrow's region is one large grab area, and a thermometer standing
+     inside it must still be the one a press on it reaches. */
+  position: absolute;
+  top: 0;
+  left: 0;
   z-index: 1;
 }
 /* The selected probe draws above its neighbours. */
 .draggable-div--selected {
-  position: relative;
   z-index: 2;
 }
 
@@ -4331,6 +4334,10 @@ body {
     justify-self: start;
     align-self: start;
     align-items: flex-start;
+    /* No clip here: the corners are each painted by the element that forms them (corner ownership,
+       below), and a thermometer near the frame's edge shows whole — its pill hangs out past the player
+       instead of being cut off at it. */
+    overflow: visible;
   }
   /* The breadcrumb line (.crumbs) between the header card and the player. Size containment, like the header
      card's: the trail must never widen the column past the player (its height comes from the fixed row). */
