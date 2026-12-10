@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
-import { Checkbox, Input, Modal } from 'antd';
+import { Checkbox, Modal } from 'antd';
 import { ExperimentGraphOption, MeasuringAreaType, ProfileLine, Thermometer } from '../../../types';
 import useCommonStore, { FrameHideKind, lineHideKind } from '../../../stores/common';
 import { arcSubmenuItems, flowSubmenuItems, measuringAreaSubmenuItem } from './measuringAreaMenu';
@@ -10,6 +10,7 @@ import { LINE_NOUN, arcOf, flowOf, isRuler, lineKind, lineLabel, pathOf } from '
 import { PATH_MAX_POINTS } from '../../../measure/core/probeShapes';
 import { framePointAt } from '../../../measure/framePointer';
 import { setArcRings, setFlowOption } from '../profileLine/addShapedLine';
+import RenameInput from './renameInput';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
 // the keyboard-delete shortcut both go through these so deleting always asks first. Only one confirm
@@ -150,20 +151,23 @@ export const setTimeReference = (expId: string, id: string | null) => {
 // The one entry a right-click menu offers while several items are selected on the frame.
 export const deleteSelectedLabel = (count: number) => `Delete ${count} selected items`;
 
-// Prompt for a new thermoruler name (prefilled). Empty clears it back to the positional default ("R1", "R2", …).
-const promptRenameProfileLine = (current: string, noun: string, onOk: (name: string) => void) => {
+// Ask for a new name, prefilled with the current label. `onOk` receives the trimmed value — empty means
+// "clear the name", back to the positional default ("T1", "R1", …). Enter submits; the modal is captured
+// so a keyboard submit can dismiss it just like clicking Rename.
+const promptRename = (title: string, current: string, placeholder: string, onOk: (name: string) => void) => {
   let value = current;
   const submit = () => onOk(value.trim());
   const modal = Modal.confirm({
-    title: `Rename ${noun}`,
+    title,
     icon: null,
+    // A confirm focuses its OK button by default, which would take the focus from the name box.
+    autoFocusButton: null,
     okText: 'Rename',
     content: (
-      <Input
-        autoFocus
+      <RenameInput
         defaultValue={current}
         maxLength={40}
-        placeholder={`${noun.charAt(0).toUpperCase()}${noun.slice(1)} name`}
+        placeholder={placeholder}
         onChange={(e) => {
           value = e.target.value;
         }}
@@ -177,34 +181,13 @@ const promptRenameProfileLine = (current: string, noun: string, onOk: (name: str
   });
 };
 
-// Prompt for a new thermometer name (prefilled with the current label). `onOk` receives the trimmed
-// value — empty means "clear the name" so it falls back to the positional default ("T1", "T2", …).
-// Enter submits; the modal is captured so a keyboard submit can dismiss it just like clicking OK.
-const promptRenameThermometer = (current: string, onOk: (name: string) => void) => {
-  let value = current;
-  const submit = () => onOk(value.trim());
-  const modal = Modal.confirm({
-    title: 'Rename thermometer',
-    icon: null,
-    okText: 'Rename',
-    content: (
-      <Input
-        autoFocus
-        defaultValue={current}
-        maxLength={40}
-        placeholder="Thermometer name"
-        onChange={(e) => {
-          value = e.target.value;
-        }}
-        onPressEnter={() => {
-          submit();
-          modal.destroy();
-        }}
-      />
-    ),
-    onOk: submit,
-  });
-};
+// Prompt for a new line name: a thermoruler, thermoprotractor or heat flow arrow (`noun`).
+const promptRenameProfileLine = (current: string, noun: string, onOk: (name: string) => void) =>
+  promptRename(`Rename ${noun}`, current, `${noun.charAt(0).toUpperCase()}${noun.slice(1)} name`, onOk);
+
+// Prompt for a new thermometer name.
+const promptRenameThermometer = (current: string, onOk: (name: string) => void) =>
+  promptRename('Rename thermometer', current, 'Thermometer name', onOk);
 
 // Equality fn for the player's menu-target subscription: re-render only when a field the menu/onPick
 // actually use changes. The thermometer's `value` is rewritten every frame during playback; ignoring
