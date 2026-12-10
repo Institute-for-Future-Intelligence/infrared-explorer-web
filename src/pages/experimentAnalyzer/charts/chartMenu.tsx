@@ -49,6 +49,9 @@ export interface ChartControls {
   // Whole-frame min/max/mean overlay — line plot only; omit on scatter.
   frameStats?: boolean;
   onFrameStats?: (v: boolean) => void;
+  // Temperature axis over the whole recording instead of the current frame — profile plots only.
+  wholeRecordingY?: boolean;
+  onWholeRecordingY?: (v: boolean) => void;
   horizontalGrid: boolean;
   onHorizontalGrid: (v: boolean) => void;
   verticalGrid: boolean;
@@ -503,6 +506,14 @@ const ChartMenu = ({
           {controls.onFrameStats && (
             <Checkbox checked={controls.frameStats} onChange={(e) => controls.onFrameStats?.(e.target.checked)}>
               Frame min / max / mean
+            </Checkbox>
+          )}
+          {controls.onWholeRecordingY && (
+            <Checkbox
+              checked={controls.wholeRecordingY}
+              onChange={(e) => controls.onWholeRecordingY?.(e.target.checked)}
+            >
+              Y axis: whole recording
             </Checkbox>
           )}
           <Checkbox checked={controls.horizontalGrid} onChange={(e) => controls.onHorizontalGrid(e.target.checked)}>

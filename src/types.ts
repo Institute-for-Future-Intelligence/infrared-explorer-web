@@ -90,6 +90,9 @@ export interface ProfileChartSettings {
   // Every sampled frame's curves, faint, behind the current frame's — the app's playback "Traces". Optional
   // so legacy docs stay valid; absent means off.
   traces?: boolean;
+  // The temperature axis spans the whole recording (every sampled frame, fixed through playback) rather
+  // than the current frame (user, 2026-12-10: "默认当前帧"). Optional; absent means the current frame.
+  wholeRecordingY?: boolean;
   horizontalGrid: boolean;
   verticalGrid: boolean;
 }

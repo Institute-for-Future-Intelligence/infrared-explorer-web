@@ -309,6 +309,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
     horizontalGrid,
     verticalGrid,
     traces = false,
+    wholeRecordingY = false,
   } = useCommonStore(
     (state) => state.experimentMap.get(expId)?.chartSettings?.profile ?? DEFAULT_PROFILE_CHART_SETTINGS,
   );
@@ -423,10 +424,10 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, gradientRange, linesKey]);
 
-  // Every sampled frame's profiles (the ≤25-frame downsample, [frame][line][sample]) and the fixed
-  // temperature range over them, so the axis doesn't jump during playback (falls back to the current frame
-  // when the downsample isn't available, e.g. before a recording's plot data has loaded). The frames are
-  // also the Traces, drawn faint behind the current frame's curves when that option is on.
+  // Every sampled frame's profiles (the ≤25-frame downsample, [frame][line][sample]) and the temperature
+  // range over them: the axis when it is set to the whole recording (fixed through playback), or when the
+  // Traces are on (they need the room). The frames are also the Traces, drawn faint behind the current
+  // frame's curves when that option is on.
   const sampled = useMemo(() => {
     if (!thermalData || lines.length === 0) return null;
     let min = Infinity;
@@ -481,9 +482,17 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
     );
   }
 
-  // Y range from the current frame's data when the fixed clip range isn't ready.
+  // Y range: the current frame's curves by default (user, 2026-12-10), so a moment elsewhere in the recording
+  // that ran far hotter doesn't flatten this frame's; the whole recording's when that's chosen in the menu or
+  // the Traces are on (or the current frame's while the downsample isn't ready), and never less than the
+  // current frame's.
   const frameValues = data.flatMap((r) => curves.map((c) => r[c.key]).filter((v) => Number.isFinite(v)));
-  const [yMin, yMax] = clipRange ?? [Math.min(...frameValues), Math.max(...frameValues)];
+  const frameMin = Math.min(...frameValues);
+  const frameMax = Math.max(...frameValues);
+  const recordingRange = (wholeRecordingY || traces) && clipRange;
+  const [yMin, yMax] = recordingRange
+    ? [Math.min(recordingRange[0], frameMin), Math.max(recordingRange[1], frameMax)]
+    : [frameMin, frameMax];
   const yAxis = noLines ? undefined : niceTemperatureAxis(yMin, yMax);
 
   const exportCSV = () =>
@@ -647,6 +656,8 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
           onHorizontalGrid: (v: boolean) => patch({ horizontalGrid: v }),
           verticalGrid,
           onVerticalGrid: (v: boolean) => patch({ verticalGrid: v }),
+          wholeRecordingY,
+          onWholeRecordingY: noLines ? undefined : (v: boolean) => patch({ wholeRecordingY: v }),
         }}
       />
       {noLines && (
