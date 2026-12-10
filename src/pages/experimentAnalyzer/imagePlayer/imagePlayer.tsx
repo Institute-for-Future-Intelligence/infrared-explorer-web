@@ -122,6 +122,7 @@ import {
 import { shiftFieldsOf } from '../../../pictureAdjust/align';
 import { autoFor, effectPreviews } from '../../../pictureAdjust/panelPictures';
 import ProcessPanel from '../../../pictureAdjust/processPanel';
+import RenameInput from '../../../components/renameInput';
 
 type ImageSrc = string | undefined;
 
@@ -3248,12 +3249,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
         confirmLoading={savingClip}
         destroyOnHidden
       >
-        <Input
+        <RenameInput
           placeholder="Title"
           value={clipTitle}
           onChange={(e) => setClipTitle(e.target.value)}
           onPressEnter={doSaveClip}
-          autoFocus
         />
       </Modal>
     </>

@@ -16,6 +16,7 @@ import { placeTurnedAnnotationText } from './annotationPlacement';
 import { framePointAt } from '../../../measure/framePointer';
 import { inverseRotation, rotateVector, type PictureRotation } from '../../../measure/core/pictureRotation';
 import { AnnotationColorRow } from './annotationColorRow';
+import RenameInput from '../../../components/renameInput';
 
 const WRAPPER_ID = 'annotations-wrapper';
 
@@ -737,8 +738,7 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
                 validateStatus={noteError && !draft.note.trim() ? 'error' : ''}
                 help={noteError && !draft.note.trim() ? 'Note cannot be empty' : undefined}
               >
-                <Input
-                  autoFocus
+                <RenameInput
                   value={draft.note}
                   onChange={(e) => setDraft({ ...draft, note: e.target.value })}
                   onPressEnter={saveDraft}

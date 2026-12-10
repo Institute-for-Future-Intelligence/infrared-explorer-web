@@ -13,6 +13,7 @@ import { MENU_ICONS } from '../menuIcons';
 import { ClassInfo } from '../../classroom/types';
 import { deleteClass, fetchClassPassword, renameClass, setJoinOpen } from '../../classroom/classroomApi';
 import ChangeClassPasswordModal from './ChangeClassPasswordModal';
+import RenameInput from '../renameInput';
 
 /** The message students get — the same words the app shares. */
 const joinInfoMessage = (info: ClassInfo, password: string) =>
@@ -172,7 +173,7 @@ const ClassActionsMenu = ({
       >
         <Form layout="vertical" requiredMark={false} onFinish={rename}>
           <Form.Item label="Class name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus />
+            <RenameInput value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
           </Form.Item>
         </Form>
       </Modal>

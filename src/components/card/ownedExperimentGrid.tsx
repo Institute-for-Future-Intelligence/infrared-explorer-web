@@ -14,6 +14,7 @@ import { isStaff } from '../../utils/staff';
 import useCommonStore from '../../stores/common';
 import type { CaptureTime } from '../../utils/captureTime';
 import type { MultiSelect } from '../../hooks/useMultiSelect';
+import RenameInput from '../renameInput';
 
 interface Props<T extends GridItem> {
   items: T[];
@@ -196,12 +197,11 @@ function OwnedExperimentGrid<T extends GridItem>({ items, setItems, captureTimes
         okText="Save"
         destroyOnHidden
       >
-        <Input
+        <RenameInput
           value={renameText}
           onChange={(e) => setRenameText(e.target.value)}
           onPressEnter={doRename}
           placeholder="New title"
-          autoFocus
         />
       </Modal>
       {saveCopy.dialogs}

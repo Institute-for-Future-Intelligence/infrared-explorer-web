@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Modal, Form, Input, Typography, message } from 'antd';
 import { createClass } from '../../classroom/classroomApi';
+import RenameInput from '../renameInput';
 
 interface Props {
   open: boolean;
@@ -65,7 +66,7 @@ const CreateClassModal = ({ open, onClose, onCreated }: Props) => {
             label="Class name"
             rules={[{ required: true, message: 'Enter a class name' }, { max: 100 }]}
           >
-            <Input placeholder="e.g. Physics P3" autoFocus />
+            <RenameInput placeholder="e.g. Physics P3" />
           </Form.Item>
           <Form.Item
             name="password"

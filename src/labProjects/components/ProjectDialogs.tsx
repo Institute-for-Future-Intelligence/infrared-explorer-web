@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { Input, Modal } from 'antd';
 import { shownTitle } from '../core/empty';
+import RenameInput from '../../components/renameInput';
 
 export const DELETE_PROJECT_MESSAGE =
   'The conversation, the plan, the pictures and the report are deleted. Your recordings and photos stay in the gallery.';
@@ -78,13 +79,12 @@ export const RenameProjectDialog = ({
       width={420}
       destroyOnHidden
     >
-      <Input
+      <RenameInput
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         onPressEnter={rename}
         maxLength={120}
         placeholder="Experiment name"
-        autoFocus
       />
     </Modal>
   );

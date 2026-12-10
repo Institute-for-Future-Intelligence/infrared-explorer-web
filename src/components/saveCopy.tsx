@@ -6,6 +6,7 @@ import useCommonStore from '../stores/common';
 import { cloneExperimentById, type CloneLiveState } from '../services/experiments';
 import { useSignInGate } from './signInGate';
 import { MENU_ICONS } from './menuIcons';
+import RenameInput from './renameInput';
 
 /** The little a save needs to know about its source: which doc, and what the copy is first called after. */
 export interface SaveCopyTarget {
@@ -101,13 +102,12 @@ export function useSaveCopy({ getLive }: Options = {}) {
         destroyOnHidden
       >
         <p style={{ marginTop: 0, color: 'var(--ifi-grey)' }}>Name your copy:</p>
-        <Input
+        <RenameInput
           value={name}
           onChange={(e) => setName(e.target.value)}
           onPressEnter={performSave}
           placeholder="Recording name"
           maxLength={120}
-          autoFocus
         />
       </Modal>
       {signInGate.dialog}

@@ -10,7 +10,7 @@ import { LINE_NOUN, arcOf, flowOf, isRuler, lineKind, lineLabel, pathOf } from '
 import { PATH_MAX_POINTS } from '../../../measure/core/probeShapes';
 import { framePointAt } from '../../../measure/framePointer';
 import { setArcRings, setFlowOption } from '../profileLine/addShapedLine';
-import RenameInput from './renameInput';
+import RenameInput from '../../../components/renameInput';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
 // the keyboard-delete shortcut both go through these so deleting always asks first. Only one confirm

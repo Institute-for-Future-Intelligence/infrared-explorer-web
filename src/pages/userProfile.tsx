@@ -21,6 +21,7 @@ import { MENU_ICONS } from '../components/menuIcons';
 import BackToTop from '../components/backToTop';
 import { userDisplayName } from '../utils/displayName';
 import { experimentShareUrl, profileShareUrl } from '../utils/urls';
+import RenameInput from '../components/renameInput';
 
 /*
  * Public user profile at /users/:userId (userId = mongoId, the same id usersPublic docs are
@@ -524,12 +525,11 @@ const UserProfile = () => {
       >
         <Form layout="vertical">
           <Form.Item label="Display name" htmlFor="profile-display-name">
-            <Input
+            <RenameInput
               id="profile-display-name"
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
               maxLength={120}
-              autoFocus
             />
           </Form.Item>
           <Form.Item label="Bio" htmlFor="profile-bio" extra="Shown on your public profile.">
