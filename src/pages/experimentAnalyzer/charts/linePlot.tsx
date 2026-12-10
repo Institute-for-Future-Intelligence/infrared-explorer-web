@@ -803,8 +803,8 @@ const LinePlot = React.memo(
     const hoverAxisLabel =
       hoverX == null ? null : lapseAxis ? lapseAxis.chip(hoverX) : `${Number(hoverX.toFixed(2))} s`;
 
-    // Round, evenly-spaced temperature ticks that hug the actual readings so the lines fill the plot
-    // instead of floating in a fixed band. Scan every drawn series (T1…Tn, plus the frame envelope when
+    // Round, evenly-spaced temperature ticks around the actual readings, which fill the middle 80% of the
+    // plot instead of floating in a fixed band. Scan every drawn series (T1…Tn, plus the frame envelope when
     // it's on); null gaps from truncated frames are skipped. Matches the T(x)/T(y)/T(r) charts.
     let yMin = Infinity;
     let yMax = -Infinity;
@@ -1215,14 +1215,13 @@ const LinePlot = React.memo(
                 <Label value={xAxisLabel} offset={-5} position="bottom" {...chrome.text} />
               </XAxis>
 
-              {/* Domain hugs the true data range so the lines fill the plot instead of floating below a
-                near-empty top band. */}
+              {/* Domain: the data range with a tenth of the axis empty above and below (niceTemperatureAxis). */}
               <YAxis
                 type="number"
                 domain={yAxis ? yAxis.domain : ['auto', 'auto']}
                 ticks={yAxis?.ticks}
                 width={Y_AXIS_WIDTH}
-                padding={{ top: 12, bottom: 12 }}
+                // (No pixel padding: the room above and below the data is in the domain, niceTemperatureAxis.)
                 tickFormatter={yTickFormatter(yAxis?.ticks)}
                 {...chrome.axis}
               >

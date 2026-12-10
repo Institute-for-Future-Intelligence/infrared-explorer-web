@@ -330,7 +330,7 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false }
             domain={yAxis ? yAxis.domain : ['auto', 'auto']}
             ticks={yAxis?.ticks}
             width={Y_AXIS_WIDTH}
-            padding={{ top: 12, bottom: 12 }}
+            // (No pixel padding: the room above and below the data is in the domain, niceTemperatureAxis.)
             tickFormatter={yTickFormatter(yAxis?.ticks)}
             {...chrome.axis}
           >

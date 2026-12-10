@@ -493,6 +493,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   const [yMin, yMax] = recordingRange
     ? [Math.min(recordingRange[0], frameMin), Math.max(recordingRange[1], frameMax)]
     : [frameMin, frameMax];
+  // (niceTemperatureAxis leaves a tenth of the axis empty above and below the curves.)
   const yAxis = noLines ? undefined : niceTemperatureAxis(yMin, yMax);
 
   const exportCSV = () =>
@@ -758,7 +759,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
               domain={yAxis ? yAxis.domain : ['auto', 'auto']}
               ticks={yAxis?.ticks}
               width={Y_AXIS_WIDTH}
-              padding={{ top: 12, bottom: 12 }}
+              // (No pixel padding: the room above and below the curves is in the domain, niceTemperatureAxis.)
               tickFormatter={yTickFormatter(yAxis?.ticks)}
               {...chrome.axis}
             >
