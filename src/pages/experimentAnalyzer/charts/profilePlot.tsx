@@ -100,8 +100,8 @@ const SAMPLES = 120;
 
 // Which lines the chart plots, and against what: 'ruler' is T(r), the thermorulers — straight and folded —
 // against the position along them; 'arc' is T(θ), the thermoprotractors against the angle along their arc
-// from end A, one curve for each ring; 'radial' is T(ρ), each ring's mean against its radius, for the
-// protractors with more than one.
+// from end A, one curve for each ring; 'radial' is T(ρ), the centre's reading and each ring's mean
+// against its radius, for the protractors with more than one.
 type PlotKind = 'ruler' | 'arc' | 'radial';
 
 interface Props {
@@ -147,12 +147,13 @@ const ringRadius = (arc: ArcShape, ring: number) => Math.round(arcRingScale(arc,
 
 /**
  * The chart's shared X positions. T(r): SAMPLES fractions of each ruler's length, A to B. T(θ): SAMPLES
- * angles from end A up to `xMax` degrees (the widest arc drawn, rounded up). T(ρ): the radii of the rings
- * there are, from the centre outward.
+ * angles from end A up to `xMax` degrees (the widest arc drawn, rounded up). T(ρ): radius 0, the centre
+ * every protractor has (user, 2026-12-10: "这里的0点也应该有数据"), then the radii of the rings there are,
+ * outward.
  */
 const positionsOf = (kind: PlotKind, lines: ProfileLine[], xMax: number): number[] => {
   if (kind !== 'radial') return Array.from({ length: SAMPLES }, (_, i) => (xMax * i) / (SAMPLES - 1));
-  const radii = new Set<number>();
+  const radii = new Set<number>(lines.length > 0 ? [0] : []);
   lines.forEach((line) => {
     const arc = arcOf(line);
     if (arc) for (let ring = 0; ring < arcRings(arc); ring++) radii.add(ringRadius(arc, ring));
@@ -164,8 +165,9 @@ const positionsOf = (kind: PlotKind, lines: ProfileLine[], xMax: number): number
  * One curve's readings for a decoded frame at the chart's positions, in the display unit. A thermoruler's
  * are evenly spaced from A to B (along every segment of a folded one). A ring's are at the angles from
  * its end A: a narrower arc than the axis has readings up to its own sweep and NaN beyond, so its curve
- * simply ends there. On T(ρ) a protractor has its rings' means, each at its ring's radius, and NaN at the
- * radii that are only another protractor's.
+ * simply ends there. On T(ρ) a protractor has the reading at its centre at radius 0 (the pixel there, as
+ * a point thermometer reads), its rings' means each at its ring's radius, and NaN at the radii that are
+ * only another protractor's.
  */
 const sampleCurve = (
   frame: Frame,
@@ -177,6 +179,11 @@ const sampleCurve = (
   const arc = arcOf(curve.line);
   if (kind === 'radial') {
     return positions.map((radius) => {
+      if (arc && radius === 0) {
+        const px = Math.min(frame.width - 1, Math.max(0, Math.floor(arc.cx * frame.width)));
+        const py = Math.min(frame.height - 1, Math.max(0, Math.floor(arc.cy * frame.height)));
+        return displayTemp(frame.temps[py * frame.width + px], unit);
+      }
       for (let ring = 0; arc && ring < arcRings(arc); ring++) {
         // (The mean T(t) plots over time, with its Thermorulers & Thermoprotractors on: lineProfile ringMeanC.)
         if (ringRadius(arc, ring) === radius) {
@@ -255,7 +262,9 @@ const ProfileTooltip = ({
         {kind === 'arc'
           ? `Angle: ${(label ?? 0).toFixed(1)}°`
           : kind === 'radial'
-            ? `Radius: ${(label ?? 0).toFixed(2)} of the arc's`
+            ? label === 0
+              ? 'Centre'
+              : `Radius: ${(label ?? 0).toFixed(2)} of the arc's`
             : `Position: ${(label ?? 0).toFixed(3)}`}
       </div>
       {shown.map((p) => (
@@ -736,8 +745,8 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
               allowDataOverflow
               // An angle is read in whole steps of 30° (45° once the axis passes a half turn), as on the app.
               ticks={angle ? angleTicks(xMax) : undefined}
-              // (T(ρ)'s outermost ring is at 1, the axis's end: room for its dot.)
-              padding={radial ? { left: 0, right: 12 } : undefined}
+              // (T(ρ)'s centre is at 0 and its outermost ring at 1, the axis's ends: room for their dots.)
+              padding={radial ? { left: 12, right: 12 } : undefined}
               tickFormatter={(v: number) => (angle ? `${Math.round(v)}°` : radial ? v.toFixed(2) : v.toFixed(1))}
               {...chrome.axis}
             >
