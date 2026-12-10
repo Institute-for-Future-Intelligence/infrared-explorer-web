@@ -64,6 +64,10 @@ export const renderYAxisTitle =
     );
   };
 
+// The background of a chart's hover tooltip: a see-through white, so the curves under it still show
+// (user, 2026-12-10: "所有浮标都应该半透明").
+export const TOOLTIP_BG = 'rgba(255, 255, 255, 0.7)';
+
 /**
  * Tick formatter for the temperature Y axes: whole numbers when every tick is whole (the usual
  * case — the nice-tick steps are 1/2/5/10…), one decimal otherwise (0.5-degree steps). Keeps the

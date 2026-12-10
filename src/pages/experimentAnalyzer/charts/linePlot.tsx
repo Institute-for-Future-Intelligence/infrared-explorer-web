@@ -65,7 +65,7 @@ import {
   useSeriesHover,
 } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
-import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
+import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
 
 interface WrapperProps {
@@ -300,7 +300,7 @@ const ReadoutLabels = ({ xAxisMap, yAxisMap, offset, playhead, hover, hoverAxis,
             width={axisChip.w}
             height={AXIS_CHIP_H}
             rx={3}
-            fill={onPlayer ? 'rgba(0, 0, 0, 0.6)' : '#fff'}
+            fill={onPlayer ? 'rgba(0, 0, 0, 0.6)' : TOOLTIP_BG}
             stroke={onPlayer ? '#fff' : '#8c8c8c'}
             strokeWidth={1}
           />

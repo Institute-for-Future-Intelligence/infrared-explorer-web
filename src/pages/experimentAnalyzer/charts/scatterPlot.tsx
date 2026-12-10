@@ -21,7 +21,7 @@ import { useFrameRotation } from '../../../measure/frameRotation';
 import ChartMenu from './chartMenu';
 import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
-import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
+import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
 
 interface Props {
@@ -141,7 +141,7 @@ const ScatterTooltip = ({
   return (
     <div
       style={{
-        background: '#fff',
+        background: TOOLTIP_BG,
         border: '1px solid #ccc',
         padding: '8px 10px',
         whiteSpace: 'nowrap',

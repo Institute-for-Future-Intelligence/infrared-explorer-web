@@ -9,7 +9,7 @@ import { getDecodedFrame } from '../../../utils/thermalFrame';
 import { temp01ToCss } from '../../../utils/colormap';
 import ChartMenu, { ChartPlaceholder } from './chartMenu';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
-import { chartChrome, renderYAxisTitle } from './chartLabels';
+import { chartChrome, renderYAxisTitle, TOOLTIP_BG } from './chartLabels';
 
 interface Props {
   expId: string;
@@ -81,7 +81,7 @@ const HistTooltip = ({
   return (
     <div
       style={{
-        background: '#fff',
+        background: TOOLTIP_BG,
         border: '1px solid #ccc',
         padding: '8px 10px',
         whiteSpace: 'nowrap',

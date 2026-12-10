@@ -34,7 +34,7 @@ import type { MeasureArea } from '../../../measure/core/regionSample';
 import ChartMenu from './chartMenu';
 import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
-import { chartChrome, renderYAxisTitle, yTickFormatter } from './chartLabels';
+import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
 import { VisibleFrameFetcher, useVisibleGrid } from './useVisibleGrid';
 
@@ -107,7 +107,7 @@ const DotTooltip = ({
   const p = payload?.[0]?.payload;
   if (!active || !p) return null;
   return (
-    <div style={{ background: '#fff', border: '1px solid #ccc', padding: '8px 10px', whiteSpace: 'nowrap' }}>
+    <div style={{ background: TOOLTIP_BG, border: '1px solid #ccc', padding: '8px 10px', whiteSpace: 'nowrap' }}>
       <div style={{ fontWeight: 600, marginBottom: 2 }}>
         <span
           style={{
