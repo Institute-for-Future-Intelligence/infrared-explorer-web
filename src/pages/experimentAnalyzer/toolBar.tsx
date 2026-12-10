@@ -6,11 +6,13 @@ import SaveSVG from '../../assets/save.svg?react';
 import CelsiusSVG from '../../assets/celsius.svg?react';
 import FahrenheitSVG from '../../assets/fahrenheit.svg?react';
 import RewordAnnotationSVG from '../../assets/rewordAnnotation.svg?react';
-import { Tooltip } from 'antd';
+import { forwardRef, useState } from 'react';
+import { Popover, Tooltip } from 'antd';
 import { DND_ADD_THERMOMETER } from './thermometers/thermometers';
 import { addShapedLine } from './profileLine/addShapedLine';
 import { useIsMobile } from '../../hooks/useIsMobile';
-import useCommonStore from '../../stores/common';
+import useCommonStore, { scaleBarShown } from '../../stores/common';
+import { readViewerPref, writeViewerPref } from '../../utils/viewerPrefs';
 import { ExperimentGraphOption, TemperatureUnit, ToolPage, ViewMode } from '../../types';
 
 type IconSVG = React.FunctionComponent<React.SVGProps<SVGSVGElement> & { title?: string }>;
@@ -188,11 +190,17 @@ const BlendedViewSVG: IconSVG = (props) => (
   </svg>
 );
 
-const VIEW_MODE_META: Record<ViewMode, { Img: IconSVG; label: string }> = {
-  ir: { Img: InfraredViewSVG, label: 'Infrared' },
-  visible: { Img: VisibleViewSVG, label: 'Visible' },
-  blended: { Img: BlendedViewSVG, label: 'Blended' },
+const VIEW_MODE_META: Record<ViewMode, { Img: IconSVG; label: string; hint: string }> = {
+  ir: { Img: InfraredViewSVG, label: 'Infrared', hint: 'The thermal picture' },
+  visible: { Img: VisibleViewSVG, label: 'Visible', hint: 'The visible-light picture taken with it' },
+  blended: {
+    Img: BlendedViewSVG,
+    label: 'Blended',
+    hint: 'The thermal picture and the visible one, laid over each other',
+  },
 };
+// The order the views are laid out in beside the View key, and that a click on the key goes round in.
+const VIEW_MODES: ViewMode[] = ['ir', 'visible', 'blended'];
 
 // Label + hover text for the mode switcher. It replaced the two unlabelled paging arrows: every available
 // page is shown as a named segment with the current one highlighted, so switching modes is a single
@@ -222,6 +230,9 @@ interface ToolBarIconProps {
   className?: string;
   draggable?: boolean;
   onDragStart?: (e: React.DragEvent) => void;
+  // One of the tools laid out in a row beside a group's key (the Sensors): its name is printed under it on
+  // a phone too, and its tooltip opens below the row, clear of its neighbours.
+  flyout?: boolean;
 }
 
 // The size a tool's name is printed at under its icon. The rail is kept narrow, so the long names
@@ -255,42 +266,26 @@ const labelFontPx = (name: string): number | undefined => {
   return px;
 };
 
-// A single uniformly-sized toolbar button (telelab parity). The active tint is the brand teal (lifted for
-// dark grounds) so it reads as "on" against the dark rail and matches the app's teal theme.
-const ToolBarIcon = ({
-  Img,
-  name,
-  hint,
-  active,
-  disabled,
-  onClick,
-  className,
-  draggable,
-  onDragStart,
-}: ToolBarIconProps) => {
-  const color = disabled ? '#777' : active ? '#1fb6a6' : '#fff';
-  // The bar is a vertical LEFT rail on desktop (tooltip opens to the right) and a horizontal strip above
-  // the player on mobile (tooltip opens below). The antd tooltip replaces the native `title`: it reads
-  // without the ~1s delay, can wrap, and — unlike `title` — is reachable on touch. On desktop the name is
-  // already under the icon, so the tooltip is the hint alone; on mobile, where the label is hidden, it
-  // reads name first, then the hint. aria-label keeps the accessible name now that `title` is gone.
-  const mobile = useIsMobile();
-  const tip = mobile ? (
-    <>
-      <div className="tool-tip-name">{name}</div>
-      {hint && <div className="tool-tip-hint">{hint}</div>}
-    </>
-  ) : (
-    hint
-  );
-  return (
-    <Tooltip title={tip} placement={mobile ? 'bottom' : 'right'}>
+// The key itself: a glyph over its name, uniformly sized (telelab parity). The active tint is the brand
+// teal (lifted for dark grounds) so it reads as "on" against the dark rail and matches the app's teal
+// theme. What opens from it — a tooltip, or a group's tools — wraps it and reaches it through the ref and
+// the handlers passed down.
+type ToolKeyProps = Pick<ToolBarIconProps, 'Img' | 'name' | 'active' | 'disabled'> &
+  React.HTMLAttributes<HTMLSpanElement>;
+
+const ToolKey = forwardRef<HTMLSpanElement, ToolKeyProps>(
+  ({ Img, name, active, disabled, className, onClick, draggable, onDragStart, ...rest }, ref) => {
+    const mobile = useIsMobile();
+    const color = disabled ? '#777' : active ? '#1fb6a6' : '#fff';
+    return (
       <span
+        {...rest}
+        ref={ref}
         className={className ? `tool-bar-icon ${className}` : 'tool-bar-icon'}
         role="button"
         aria-label={name}
         aria-disabled={disabled || undefined}
-        draggable={draggable && !disabled}
+        draggable={!!draggable && !disabled}
         onClick={disabled ? undefined : onClick}
         onDragStart={disabled ? undefined : onDragStart}
         style={disabled ? { color, cursor: 'default', opacity: 0.5 } : { color }}
@@ -300,9 +295,49 @@ const ToolBarIcon = ({
           {name}
         </span>
       </span>
+    );
+  },
+);
+ToolKey.displayName = 'ToolKey';
+
+// A key with its tooltip.
+const ToolBarIcon = ({ name, hint, flyout, ...key }: ToolBarIconProps) => {
+  // The bar is a vertical LEFT rail on desktop (tooltip opens to the right) and a horizontal strip above
+  // the player on mobile (tooltip opens below). The antd tooltip replaces the native `title`: it reads
+  // without the ~1s delay, can wrap, and — unlike `title` — is reachable on touch. Where the name is
+  // already under the icon (the desktop rail, a group's row) the tooltip is the hint alone; on the phone
+  // strip, where the label is hidden, it reads name first, then the hint. aria-label keeps the accessible
+  // name now that `title` is gone.
+  const mobile = useIsMobile();
+  const tip =
+    mobile && !flyout ? (
+      <>
+        <div className="tool-tip-name">{name}</div>
+        {hint && <div className="tool-tip-hint">{hint}</div>}
+      </>
+    ) : (
+      hint
+    );
+  return (
+    <Tooltip title={tip} placement={mobile || flyout ? 'bottom' : 'right'}>
+      <ToolKey name={name} {...key} />
     </Tooltip>
   );
 };
+
+// One of the sensors behind the rail's sensor key (see ToolBar). `kind` is what the browser remembers the
+// key as (utils/viewerPrefs.ts).
+interface Sensor {
+  kind: string;
+  Img: IconSVG;
+  name: string;
+  hint: string;
+  add: () => void;
+  active?: boolean;
+  // Can also be dragged onto the image (the thermometer).
+  draggable?: boolean;
+}
+const SENSOR_KEY_PREF = 'sensorKey';
 
 interface Props {
   expId: string;
@@ -314,10 +349,10 @@ interface Props {
   onChangePage: (page: ToolPage) => void;
   // Add a thermometer at the image centre (the button is also draggable onto the image).
   onAddThermometer?: () => void;
-  // View-mode cycle button (app-captured recordings only): shows the current mode's
-  // glyph; each click advances ir → visible → blended. Omit viewMode to hide it.
+  // The View key (app-captured recordings only): it shows the current mode's glyph, and pointing at it
+  // lays the three modes out beside it to pick from (see ToolBar). Omit viewMode to hide it.
   viewMode?: ViewMode;
-  onCycleViewMode?: () => void;
+  onSetViewMode?: (mode: ViewMode) => void;
   // Process: opens the panel that adjusts the picture and puts effects on it (image player only); a
   // second click ends it and keeps what was done (the panel's Done). Lit while the view on screen is
   // processed ('on') — in the capture app or here — or the panel is open ('open'); 'unavailable' = this
@@ -376,7 +411,7 @@ const ToolBar = ({
   onChangePage,
   onAddThermometer,
   viewMode,
-  onCycleViewMode,
+  onSetViewMode,
   process,
   onToggleProcess,
   scaleBarHidden,
@@ -451,7 +486,121 @@ const ToolBar = ({
 
   // Only owners who can trim get a second page (Clip); everyone else has just "analyze" and sees no
   // switcher. Tooltips open beside the rail on desktop, below the strip on mobile.
-  const tooltipPlacement: 'right' | 'bottom' = useIsMobile() ? 'bottom' : 'right';
+  const mobile = useIsMobile();
+  const tooltipPlacement: 'right' | 'bottom' = mobile ? 'bottom' : 'right';
+
+  // The sensors — what is put on the picture to read it — share one key, so the rail is three keys shorter.
+  // The key IS one of them: the one picked last (in this browser; the thermometer to begin with), under
+  // its own glyph and name, and a click on it adds that one. Pointing at it slides all of them out in a
+  // row beside it, and picking one there adds it, makes it the key and puts the row away. A phone has no
+  // pointing, so there a tap on the key opens the row. The key is lit while a thermoruler waits to be
+  // drawn, and — being the thermoruler then — a click on it calls that off.
+  const [sensorsOpen, setSensorsOpen] = useState(false);
+  const [lastSensor, setLastSensor] = useState(() => readViewerPref<string>(SENSOR_KEY_PREF, 'thermometer'));
+  const rememberSensor = (kind: string) => {
+    if (kind === lastSensor) return;
+    setLastSensor(kind);
+    writeViewerPref(SENSOR_KEY_PREF, kind);
+  };
+  const sensors: Sensor[] = [
+    ...(onAddThermometer
+      ? [
+          {
+            kind: 'thermometer',
+            Img: ThermometerSVG,
+            name: 'Thermometer',
+            hint: 'Click to add a thermometer at the centre, or drag it onto the image',
+            add: onAddThermometer,
+            draggable: true,
+          },
+        ]
+      : []),
+    {
+      kind: 'ruler',
+      Img: AddLineSVG,
+      name: 'Thermoruler',
+      hint: profileLineDrawMode
+        ? 'Waiting for you to press and drag on the image — click to cancel (or press Esc)'
+        : 'Temperature along a line you draw on the image',
+      add: onAddLine,
+      active: profileLineDrawMode,
+    },
+    // The thermoruler's two relatives: dropped at the centre of the frame, then dragged into place.
+    {
+      kind: 'arc',
+      Img: ProtractorSVG,
+      name: 'Protractor',
+      hint: 'Add a thermoprotractor: temperature along an arc, read against its angle — T(θ) plots it',
+      add: () => addShapedLine(expId, 'arc'),
+    },
+    {
+      kind: 'flow',
+      Img: HeatFlowSVG,
+      name: 'Heat flow',
+      hint: 'Add a heat flow arrow: it points from hot to cold across its area, and reads the drop',
+      add: () => addShapedLine(expId, 'flow'),
+    },
+  ];
+  const sensorKey = sensors.find((s) => s.kind === lastSensor) ?? sensors[0];
+  const pickSensor = (sensor: Sensor) => () => {
+    sensor.add();
+    rememberSensor(sensor.kind);
+    setSensorsOpen(false);
+  };
+  // A thermometer dragged off its key onto the image. The row lies over the picture it is being dragged
+  // to, so it is put away — a moment later, as is making it the key: changing the page inside dragstart
+  // ends the drag.
+  const dragSensor = (sensor: Sensor) =>
+    sensor.draggable
+      ? (e: React.DragEvent) => {
+          e.dataTransfer.setData(DND_ADD_THERMOMETER, '1');
+          setTimeout(() => {
+            rememberSensor(sensor.kind);
+            setSensorsOpen(false);
+          }, 0);
+        }
+      : undefined;
+  const sensorTools = (
+    <div className="tool-flyout">
+      {sensors.map((sensor) => (
+        <ToolBarIcon
+          key={sensor.kind}
+          flyout
+          Img={sensor.Img}
+          name={sensor.name}
+          hint={sensor.hint}
+          active={sensor.active}
+          onClick={pickSensor(sensor)}
+          draggable={sensor.draggable}
+          onDragStart={dragSensor(sensor)}
+        />
+      ))}
+    </div>
+  );
+
+  // The View key works the same way: pointing at it (a tap, on a phone) lays the three views out beside it,
+  // the one on screen lit, and a click on one shows it. The row stays while the pointer is on it, so the
+  // views can be tried one after another; a phone's tap puts it away. A click on the key itself still goes
+  // on to the next view, as it did when that was all the key did.
+  const [viewsOpen, setViewsOpen] = useState(false);
+  const viewTools = viewMode && onSetViewMode && (
+    <div className="tool-flyout">
+      {VIEW_MODES.map((mode) => (
+        <ToolBarIcon
+          key={mode}
+          flyout
+          Img={VIEW_MODE_META[mode].Img}
+          name={VIEW_MODE_META[mode].label}
+          hint={VIEW_MODE_META[mode].hint}
+          active={mode === viewMode}
+          onClick={() => {
+            onSetViewMode(mode);
+            if (mobile) setViewsOpen(false);
+          }}
+        />
+      ))}
+    </div>
+  );
 
   return (
     <div>
@@ -480,52 +629,32 @@ const ToolBar = ({
 
       {page === 'analyze' && (
         <>
-          {onAddThermometer && (
-            <ToolBarIcon
-              Img={ThermometerSVG}
-              name="Thermometer"
-              hint={in3D ? tip3D : 'Click to add a thermometer at the centre, or drag it onto the image'}
-              disabled={in3D}
-              onClick={onAddThermometer}
-              draggable
-              onDragStart={(e) => e.dataTransfer.setData(DND_ADD_THERMOMETER, '1')}
-            />
+          {/* Nothing can be put on the frame while the 3D surface covers it: the key waits and says so. */}
+          {in3D ? (
+            <ToolBarIcon Img={sensorKey.Img} name={sensorKey.name} hint={tip3D} disabled className="tool-bar-group" />
+          ) : (
+            <Popover
+              content={sensorTools}
+              open={sensorsOpen}
+              onOpenChange={setSensorsOpen}
+              trigger={mobile ? 'click' : 'hover'}
+              placement={mobile ? 'bottomLeft' : 'right'}
+              arrow={false}
+              mouseLeaveDelay={0.15}
+              destroyOnHidden
+              classNames={{ root: 'tool-flyout-pop' }}
+            >
+              <ToolKey
+                Img={sensorKey.Img}
+                name={sensorKey.name}
+                active={profileLineDrawMode}
+                className="tool-bar-group"
+                onClick={mobile ? undefined : pickSensor(sensorKey)}
+                draggable={!mobile && sensorKey.draggable}
+                onDragStart={dragSensor(sensorKey)}
+              />
+            </Popover>
           )}
-
-          <ToolBarIcon
-            Img={AddLineSVG}
-            name="Thermoruler"
-            hint={
-              in3D
-                ? tip3D
-                : profileLineDrawMode
-                  ? 'Press and drag on the image to draw the thermoruler (Esc to cancel)'
-                  : 'Temperature along a line you draw on the image'
-            }
-            active={profileLineDrawMode}
-            disabled={in3D}
-            onClick={onAddLine}
-          />
-
-          {/* The thermoruler's two relatives: dropped at the centre of the frame, then dragged into place. */}
-          <ToolBarIcon
-            Img={ProtractorSVG}
-            name="Protractor"
-            hint={
-              in3D ? tip3D : 'Add a thermoprotractor: temperature along an arc, read against its angle — T(θ) plots it'
-            }
-            disabled={in3D}
-            onClick={() => addShapedLine(expId, 'arc')}
-          />
-          <ToolBarIcon
-            Img={HeatFlowSVG}
-            name="Heat flow"
-            hint={
-              in3D ? tip3D : 'Add a heat flow arrow: it points from hot to cold across its area, and reads the drop'
-            }
-            disabled={in3D}
-            onClick={() => addShapedLine(expId, 'flow')}
-          />
 
           {onAddAnnotation && (
             <ToolBarIcon
@@ -546,42 +675,40 @@ const ToolBar = ({
             onClick={toggleTemperatureUnit}
           />
 
-          {viewMode && onCycleViewMode && (
-            <ToolBarIcon
-              Img={VIEW_MODE_META[viewMode].Img}
-              name="View"
-              hint={
-                in3D
-                  ? tip3D
-                  : `Showing ${VIEW_MODE_META[viewMode].label} — click to switch (Infrared / Visible / Blended)`
-              }
-              disabled={in3D}
-              onClick={onCycleViewMode}
-            />
-          )}
-
-          {process && onToggleProcess && (
-            <ToolBarIcon
-              Img={ProcessedSVG}
-              name="Process"
-              hint={
-                processOpen
-                  ? 'Close Process and keep the changes'
-                  : in3D
-                    ? tip3D
-                    : diffOn
-                      ? diffTip
-                      : process === 'unavailable'
-                        ? 'Not available: this browser cannot draw a processed picture'
-                        : process === 'on'
-                          ? 'This view is processed — adjust it, or compare it with the picture as made'
-                          : 'Adjust the picture and add effects'
-              }
-              active={process === 'on' || processOpen}
-              disabled={!processOpen && (in3D || diffOn || process === 'unavailable')}
-              onClick={onToggleProcess}
-            />
-          )}
+          {viewMode &&
+            onSetViewMode &&
+            (in3D ? (
+              <ToolBarIcon
+                Img={VIEW_MODE_META[viewMode].Img}
+                name="View"
+                hint={tip3D}
+                disabled
+                className="tool-bar-group"
+              />
+            ) : (
+              <Popover
+                content={viewTools}
+                open={viewsOpen}
+                onOpenChange={setViewsOpen}
+                trigger={mobile ? 'click' : 'hover'}
+                placement={mobile ? 'bottomLeft' : 'right'}
+                arrow={false}
+                mouseLeaveDelay={0.15}
+                destroyOnHidden
+                classNames={{ root: 'tool-flyout-pop' }}
+              >
+                <ToolKey
+                  Img={VIEW_MODE_META[viewMode].Img}
+                  name="View"
+                  className="tool-bar-group"
+                  onClick={
+                    mobile
+                      ? undefined
+                      : () => onSetViewMode(VIEW_MODES[(VIEW_MODES.indexOf(viewMode) + 1) % VIEW_MODES.length])
+                  }
+                />
+              </Popover>
+            ))}
 
           <ToolBarIcon
             Img={IsothermIcon}
@@ -604,37 +731,10 @@ const ToolBar = ({
                     ? 'The scale bar is not shown over a processed picture: its colours are no longer the scale’s'
                     : 'Show or hide the temperature scale on the image'
             }
-            active={!!graphsOptions?.includes(ExperimentGraphOption.scaleBar)}
+            active={scaleBarShown(graphsOptions)}
             disabled={diffOn || in3D || !!scaleBarHidden}
-            onClick={() => toggleGraphOption(expId, ExperimentGraphOption.scaleBar)}
+            onClick={() => toggleGraphOption(expId, ExperimentGraphOption.scaleBarOff)}
           />
-
-          {/* Beside the scale bar it re-colours. Waits where the picture is not the palette's to colour
-              (the Δ view, the 3D surface) and while Process has the frame; the player says why on a view
-              that cannot be painted again (palette.blocked). */}
-          {palette && (
-            <ToolBarIcon
-              Img={PaletteSVG}
-              name="Palette"
-              hint={
-                in3D
-                  ? tip3D
-                  : diffOn
-                    ? diffTip
-                    : processOpen
-                      ? tipProcess
-                      : (palette.blocked ??
-                        (palette.open
-                          ? 'Close the palettes'
-                          : palette.picked
-                            ? 'Shown in a palette picked here — choose another, or the one it was recorded in'
-                            : 'See the picture in another palette'))
-              }
-              disabled={diffOn || in3D || processOpen || !!palette.blocked}
-              className="palette-key"
-              onClick={palette.onToggle}
-            />
-          )}
 
           {/* Stays live in the Δ view: when a frame was taken holds whichever image is shown. */}
           {captureTimeAvailable && (
@@ -679,6 +779,57 @@ const ToolBar = ({
               active={surface3DOpen}
               disabled={processOpen}
               onClick={onShow3D}
+            />
+          )}
+
+          {/* The picture's own two keys, last on the rail (user's call, 2026-12-10). Palette re-colours what the
+              scale bar reads; it waits where the picture is not the palette's to colour (the Δ view, the 3D
+              surface) and while Process has the frame; the player says why on a view that cannot be painted
+              again (palette.blocked). */}
+          {palette && (
+            <ToolBarIcon
+              Img={PaletteSVG}
+              name="Palette"
+              hint={
+                in3D
+                  ? tip3D
+                  : diffOn
+                    ? diffTip
+                    : processOpen
+                      ? tipProcess
+                      : (palette.blocked ??
+                        (palette.open
+                          ? 'Close the palettes'
+                          : palette.picked
+                            ? 'Shown in a palette picked here — choose another, or the one it was recorded in'
+                            : 'See the picture in another palette'))
+              }
+              disabled={diffOn || in3D || processOpen || !!palette.blocked}
+              className="palette-key"
+              onClick={palette.onToggle}
+            />
+          )}
+
+          {process && onToggleProcess && (
+            <ToolBarIcon
+              Img={ProcessedSVG}
+              name="Process"
+              hint={
+                processOpen
+                  ? 'Close Process and keep the changes'
+                  : in3D
+                    ? tip3D
+                    : diffOn
+                      ? diffTip
+                      : process === 'unavailable'
+                        ? 'Not available: this browser cannot draw a processed picture'
+                        : process === 'on'
+                          ? 'This view is processed — adjust it, or compare it with the picture as made'
+                          : 'Adjust the picture and add effects'
+              }
+              active={process === 'on' || processOpen}
+              disabled={!processOpen && (in3D || diffOn || process === 'unavailable')}
+              onClick={onToggleProcess}
             />
           )}
 

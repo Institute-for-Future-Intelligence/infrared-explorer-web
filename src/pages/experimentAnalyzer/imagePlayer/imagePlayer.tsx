@@ -44,6 +44,7 @@ import { addRulerPoint, addShapedLine, deleteRulerPoint } from '../profileLine/a
 import ThermalSurface3D, { SURFACE3D_INLINE_SELECTOR } from '../surface3d/thermalSurface3D';
 import { useSurface3DState } from '../surface3d/useSurface3DState';
 import useCommonStore, {
+  scaleBarShown,
   FrameSelection,
   frameSelectionSize,
   SnapshotPurpose,
@@ -159,9 +160,6 @@ const VIEW_MODE_FILE: Record<ViewMode, (n: number) => string> = {
 
 // The thermometers drawn while they are hidden on the frame (one constant, so the prop doesn't change).
 const NO_IDS: string[] = [];
-
-// Cycle order for the toolbar button: ir → visible → blended → ir.
-const VIEW_MODE_CYCLE: ViewMode[] = ['ir', 'visible', 'blended'];
 
 // How long a Q&A moment's capture waits for its frame to finish decoding, and how often it looks. One
 // Storage fetch of a single frame, so this is generous on purpose — it only ever costs the wait when the
@@ -596,7 +594,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const showIsotherms = graphsOptions?.includes(ExperimentGraphOption.isotherm);
   // The scale-bar overlay reads the current frame's decoded grid (its min/max), so it needs the frame's
   // .dat fetched just like isotherms do.
-  const showScaleBar = !!graphsOptions?.includes(ExperimentGraphOption.scaleBar);
+  const showScaleBar = scaleBarShown(graphsOptions);
   // The T(r) profile plot samples the current frame's decoded grid, so it needs the .dat fetched too, and
   // its chart must repaint when a seeked-to frame's buffer arrives (same as the isotherm overlay).
   const showProfile = graphsOptions?.includes(ExperimentGraphOption.lineProfile);
@@ -2034,11 +2032,6 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     preloadFrame(placeOfFrame(currFrameIdxRef.current) + 1);
   };
 
-  const cycleViewMode = () => {
-    const idx = VIEW_MODE_CYCLE.indexOf(viewModeRef.current);
-    changeViewMode(VIEW_MODE_CYCLE[(idx + 1) % VIEW_MODE_CYCLE.length]);
-  };
-
   const init = async () => {
     // The playhead goes up for the digital twin here too (updateFrame publishes it on every later move):
     // opened on a saved position and never moved, the twin would otherwise wait for the player (§44.9).
@@ -3180,7 +3173,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             onChangePage={goToPage}
             onAddThermometer={() => addThermometerAt()}
             viewMode={viewModesAvailable ? viewMode : undefined}
-            onCycleViewMode={cycleViewMode}
+            onSetViewMode={changeViewMode}
             process={adjustUnavailable ? 'unavailable' : working ? 'open' : viewSettings ? 'on' : 'off'}
             // A second click on the key ends Process and keeps what was done — the panel's Done.
             onToggleProcess={recordingId ? (working ? doneProcess : openProcess) : undefined}

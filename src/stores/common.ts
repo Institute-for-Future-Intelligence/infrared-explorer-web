@@ -126,6 +126,9 @@ export const DEFAULT_ISOTHERM_SETTINGS: IsothermSettings = {
 // What renders on the frame instead doesn't count toward — and isn't limited by — this cap: the on-image
 // overlays (isotherm / scaleBar / diff), and a chart the user laid over the player (chartsOnPlayer).
 export const MAX_VISIBLE_CHARTS = 4;
+/** Whether the colour-scale bar is shown: unless it was turned off (ExperimentGraphOption.scaleBarOff). */
+export const scaleBarShown = (graphsOptions?: ExperimentGraphOption[]) =>
+  !graphsOptions?.includes(ExperimentGraphOption.scaleBarOff);
 export const CHART_GRAPH_OPTIONS: ExperimentGraphOption[] = [
   ExperimentGraphOption.time,
   ExperimentGraphOption.spaceX,

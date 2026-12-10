@@ -41,6 +41,7 @@ import { addRulerPoint, addShapedLine, deleteRulerPoint } from '../profileLine/a
 import ThermalSurface3D, { SURFACE3D_INLINE_SELECTOR } from '../surface3d/thermalSurface3D';
 import { useSurface3DState } from '../surface3d/useSurface3DState';
 import useCommonStore, {
+  scaleBarShown,
   FrameSelection,
   frameSelectionSize,
   SnapshotPurpose,
@@ -527,7 +528,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
   // experiment with no stored palette; retries as the frame index advances until a frame decodes + matches.
   useEffect(() => {
     if (!VIDEO_PIXEL_CORS_READY || paletteDetectDoneRef.current || experiment.palette || !thermalData) return;
-    if (!graphsOptions?.includes(ExperimentGraphOption.scaleBar)) return;
+    if (!scaleBarShown(graphsOptions)) return;
     const video = playerRef.current?.getInternalPlayer() as HTMLVideoElement | undefined;
     const buffer = thermalData[currFrameIndex];
     if (!video || !video.videoWidth || !buffer) return;
@@ -977,7 +978,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
             {thermalData && !showDiff && graphsOptions?.includes(ExperimentGraphOption.isotherm) && (
               <Isotherms buffer={thermalData[currFrameIndex]} expId={experiment.id} />
             )}
-            {thermalData && !showDiff && graphsOptions?.includes(ExperimentGraphOption.scaleBar) && (
+            {thermalData && !showDiff && scaleBarShown(graphsOptions) && (
               <ScaleBar buffer={thermalData[currFrameIndex]} paletteName={experiment.palette ?? detectedPalette} />
             )}
             {thermalData && (
@@ -1014,7 +1015,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
                 control strip — App.css). Starts under the scale bar whenever that is drawn. */}
             <PlayerChartOverlay
               {...chartProps}
-              belowScaleBar={!!thermalData && !showDiff && !!graphsOptions?.includes(ExperimentGraphOption.scaleBar)}
+              belowScaleBar={!!thermalData && !showDiff && scaleBarShown(graphsOptions)}
             />
 
             {/* The 3D surface in place: last, over the <video> and every overlay above, filling the box. The

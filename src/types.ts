@@ -1099,6 +1099,7 @@ export enum ExperimentGraphOption {
   // An on-image overlay for the current frame, its own player-toolbar toggle (like `isotherm`): the
   // temperature colour-scale bar. Accurate because the capture app auto-gains each frame: this frame's
   // min→max spans the baked palette, so the bar's endpoints match the on-screen colours.
+  // Since 2026-12-10 the bar is on unless it was turned off (scaleBarOff, 16): a stored 7 is no longer read.
   scaleBar = 7,
   // (8 was a second overlay, markers on the hottest & coldest pixels, since retired. A stored
   //  graphsOptions may still carry 8; nothing reads it.)
@@ -1130,6 +1131,11 @@ export enum ExperimentGraphOption {
   // two can be up side by side — by lightness the dots keep to a line, by hue they scatter. A Charts-panel
   // chip; it needs the visible-light pictures as 13 does. The app's 'hue'.
   hueTemp = 15,
+  // The colour-scale bar is turned OFF (user's call, 2026-12-10: the bar is on by default). Absent = shown,
+  // whatever the experiment carried before, so every recording opens with its scale; the toolbar's Scale
+  // bar key adds and removes this. Read it through scaleBarShown (stores/common). Not a chart, and the app
+  // ignores a value it does not know.
+  scaleBarOff = 16,
 }
 
 export interface ShowcasePreset {

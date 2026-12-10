@@ -9,6 +9,7 @@ import { takeShapeOf } from '../../labProjects/takeShape';
 import { inverseRotation, rotatePoint, type PictureRotation } from '../../measure/core/pictureRotation';
 import { inLibrary } from '../../hooks/useExperimentLists';
 import useCommonStore, {
+  scaleBarShown,
   CHART_GRAPH_OPTIONS,
   chartsOnPlayer,
   MAX_KEY_MOMENTS,
@@ -150,6 +151,14 @@ const OVERLAY_BY_NAME: Record<string, ExperimentGraphOption> = {
   scale_bar: ExperimentGraphOption.scaleBar,
   diff: ExperimentGraphOption.diff,
 };
+// The overlays on, by name. The scale bar is on unless turned off (scaleBarShown), so it is read apart
+// from the others; its retired "on" value (7) left in a stored list says nothing.
+const overlaysOn = (options: ExperimentGraphOption[]): string[] => [
+  ...options
+    .filter((o) => !CHART_GRAPH_OPTIONS.includes(o) && o !== ExperimentGraphOption.scaleBar)
+    .flatMap((o) => nameOfOption(o) ?? []),
+  ...(scaleBarShown(options) ? ['scale_bar'] : []),
+];
 const nameOfOption = (option: ExperimentGraphOption): string | null => {
   for (const [name, o] of Object.entries(CHART_BY_NAME)) if (o === option) return name;
   for (const [name, o] of Object.entries(OVERLAY_BY_NAME)) if (o === option) return name;
@@ -337,7 +346,7 @@ export function buildAgentContext(): AgentContext {
       ? {
           on: options.filter((o) => CHART_GRAPH_OPTIONS.includes(o)).map((o) => nameOfOption(o) ?? String(o)),
           maximized: state.maximizedChart !== null ? nameOfOption(state.maximizedChart) : null,
-          overlays: options.filter((o) => !CHART_GRAPH_OPTIONS.includes(o)).flatMap((o) => nameOfOption(o) ?? []),
+          overlays: overlaysOn(options),
         }
       : null,
     workspaceTab: exp ? nameOfTab(state.workspaceMode) : null,
@@ -1253,13 +1262,19 @@ export async function executeAgentTool(
         const overlay = resolveOverlay(input.overlay);
         if (!overlay) return err('overlay must be one of isotherms, scale_bar, diff.');
         const on = input.on === true || String(input.on).toLowerCase() === 'true';
-        const has = (open.exp.graphsOptions ?? []).includes(overlay.option);
-        if (on !== has) useCommonStore.getState().toggleGraphOption(open.id, overlay.option);
+        const isScale = overlay.option === ExperimentGraphOption.scaleBar;
+        const has = isScale
+          ? scaleBarShown(open.exp.graphsOptions)
+          : (open.exp.graphsOptions ?? []).includes(overlay.option);
+        if (on !== has)
+          useCommonStore
+            .getState()
+            .toggleGraphOption(open.id, isScale ? ExperimentGraphOption.scaleBarOff : overlay.option);
         const now = useCommonStore.getState().experimentMap.get(open.id)?.graphsOptions ?? [];
         return ok({
           overlay: overlay.name,
           on,
-          overlaysOn: now.filter((o) => !CHART_GRAPH_OPTIONS.includes(o)).flatMap((o) => nameOfOption(o) ?? []),
+          overlaysOn: overlaysOn(now),
         });
       }
       case 'set_isotherm_levels': {
