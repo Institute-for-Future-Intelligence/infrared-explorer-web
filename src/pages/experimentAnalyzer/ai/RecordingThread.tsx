@@ -13,6 +13,7 @@ import styled from 'styled-components';
 import { Experiment, MODEL_KEYS, MODEL_LABELS, modelLabel, type QaModel } from '../../../types';
 import useCommonStore from '../../../stores/common';
 import { isStaff } from '../../../utils/staff';
+import { isSignInCancelled, signIn } from '../../../services/auth';
 import { formatDuration } from '../../../utils/helpers';
 import ConsentDialog from '../../../labProjects/components/ConsentDialog';
 import Lightbox from '../../../labProjects/components/Lightbox';
@@ -219,11 +220,32 @@ const RecordingThread = ({ experiment }: { experiment: Experiment }) => {
     if (el) el.scrollTop = el.scrollHeight;
   }, [view.turns, view.liveText, view.outgoing, view.running]);
 
-  if (!user) return <div className="rt-empty">Sign in to ask the AI about this recording.</div>;
+  // (Before the sign-in line: signing in would not make an unsupported clip readable.)
   if (!supported) {
     return (
       <Wrap>
         <div className="rt-empty">{UNAVAILABLE}</div>
+      </Wrap>
+    );
+  }
+  if (!user) {
+    return (
+      <Wrap>
+        <div className="rt-empty">
+          Ask the AI anything about this recording: it reads the frames in your browser and answers here.{' '}
+          <Button
+            type="link"
+            style={{ padding: 0, height: 'auto', fontSize: 'inherit' }}
+            onClick={() =>
+              signIn().catch((e) => {
+                if (!isSignInCancelled(e)) console.error(e);
+              })
+            }
+          >
+            Sign in
+          </Button>{' '}
+          to ask.
+        </div>
       </Wrap>
     );
   }

@@ -67,7 +67,10 @@ const WorkspacePanel = ({ experiment, chart, sandboxDirty }: Props) => {
   // Ask AI and AI Report run on the app's AI flow (pages/experimentAnalyzer/ai/; docs/analyzer-ai-app-flow-plan.md):
   // open to every signed-in viewer of the recording (the server gates consent and quota), for recordings and
   // photo sets. The showcase clips (.vir) get the tabs too, with a line saying why the AI cannot read them.
-  const showAskAi = !!user;
+  // A visitor who has not signed in sees the Ask AI tab as well — it says what it is and offers Sign in
+  // (RecordingThread); hidden, nothing on the page told them the recording can be asked about. Not in an
+  // embedded window, which is for reading only (utils/embedded.ts).
+  const showAskAi = !!user || !EMBEDDED;
   const showReport = isOwner || !!experiment.aiReport;
   // The digital twin: a recording's tabletop scene (it needs the per-frame visible-light photos only
   // app-captured recordings carry), or a photo set's building rebuilt from its photos' standpoints. A
