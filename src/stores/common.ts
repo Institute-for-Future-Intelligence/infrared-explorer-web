@@ -18,6 +18,7 @@ import {
   Thermometer,
   User,
   ViewMode,
+  WorkspaceMode,
   DEFAULT_MODEL,
   currentModelKey,
 } from '../types';
@@ -40,11 +41,9 @@ import { validColorIndex } from '../utils/constants';
 
 enableMapSet();
 
-// Which panel fills the analyzer's right-hand workspace column (see workspaceMode). 'info' is the
-// experiment's description + facts (the default view); 'charts' is the live-coupled plots; 'twin' is
-// the digital twin (a recording's tabletop scene or a photo set's building; shown to every reader
-// once built, owner + staff can build — see WorkspacePanel).
-export type WorkspaceMode = 'info' | 'charts' | 'askAI' | 'aiReport' | 'twin';
+// Which panel fills the analyzer's right-hand workspace column (see workspaceMode); defined beside the
+// pinned opening view that records it (types.ts Presentation.tab).
+export type { WorkspaceMode };
 
 // What a player snapshot request is for: a Q&A moment attachment (staff, capped at 3), a single-frame
 // key moment the owner marks, the start / end of a key-moment SPAN (two-step: mark the start, play to the

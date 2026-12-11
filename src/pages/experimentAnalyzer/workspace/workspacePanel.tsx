@@ -1,6 +1,13 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { CloseOutlined, ExclamationCircleFilled } from '@ant-design/icons';
-import { Experiment, ExperimentGraphOption, ExperimentType, KeyMoment, StoredKeyMoment } from '../../../types';
+import {
+  Experiment,
+  ExperimentGraphOption,
+  ExperimentType,
+  KeyMoment,
+  StoredKeyMoment,
+  WORKSPACE_MODES,
+} from '../../../types';
 import useCommonStore, { visibleChartCount, WorkspaceMode } from '../../../stores/common';
 import { saveKeyMoments } from '../../../services/experiments';
 import { EMBEDDED } from '../../../utils/embedded';
@@ -132,7 +139,10 @@ const WorkspacePanel = ({ experiment, chart, sandboxDirty }: Props) => {
   // useSaveToMyExperiments, held by the title row's ⋮ menu), rather than rendering a second dialog of its own.
   const requestOpenSaveCopy = useCommonStore((state) => state.requestOpenSaveCopy);
   // Each experiment opens on the Info tab (the default) regardless of the mode left over from a previous
-  // one — navigating a related experiment shouldn't inherit the last tab. An embedded window
+  // one — navigating a related experiment shouldn't inherit the last tab. A visitor opens on the tab the
+  // owner pinned with the opening view instead (Presentation.tab, "Set as thumbnail"), when there is one —
+  // a tab they have no access to is clamped to Info below; the owner opens on Info, as their working
+  // state does. That goes before the embedded rule: it is what the owner chose. An embedded window
   // (utils/embedded.ts) opens on Charts instead when the recording has a chart to plot there: the article
   // around the frame is about what was measured, and the facts of the Info tab are a click away. With no
   // chart switched on (or all of them laid over the player) the Charts tab would be its row of chips
@@ -143,7 +153,8 @@ const WorkspacePanel = ({ experiment, chart, sandboxDirty }: Props) => {
         ? experiment.graphsOptions?.filter((o) => o !== ExperimentGraphOption.time)
         : experiment.graphsOptions;
     const opensOnCharts = EMBEDDED && visibleChartCount(plotted, experiment.chartSettings?.onPlayer) > 0;
-    setMode(opensOnCharts ? 'charts' : 'info');
+    const pinnedTab = isOwner ? undefined : experiment.presentation?.tab;
+    setMode(pinnedTab && WORKSPACE_MODES.includes(pinnedTab) ? pinnedTab : opensOnCharts ? 'charts' : 'info');
     setNoteDismissed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [experiment.id]);
