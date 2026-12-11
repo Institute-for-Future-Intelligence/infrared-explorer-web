@@ -1255,16 +1255,16 @@ body {
   cursor: pointer;
 }
 
-/* Skeleton placeholder: reserves the card footprint (inherits .card + .card-media sizing) and fills
-   the media with a low-alpha heat shimmer — a rising "warmth", not a rainbow. transform-driven (not
-   background-position) so it stays on the compositor. */
-.card-skeleton::after {
-  display: none;
-}
-.card-skeleton-media {
+/* The picture's place while a card's thumbnail is on its way (card.tsx): the card itself is whole from
+   the first paint, and this fills the media with a low-alpha heat shimmer — a rising "warmth", not a
+   rainbow. transform-driven (not background-position) so it stays on the compositor. */
+.card-media-wait {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
   background: var(--ifi-fill-1);
 }
-.card-skeleton-media::after {
+.card-media-wait::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -1278,13 +1278,11 @@ body {
   );
   animation: ifi-shimmer 1.6s var(--ifi-ease-inout) infinite;
 }
-.card-skeleton-line {
-  height: 12px;
-  border-radius: 6px;
-  background: var(--ifi-fill-1);
-}
-.card-skeleton-line.short {
-  width: 55%;
+/* A card with no thumbnail to show (none filed, or it could not be fetched): a quiet mark on the
+   media's night ground. */
+.card-media-none {
+  line-height: 0;
+  color: rgba(255, 255, 255, 0.35);
 }
 @keyframes ifi-shimmer {
   to {

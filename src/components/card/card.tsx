@@ -3,15 +3,14 @@ import React, { useState } from 'react';
 import { Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
 import { MoreOutlined } from '@ant-design/icons';
-import { Check, Eye, Star } from 'lucide-react';
+import { Check, Eye, ImageOff, Star } from 'lucide-react';
 import { ExperimentSubjects, ExperimentType, Visibility } from '../../types';
 import SubjectTag from './subjectTag';
 import { SUBJECT_META } from './subjectMeta';
-import CardSkeleton from './cardSkeleton';
 import { VisibilityBadge } from '../visibilityControl';
 import { FeaturedBadge } from '../featureControl';
 import CurationControls, { type CardCuration } from '../home/curationControls';
-import useThumbnail from './useThumbnail';
+import { useThumbnailState } from './useThumbnail';
 import { formatDuration } from '../../utils/helpers';
 import { formatIntervalSec } from '../../utils/frameTime';
 import type { CaptureTime } from '../../utils/captureTime';
@@ -135,17 +134,13 @@ const Card = React.memo(
     selected,
     onSelect,
   }: CardProps) => {
-    const dataURL = useThumbnail(url);
+    const { dataURL, failed: noThumbnail } = useThumbnailState(url);
     // Portrait thumbnails fill the 3:4 canvas (object-fit:cover, the common case today). A landscape
     // frame would be cropped to ~half by cover, so on load we detect it and switch that card to
     // "heat-glow" fill: the frame is contained, letterbox bars filled by the same image blurred +
     // dimmed. Science content is never cropped (thermal edges carry the scale/readouts). The media
     // box stays 3:4 either way, so the toggle causes no layout shift.
     const [landscape, setLandscape] = useState(false);
-
-    // Until the thumbnail's blob resolves, hold the card's footprint with a skeleton instead of
-    // rendering nothing — otherwise the grid reflows (CLS) as each card pops in.
-    if (!dataURL) return <CardSkeleton />;
 
     const ratingAvg = ratingCount ? ratingSum! / ratingCount : 0;
     // Owner grids pass updatedAt (showUpdated); public grids pass only createdAt. Show one date — and a
@@ -183,18 +178,32 @@ const Card = React.memo(
         style={{ cursor: interactive ? 'pointer' : 'default' }}
       >
         <div className={`card-media${landscape ? ' is-landscape' : ''}`}>
-          {/* Heat-glow fill: same image, blurred + dimmed, shown only behind a letterboxed landscape
-              frame (display:none otherwise, so no cost in the portrait common case). */}
-          <img className="card-media-glow" src={dataURL} alt="" aria-hidden />
-          <img
-            className="card-media-img"
-            src={dataURL}
-            alt=""
-            onLoad={(e) => {
-              const el = e.currentTarget;
-              if (el.naturalWidth > el.naturalHeight * 1.1) setLandscape(true);
-            }}
-          />
+          {dataURL ? (
+            <>
+              {/* Heat-glow fill: same image, blurred + dimmed, shown only behind a letterboxed landscape
+                  frame (display:none otherwise, so no cost in the portrait common case). */}
+              <img className="card-media-glow" src={dataURL} alt="" aria-hidden />
+              <img
+                className="card-media-img"
+                src={dataURL}
+                alt=""
+                onLoad={(e) => {
+                  const el = e.currentTarget;
+                  if (el.naturalWidth > el.naturalHeight * 1.1) setLandscape(true);
+                }}
+              />
+            </>
+          ) : noThumbnail ? (
+            // No thumbnail to be had (none filed, or it could not be fetched): a quiet mark, and the
+            // card is otherwise whole — it used to stay a blank placeholder that could not be opened.
+            <span className="card-media-none" title="No preview">
+              <ImageOff size={28} strokeWidth={1.5} aria-hidden />
+            </span>
+          ) : (
+            // The thumbnail is on its way: only the picture waits (a shimmer in its place). The title,
+            // the byline and the card's click are there from the first paint, in the same footprint.
+            <span className="card-media-wait" aria-hidden />
+          )}
 
           {/* Top-left: visibility (owner) · subject, one aligned row. The subject tag is
               non-interactive; the visibility badge re-enables pointer events for its tooltip and,
