@@ -1,6 +1,6 @@
 import { getBlob, getBytes, getMetadata, ref } from 'firebase/storage';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode, Ref } from 'react';
+import type { CSSProperties, ReactNode, Ref, SyntheticEvent } from 'react';
 import { Button, Dropdown, Input, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { firebaseStorage } from '../../../services/firebase';
@@ -586,6 +586,14 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
    * Try use ref for other valus if possible
    */
   const [currFrameImg, setCurrFrameImg] = useState<ImageSrc>();
+  // The shown picture's own shape (width ÷ height), for the desktop width cap: App.css sizes the frame
+  // by height, and needs the shape to know the height at which the width would pass the cap (see
+  // .current-frame-image there). Read off the picture as it loads; a recording's frames all share one.
+  const [frameAspect, setFrameAspect] = useState<number | null>(null);
+  const onFrameLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight } = event.currentTarget;
+    if (naturalWidth > 0 && naturalHeight > 0) setFrameAspect(naturalWidth / naturalHeight);
+  };
   // Mobile: a long press on the player synthesises a contextmenu so the right-click menu opens. The
   // wrapper only mounts once the first frame loads, so re-bind then (currFrameImg flips truthy once).
   useLongPressContextMenu(imageWrapperRef, !!currFrameImg);
@@ -2935,7 +2943,10 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
         <WorkspacePanel experiment={experiment} sandboxDirty={sandboxDirty} chart={<ChartManager {...chartProps} />} />
       </div>
 
-      <div className={isPhotoSet ? 'image-player-wrapper photo-set' : 'image-player-wrapper'}>
+      <div
+        className={isPhotoSet ? 'image-player-wrapper photo-set' : 'image-player-wrapper'}
+        style={frameAspect ? ({ '--frame-aspect': `${frameAspect}` } as CSSProperties) : undefined}
+      >
         <div className="image-player">
           <Dropdown
             menu={{ items: contextMenuItems, ...menuHold.menu }}
@@ -2965,7 +2976,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
               )}
               <FrameTurn rotation={frameRotation}>
                 {/* (The Process panel's compare key lays the frame as made in the picture's place.) */}
-                <img className="current-frame-image" src={peekSrc ?? currFrameImg} />
+                <img className="current-frame-image" src={peekSrc ?? currFrameImg} onLoad={onFrameLoad} />
 
                 {showDiff && (
                   <DiffView

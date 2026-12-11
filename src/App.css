@@ -4589,17 +4589,25 @@ body {
      with the workspace's content on the right (the original model — just updated for the taller two-row
      bar: CONTROL_BAR_H = 70px, see .control-bar). Clip mode's trim slider is an absolute overlay (see
      .edit-slider), so it doesn't change the bar height or the frame — it just covers a strip of the image.
-     The <img> keeps its intrinsic aspect (definite height + width:auto; max-width caps landscape) and the
-     wrapper hugs it via fit-content so the [0,1] thermometer/annotation overlays keep tracking the frame. */
+     The <img> keeps its intrinsic aspect (definite height + width:auto) and the wrapper hugs it via
+     fit-content so the [0,1] thermometer/annotation overlays keep tracking the frame. The width cap is
+     the video player's, and is put on the HEIGHT like there: the smaller of the player box and
+     (available width ÷ aspect), with --frame-aspect set from the shown picture (imagePlayer.tsx
+     onFrameLoad; 0.75 until it has loaded). A max-width on the <img> instead would squeeze the picture —
+     its height being definite, only the width would give — and in a narrow or tall window every circle
+     on the frame became an ellipse. */
   .image-wrapper {
     height: auto;
     width: fit-content;
   }
   .current-frame-image {
     display: block;
-    height: calc(var(--analyzer-media-h) - 70px); /* the player box minus the 70px two-row control bar */
+    /* the player box minus the 70px two-row control bar */
+    height: min(
+      calc(var(--analyzer-media-h) - 70px),
+      calc((100vw - 396px - var(--tool-rail-w)) / var(--frame-aspect, 0.75))
+    );
     width: auto;
-    max-width: calc(100vw - 396px - var(--tool-rail-w));
   }
   /* A photo set's filmstrip is exactly the control bar's height (70px, .photo-strip), so the frame
      height above applies unchanged and the column still sums to the player box. The WIDTH is
@@ -4609,6 +4617,7 @@ body {
      the video player's cap. The strip takes the control bar's bottom-right corner (corner ownership,
      see above). */
   .image-player-wrapper.photo-set .current-frame-image {
+    height: calc(var(--analyzer-media-h) - 70px); /* the box's own, not the shown photo's (see above) */
     width: min(calc((var(--analyzer-media-h) - 70px) * 3 / 4), calc(100vw - 396px - var(--tool-rail-w)));
   }
   .photo-strip {
