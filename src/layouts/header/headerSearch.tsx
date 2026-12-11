@@ -8,7 +8,8 @@ import { useIsMobile } from '../../hooks/useIsMobile';
 
 // The global header search box, rendered on the home page only. Term + suggestion list live in the
 // store (published by HomePage); selecting a suggestion opens that experiment. The grid filtering by
-// term happens in HomePage, which reads the same store value.
+// term happens in HomePage, which reads the same store value — so what it searches is the home page's
+// collection (the featured recordings and experiments), and the placeholder says so.
 const HeaderSearch = () => {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -54,7 +55,7 @@ const HeaderSearch = () => {
       style={{ width: '100%' }}
       // The clear/search icon makes intent obvious on mobile where the standalone button is dropped.
       {...(isMobile ? { suffixIcon: <SearchOutlined /> } : {})}
-      placeholder="Search recordings by title, author, subject…"
+      placeholder="Search the collection by title, author, subject…"
     />
   );
 
@@ -69,7 +70,15 @@ const HeaderSearch = () => {
     <div className="header-search">
       <Space.Compact style={{ width: '100%' }}>
         {search}
-        <Button type="primary" icon={<SearchOutlined />} />
+        {/* The grid under the header already filters as the term is typed, so there is nothing left to
+            submit: with a term the key puts the suggestions away to show those results, and with none it
+            takes the caret to the box. */}
+        <Button
+          type="primary"
+          icon={<SearchOutlined />}
+          aria-label="Search"
+          onClick={() => (term.trim() ? acRef.current?.blur() : acRef.current?.focus())}
+        />
       </Space.Compact>
       <kbd className="header-search-kbd" aria-hidden>
         /
