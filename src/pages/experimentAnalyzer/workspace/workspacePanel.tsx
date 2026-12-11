@@ -139,25 +139,29 @@ const WorkspacePanel = ({ experiment, chart, sandboxDirty }: Props) => {
   // useSaveToMyExperiments, held by the title row's ⋮ menu), rather than rendering a second dialog of its own.
   const requestOpenSaveCopy = useCommonStore((state) => state.requestOpenSaveCopy);
   // Each experiment opens on the Info tab (the default) regardless of the mode left over from a previous
-  // one — navigating a related experiment shouldn't inherit the last tab. A visitor opens on the tab the
-  // owner pinned with the opening view instead (Presentation.tab, "Set as thumbnail"), when there is one —
-  // a tab they have no access to is clamped to Info below; the owner opens on Info, as their working
-  // state does. That goes before the embedded rule: it is what the owner chose. An embedded window
+  // one — navigating a related experiment shouldn't inherit the last tab. It opens on the tab the owner
+  // pinned with the opening view instead (Presentation.tab, "Set as thumbnail"), when there is one — for
+  // everyone, the owner too: no other tab is saved, so the pinned one is where the owner left it on
+  // purpose (user, 2026-12-10). A tab the reader has no access to is clamped to Info below. That goes
+  // before the embedded rule: it is what the owner chose. An embedded window
   // (utils/embedded.ts) opens on Charts instead when the recording has a chart to plot there: the article
   // around the frame is about what was measured, and the facts of the Info tab are a click away. With no
   // chart switched on (or all of them laid over the player) the Charts tab would be its row of chips
   // alone, so it stays on Info. A photo set's T(t) is never plotted (ChartManager hideTime).
+  // Also run when the pinned view itself changes under the open panel: the page can show a cached copy
+  // of the experiment (from a list) before the fresh doc lands with the pin, and the tab must follow it.
+  const pinnedAt = experiment.presentation?.setAt;
   useEffect(() => {
     const plotted =
       experiment.sourceType === ExperimentType.Photos
         ? experiment.graphsOptions?.filter((o) => o !== ExperimentGraphOption.time)
         : experiment.graphsOptions;
     const opensOnCharts = EMBEDDED && visibleChartCount(plotted, experiment.chartSettings?.onPlayer) > 0;
-    const pinnedTab = isOwner ? undefined : experiment.presentation?.tab;
+    const pinnedTab = experiment.presentation?.tab;
     setMode(pinnedTab && WORKSPACE_MODES.includes(pinnedTab) ? pinnedTab : opensOnCharts ? 'charts' : 'info');
-    setNoteDismissed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [experiment.id]);
+  }, [experiment.id, pinnedAt]);
+  useEffect(() => setNoteDismissed(false), [experiment.id]);
   // Player right-click "Ask about this moment" bumps this; jump to the Ask AI mode so the new chip
   // shows. Each nonce is consumed once, and the mount-time value counts as consumed: navigating to
   // another experiment remounts this panel with the old request still in the store, and re-firing it

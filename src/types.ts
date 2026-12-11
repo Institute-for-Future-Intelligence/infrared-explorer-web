@@ -175,8 +175,8 @@ export const WORKSPACE_MODES: readonly WorkspaceMode[] = ['info', 'charts', 'ask
  * The opening view the owner pinned for visitors — the whole look of the analyzer at the moment they
  * set the thumbnail (ExperimentDoc.presentation): the frame, the 3D surface and unit, which charts and
  * overlays are on, the chart appearance and image view, the workspace tab that was open, and the
- * thermometers, transects and notes as they stood. A visitor opens the experiment on this, not on the owner's working state — so the owner
- * keeps analysing (moving probes, toggling charts, and all of that keeps auto-saving as the working
+ * thermometers, transects and notes as they stood. A visitor opens the experiment on this, not on the
+ * owner's working state — so the owner keeps analysing (moving probes, toggling charts, and all of that keeps auto-saving as the working
  * state, savedView / graphsOptions / chartSettings / the subcollections) without changing what the
  * link shows. The owner themself opens on the working state. The AI report, key moments, description
  * and comments are never part of it — those are content, always shown as they are now. Set and
@@ -195,9 +195,10 @@ export interface Presentation {
   // The same fields the thermometer subcollection keeps — never the frame-dependent `value`.
   thermometers: Omit<Thermometer, 'value'>[];
   annotations: Annotation[];
-  // The workspace tab that was open (Info / Charts / …), so a visitor lands on the same one. Which tab is
+  // The workspace tab that was open (Info / Charts / …), so the experiment opens on the same one — for
+  // the owner too, unlike the rest of this: no working-state tab is saved (WorkspacePanel). Which tab is
   // open, not what it holds: the AI report and the rest of the content are shown as they are now. A tab
-  // the visitor has no access to (Ask AI signed out, a report since cleared) falls back to Info. Absent
+  // the reader has no access to (Ask AI signed out, a report since cleared) falls back to Info. Absent
   // (pinned before 2026-12-10) → Info, as every experiment opened then.
   tab?: WorkspaceMode;
 }
