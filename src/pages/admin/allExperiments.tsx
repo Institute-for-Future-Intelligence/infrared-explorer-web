@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button, Spin, message } from 'antd';
 import useCommonStore from '../../stores/common';
 import { isStaff } from '../../utils/staff';
+import { StaffOnlyState } from '../../components/listStates';
 import { AdminExperimentRow, listAllExperiments, listTakenDownExperiments } from '../../services/admin';
 import { restoreExperiment } from '../../services/curation';
 import Card from '../../components/card/card';
@@ -118,7 +119,7 @@ const AllExperiments = () => {
   // the Users table), then fall back to an experiment's author, then the raw id.
   const ownerName = (location.state as { displayName?: string } | null)?.displayName || scoped[0]?.author || ownerId;
 
-  if (!isStaff(user)) return <div style={{ padding: 24 }}>You do not have access to this page.</div>;
+  if (!isStaff(user)) return <StaffOnlyState />;
 
   if (loading) {
     return (

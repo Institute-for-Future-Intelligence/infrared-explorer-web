@@ -9,6 +9,7 @@ import useCommonStore from '../../stores/common';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { isStaff } from '../../utils/staff';
+import { StaffOnlyState } from '../../components/listStates';
 import { AdminUserRow, AdminUsersResult, listAllUsers } from '../../services/admin';
 
 // Admin → "List All Users" (telelab parity: client/src/pages/home/users.tsx). The live-mode
@@ -308,7 +309,7 @@ const AllUsers = () => {
     });
   }, [result, term, roleFilter]);
 
-  if (!isStaff(user)) return <div style={{ padding: 24 }}>You do not have access to this page.</div>;
+  if (!isStaff(user)) return <StaffOnlyState />;
 
   if (loading) {
     return (

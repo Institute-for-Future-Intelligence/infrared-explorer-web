@@ -21,6 +21,7 @@ import { ClassInfo } from '../classroom/types';
 import { fetchEnrolledClasses, leaveClass, setTeacherRole } from '../classroom/classroomApi';
 import { loadTeacherRole, rememberTeacherRole } from '../classroom/teacherRole';
 import JoinClassModal from '../components/classroom/JoinClassModal';
+import { ListLoading, SignedOutState } from '../components/listStates';
 import { userDisplayName } from '../utils/displayName';
 import { PRIVACY_URL, TERMS_URL } from '../utils/urls';
 
@@ -237,8 +238,8 @@ const Account = () => {
     });
   };
 
-  if (!user) return <div style={{ padding: 24 }}>Please sign in to edit your account.</div>;
-  if (loading) return <div style={{ padding: 24 }}>Loading…</div>;
+  if (!user) return <SignedOutState title="Sign in to see your account" />;
+  if (loading) return <ListLoading />;
 
   const toggle = (key: keyof UserPrefs) => (checked: boolean) => setPrefs((p) => ({ ...p, [key]: checked }));
 

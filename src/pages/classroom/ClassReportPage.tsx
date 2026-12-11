@@ -16,6 +16,7 @@ import { fetchClassReports } from '../../classroom/classroomApi';
 import { cachedReports, rememberReports } from '../../classroom/reportsCache';
 import ReportTab from '../../labProjects/components/ReportTab';
 import Lightbox from '../../labProjects/components/Lightbox';
+import { SignedOutState } from '../../components/listStates';
 import type { ProjectImage } from '../../labProjects/core/types';
 import { useIsMobile } from '../../hooks/useIsMobile';
 
@@ -71,7 +72,7 @@ const ClassReportPage = () => {
     [report],
   );
 
-  if (!user) return <div style={{ padding: 24 }}>Please sign in.</div>;
+  if (!user) return <SignedOutState title="Sign in to see this report" />;
 
   return (
     <div className="classroom-page" style={{ padding: isMobile ? '24px 12px' : 24, maxWidth: 900, margin: '0 auto' }}>

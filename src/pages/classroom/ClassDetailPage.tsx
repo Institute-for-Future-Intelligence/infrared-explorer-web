@@ -16,6 +16,7 @@ import { fetchClass, fetchClassReports, setJoinOpen } from '../../classroom/clas
 import { cachedReports, forgetReports, rememberReports } from '../../classroom/reportsCache';
 import ClassActionsMenu from '../../components/classroom/ClassActionsMenu';
 import ClassPasswordField from '../../components/classroom/ClassPasswordField';
+import { SignedOutState } from '../../components/listStates';
 import { useIsMobile } from '../../hooks/useIsMobile';
 
 const ClassDetailPage = () => {
@@ -66,7 +67,7 @@ const ClassDetailPage = () => {
     if (isTeacher) loadReports();
   }, [isTeacher, loadReports]);
 
-  if (!user) return <div style={{ padding: 24 }}>Please sign in.</div>;
+  if (!user) return <SignedOutState title="Sign in to see this class" />;
   if (state === 'loading')
     return (
       <div style={{ textAlign: 'center', padding: 48 }}>

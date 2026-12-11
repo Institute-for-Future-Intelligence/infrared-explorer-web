@@ -16,6 +16,7 @@ import { fetchTaughtClasses } from '../../classroom/classroomApi';
 import { teacherRoleOf, useTeacherRole } from '../../classroom/teacherRole';
 import CreateClassModal from '../../components/classroom/CreateClassModal';
 import ClassCard from '../../components/classroom/ClassCard';
+import { SignedOutState } from '../../components/listStates';
 import ClassActionsMenu from '../../components/classroom/ClassActionsMenu';
 import { useIsMobile, useIsPhone } from '../../hooks/useIsMobile';
 
@@ -44,7 +45,7 @@ const MyClassesPage = () => {
     reload();
   }, [reload]);
 
-  if (!user) return <div style={{ padding: 24 }}>Please sign in to view your classes.</div>;
+  if (!user) return <SignedOutState title="Sign in to see your classes" />;
   // The role is read once per account; until it is known the page waits rather than flashing the note.
   if (teacherRoleOf(user.id) == null)
     return (
