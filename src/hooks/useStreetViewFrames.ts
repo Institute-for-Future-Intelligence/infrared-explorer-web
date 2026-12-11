@@ -42,6 +42,10 @@ export interface StreetViewFrames {
   get: (frame: number) => ImageBitmap | null;
   /** The decoded frame circularly nearest `frame`, or null when nothing has landed yet. */
   nearest: (frame: number) => number | null;
+  /** Nothing has landed and nothing is on its way: every frame asked for was given up on. */
+  stalled: boolean;
+  /** Forgets what was given up on and asks again (the viewer's Try again). */
+  retry: () => void;
 }
 
 /** Frames apart the short way round the circle. */
@@ -63,6 +67,7 @@ export function useStreetViewFrames(
   const centerRef = useRef(center);
   const [version, setVersion] = useState(0);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  const [stalled, setStalled] = useState(false);
 
   // pump ⇄ load recur through each other (a finished load starts the next one), so the
   // settle handler reaches the current pump through a ref rather than a stale closure.
@@ -113,6 +118,7 @@ export function useStreetViewFrames(
           bitmaps.current.get(frame)?.close();
           bitmaps.current.set(frame, bmp);
           setNatural((prev) => prev ?? { w: bmp.width, h: bmp.height });
+          setStalled(false);
           evict();
           setVersion((v) => v + 1);
         })
@@ -128,6 +134,9 @@ export function useStreetViewFrames(
         .finally(() => {
           if (inflight.current.get(frame) === ac) inflight.current.delete(frame);
           pumpRef.current();
+          // The pump found nothing more to ask for, and nothing ever came: the viewer has only a
+          // black stage to show, so tell it (it offers Try again) instead of leaving it waiting.
+          if (bitmaps.current.size === 0 && inflight.current.size === 0 && failed.current.size > 0) setStalled(true);
         });
     },
     [svId, evict],
@@ -175,6 +184,13 @@ export function useStreetViewFrames(
     };
   }, [svId]);
 
+  const retry = useCallback(() => {
+    failed.current.clear();
+    attempts.current.clear();
+    setStalled(false);
+    pumpRef.current();
+  }, []);
+
   const get = useCallback((frame: number) => bitmaps.current.get(frame) ?? null, []);
 
   const nearest = useCallback(
@@ -194,5 +210,8 @@ export function useStreetViewFrames(
 
   // Identity changes exactly when a frame lands (or the first one settles the size), which
   // is what tells the viewer's paint effect there is something new to draw.
-  return useMemo(() => ({ version, natural, get, nearest }), [version, natural, get, nearest]);
+  return useMemo(
+    () => ({ version, natural, get, nearest, stalled, retry }),
+    [version, natural, get, nearest, stalled, retry],
+  );
 }

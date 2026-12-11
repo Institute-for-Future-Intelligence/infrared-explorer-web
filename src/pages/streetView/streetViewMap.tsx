@@ -14,6 +14,7 @@ import { memo, useCallback, useMemo } from 'react';
 import { GoogleMap, Marker, MarkerClusterer, useJsApiLoader } from '@react-google-maps/api';
 import { Spin } from 'antd';
 import type { StreetView } from '../../types';
+import EmptyState from '../../components/emptyState';
 
 const MAPS_API_KEY = import.meta.env.VITE_MAPS_API_KEY as string | undefined;
 
@@ -136,9 +137,16 @@ const StreetViewMap = memo(function StreetViewMap({ items, mapType, showLabels, 
   );
 
   if (loadError) {
+    // For whoever runs the site: besides the network, the usual cause is this domain missing from the
+    // Maps API key's referrer list. The visitor is told only what they can act on.
+    console.error('Google Maps failed to load', loadError);
     return (
       <div className="streetview-map-msg">
-        地图加载失败。请检查网络,以及该 Maps API key 的 referrer 白名单是否包含本域名。
+        <EmptyState
+          title="The map couldn’t load"
+          hint="Check your connection, then reload the page."
+          action={{ label: 'Reload', onClick: () => window.location.reload() }}
+        />
       </div>
     );
   }

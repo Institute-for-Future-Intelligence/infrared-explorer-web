@@ -5529,6 +5529,39 @@ body {
   background: #000;
   pointer-events: none; /* the stage handles the drag */
 }
+/* The stage's word on a picture that is not there yet (a spinner) or could not be had (a line and
+   Try again), centred over the black stage — and over the compass lines, which have no picture to be
+   read against yet (opaque, above them; the tools and the close key stay on top). */
+.sv-viewer-status {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+  cursor: default;
+}
+.sv-viewer-retry {
+  border: none;
+  border-radius: 14px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+  transition: background var(--ifi-dur-fast) var(--ifi-ease-out);
+}
+.sv-viewer-retry:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
 /* The frame canvas is the stage itself (the picture is placed INSIDE it, letterboxed by the
    draw), so it must not be contain-fitted a second time the way an <img>/<video> is. */
 .sv-viewer-canvas {

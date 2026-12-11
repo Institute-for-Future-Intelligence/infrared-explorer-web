@@ -27,7 +27,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Dropdown, InputNumber } from 'antd';
+import { Dropdown, InputNumber, Spin } from 'antd';
 import { MoreOutlined } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
 import { Check } from 'lucide-react';
@@ -241,14 +241,33 @@ export default function StreetViewViewer({
     return () => ro.disconnect();
   }, []);
 
+  // Whether the picture is there yet, for the stage's own word on it: a spinner until the first paint
+  // can happen, and a line with Try again when it cannot be had — the stage used to stay a black box
+  // either way. `mediaAttempt` is bumped by Try again and starts the fetch over.
+  const [mediaAttempt, setMediaAttempt] = useState(0);
+  const [panoFailed, setPanoFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+
   // Pano natural size (measured off-DOM so we needn't render the full-width image).
   const [panoNat, setPanoNat] = useState({ w: 0, h: 0 });
   useEffect(() => {
     if (!sv.panoUrl) return;
+    let cancelled = false;
+    setPanoFailed(false);
     const img = new Image();
-    img.onload = () => setPanoNat({ w: img.naturalWidth, h: img.naturalHeight });
+    img.onload = () => {
+      if (!cancelled) setPanoNat({ w: img.naturalWidth, h: img.naturalHeight });
+    };
+    img.onerror = () => {
+      if (!cancelled) setPanoFailed(true);
+    };
     img.src = sv.panoUrl;
-  }, [sv.panoUrl]);
+    return () => {
+      cancelled = true;
+    };
+  }, [sv.panoUrl, mediaAttempt]);
+  // Another track (or another try) is another video to wait for.
+  useEffect(() => setVideoFailed(false), [videoSrc, mediaAttempt]);
 
   // Pano display geometry: fit the panorama's full height (its vfov) to the stage, so
   // the visible horizontal window is however many degrees fill the width (~90–120°).
@@ -261,6 +280,12 @@ export default function StreetViewViewer({
   // How big the picture is: a video reports its own on loadedmetadata, and the frame cache
   // knows it as soon as the first bitmap decodes (they are all one size).
   const media = mode === 'frames' ? frames.natural : mediaSize;
+  const mediaReady = mode === 'pano' ? panoNat.w > 0 : mode === 'video' ? mediaSize.w > 0 : !!frames.natural;
+  const mediaFailed = mode === 'pano' ? panoFailed : mode === 'video' ? videoFailed : frames.stalled;
+  const retryMedia = () => {
+    if (mode === 'frames') frames.retry();
+    else setMediaAttempt((n) => n + 1);
+  };
 
   // Where the image paints inside the stage. Pano fills the whole stage; video/frames
   // letterbox (object-fit: contain), so the HUD must use the contain-fit rect there.
@@ -287,7 +312,8 @@ export default function StreetViewViewer({
   const dragRef = useRef<{ startX: number; startFrame: number; startAz: number; captured: boolean } | null>(null);
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggable) return;
-    if ((e.target as HTMLElement).closest('.sv-neighbor')) return; // let the button handle its click
+    // let a button on the stage (a neighbour, Try again) handle its click
+    if ((e.target as HTMLElement).closest('.sv-neighbor, .sv-viewer-status')) return;
     dragRef.current = { startX: e.clientX, startFrame: frame, startAz: viewAz, captured: false };
   };
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -579,6 +605,10 @@ export default function StreetViewViewer({
   }
   menuItems.push(...moderationItems);
 
+  // A tool's hint — while the tools wait for the temperatures (they are disabled meanwhile), why.
+  const toolTitle = (hint: string) =>
+    temp.ready ? hint : temp.error ? 'Temperature unavailable' : 'Loading temperatures…';
+
   return (
     <div className="sv-viewer" role="dialog" aria-label={sv.title}>
       <div className="sv-viewer-backdrop" onClick={onClose} />
@@ -607,8 +637,11 @@ export default function StreetViewViewer({
           ) : mode === 'video' ? (
             <>
               <video
+                // Try again mounts a new element: one that failed keeps its error.
+                key={mediaAttempt}
                 ref={videoRef}
                 className="sv-viewer-media"
+                onError={() => setVideoFailed(true)}
                 src={videoSrc ?? undefined}
                 muted
                 playsInline
@@ -624,6 +657,20 @@ export default function StreetViewViewer({
             // The frames are painted (see the draw effect): one canvas the whole stage
             // wide, with the picture placed inside it at the angle it belongs at.
             <canvas ref={canvasRef} className="sv-viewer-media sv-viewer-canvas" role="img" aria-label={sv.title} />
+          )}
+          {mediaFailed ? (
+            <div className="sv-viewer-status">
+              <span>This street view couldn’t be loaded.</span>
+              <button type="button" className="sv-viewer-retry" onClick={retryMedia}>
+                Try again
+              </button>
+            </div>
+          ) : (
+            !mediaReady && (
+              <div className="sv-viewer-status" role="status" aria-label="Loading">
+                <Spin />
+              </div>
+            )
           )}
           {/* Isotherm overlay — highlights the selected °C band, aligned to the pano
               (pans with it) or to the current frame's slice in the small window. */}
@@ -712,7 +759,7 @@ export default function StreetViewViewer({
               className={`sv-tool${probeOn ? ' active' : ''}`}
               onClick={() => setProbeOn((v) => !v)}
               disabled={!temp.ready}
-              title={temp.error ? 'Temperature unavailable' : 'Temperature probe (read °C under the cursor)'}
+              title={toolTitle('Temperature probe (read °C under the cursor)')}
             >
               Probe
             </button>
@@ -721,7 +768,7 @@ export default function StreetViewViewer({
               className={`sv-tool${scaleOn ? ' active' : ''}`}
               onClick={() => setScaleOn((v) => !v)}
               disabled={!temp.ready}
-              title="Heatmap scale bar"
+              title={toolTitle('Heatmap scale bar')}
             >
               Scale
             </button>
@@ -730,7 +777,7 @@ export default function StreetViewViewer({
               className={`sv-tool${histOn ? ' active' : ''}`}
               onClick={() => setHistOn((v) => !v)}
               disabled={!temp.ready}
-              title="Temperature histogram"
+              title={toolTitle('Temperature histogram')}
             >
               Hist
             </button>
@@ -739,7 +786,7 @@ export default function StreetViewViewer({
               className={`sv-tool${isoOn ? ' active' : ''}`}
               onClick={() => setIsoOn((v) => !v)}
               disabled={!temp.ready}
-              title="Isotherms (highlight a °C band)"
+              title={toolTitle('Isotherms (highlight a °C band)')}
             >
               Iso
             </button>

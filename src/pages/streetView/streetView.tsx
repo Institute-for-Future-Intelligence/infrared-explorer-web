@@ -307,7 +307,8 @@ export default function StreetView() {
   if (!MAPS_API_KEY) {
     return (
       <div className="streetview-page">
-        <EmptyState title="Map unavailable" hint="VITE_MAPS_API_KEY is not configured for this build." />
+        {/* (This build was made without VITE_MAPS_API_KEY — nothing a visitor can do about it.) */}
+        <EmptyState title="Map unavailable" hint="The map can’t be shown right now. Please try again later." />
       </div>
     );
   }
