@@ -29,6 +29,9 @@ const DraggableBox = Draggable as unknown as React.ComponentType<Partial<Draggab
 // recordings pipelined (several concurrent fetches) so the first pass doesn't crawl frame-by-frame.
 const PREFETCH_AHEAD = 3;
 
+// How far (px) a right-button press may move and still be a click that opens the host's menu.
+const RIGHT_DRAG_SLOP = 4;
+
 // Below this width the in-place surface drops its button captions and shrinks its legend, like the
 // miniplayer always does: a phone-wide or a narrow portrait player box has no room for "▦ Grid".
 const COMPACT_BELOW_PX = 480;
@@ -238,6 +241,8 @@ const ThermalSurface3D = ({
   // The frames come as the sensor saw them; the surface is of the scene as the frame box shows it.
   const frameRotation = useFrameRotation((s) => s.rotation);
   const nodeRef = useRef<HTMLDivElement>(null);
+  // A right-button press on the in-place surface, and whether it has moved into a pan (see the end).
+  const rightDragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   // The miniplayer is always compact; in place it depends on how wide the player box is (measured below).
   const [narrow, setNarrow] = useState(false);
@@ -615,7 +620,7 @@ const ThermalSurface3D = ({
               pointerEvents: 'none',
             }}
           >
-            Drag to rotate · scroll to zoom · height = temperature
+            Drag to rotate · right-drag to pan · scroll to zoom · height = temperature
           </div>
         )}
 
@@ -772,12 +777,27 @@ const ThermalSurface3D = ({
   // In place: a layer filling the host's player box, over the frame and every 2D overlay (their z-indexes
   // top out at the chart overlay's 7 and the clip slider's 8). Opaque, so the frame under it never shows
   // through; the toolbar's 3D button is the way back (onClose), so there is no close control of its own.
+  // The host's right-click menu is on the player box this layer sits in, and a right-drag here pans the
+  // surface: a right button that moved is a pan, and the menu it would open on release is kept from it.
   if (!open) return null;
   return (
     <div
       ref={nodeRef}
       className={SURFACE3D_INLINE_CLASS}
       style={{ position: 'absolute', inset: 0, zIndex: 9, background: '#0b0d12', overflow: 'hidden' }}
+      onPointerDown={(e) => {
+        rightDragRef.current = e.button === 2 ? { x: e.clientX, y: e.clientY, moved: false } : null;
+      }}
+      onPointerMove={(e) => {
+        const d = rightDragRef.current;
+        if (d && !d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > RIGHT_DRAG_SLOP) d.moved = true;
+      }}
+      onContextMenu={(e) => {
+        if (!rightDragRef.current?.moved) return;
+        rightDragRef.current = null;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
     >
       {body}
     </div>

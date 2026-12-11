@@ -326,7 +326,9 @@ const Surface3DScene = ({
       {showGrid && <AxesLabels min={min} max={max} unit={unit} occludeRef={meshRef} box={box} />}
       {showIsotherms && <Isotherms3D grid={grid} nx={nx} ny={ny} min={min} max={max} />}
       <FitCamera />
-      <OrbitControls enablePan={false} minDistance={1.2} maxDistance={6} target={ORBIT_TARGET.toArray()} />
+      {/* Left-drag turns, the wheel zooms, right-drag (or Shift / Ctrl / ⌘ + left-drag, or two fingers) pans
+          in the screen's plane. */}
+      <OrbitControls minDistance={1.2} maxDistance={6} target={ORBIT_TARGET.toArray()} />
     </Canvas>
   );
 };
