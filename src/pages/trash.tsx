@@ -9,6 +9,8 @@ import SortMenu, { SortValue, compareExperiments } from '../components/sortMenu'
 import ListSearch, { matchesSearch } from '../components/listSearch';
 import SelectionBar, { SelectButton } from '../components/selectionBar';
 import BackToTop from '../components/backToTop';
+import EmptyState from '../components/emptyState';
+import { ListLoading, SignedOutState } from '../components/listStates';
 import { MENU_ICONS } from '../components/menuIcons';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { useMultiSelect } from '../hooks/useMultiSelect';
@@ -21,7 +23,7 @@ const isLocked = (e: ExperimentCard) => e.trashedByStaff === true || e.hiddenByR
 
 const Trash = () => {
   const user = useCommonStore((state) => state.user);
-  const { items, setItems } = useTrashedExperiments(user);
+  const { items, setItems, loading, error, reload } = useTrashedExperiments(user);
   // The sort persists across visits (localStorage); the search term stays transient.
   const [sort, setSort] = usePersistentState<SortValue>('trash.sort', 'updated');
   // Free-text search over the loaded list (title / author / description / subject).
@@ -161,11 +163,23 @@ const Trash = () => {
     );
   };
 
-  if (!user) return <div>Please sign in to view your trash.</div>;
+  if (!user) return <SignedOutState title="Sign in to see your trash" />;
+  // "Trash is empty" is only said once the list has come back, and come back empty.
+  if (loading) return <ListLoading />;
+  if (error) {
+    return (
+      <EmptyState
+        title="Could not load your trash"
+        hint="Check your connection and try again."
+        action={{ label: 'Try Again', onClick: reload }}
+      />
+    );
+  }
+  if (items.length === 0) {
+    return <EmptyState title="Trash is empty" hint="Recordings you move to the trash are kept here." />;
+  }
 
-  return items.length === 0 ? (
-    <div style={{ padding: 16 }}>Trash is empty</div>
-  ) : (
+  return (
     <div className="my-experiments-page">
       {sel.selecting ? (
         <SelectionBar sel={sel}>
@@ -196,13 +210,21 @@ const Trash = () => {
           </div>
         </div>
       )}
-      <ExperimentGrid
-        items={visible}
-        buildMenu={buildMenu}
-        selecting={sel.selecting}
-        selectedIds={sel.selected}
-        onSelect={sel.toggle}
-      />
+      {visible.length === 0 ? (
+        <EmptyState
+          title="No recordings match"
+          hint="Try clearing the search to see everything in the trash."
+          action={{ label: 'Clear search', onClick: () => setTerm('') }}
+        />
+      ) : (
+        <ExperimentGrid
+          items={visible}
+          buildMenu={buildMenu}
+          selecting={sel.selecting}
+          selectedIds={sel.selected}
+          onSelect={sel.toggle}
+        />
+      )}
       <BackToTop />
     </div>
   );

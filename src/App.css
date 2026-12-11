@@ -1328,6 +1328,12 @@ body {
 .empty-state-action:hover {
   background: var(--ifi-teal-press);
 }
+/* A spinner standing where a list will be (components/listStates.tsx). */
+.list-loading {
+  display: flex;
+  justify-content: center;
+  padding: 64px 0;
+}
 
 /* ======================================================================
    Homepage: hero board · curated rows · sticky toolbar · result grid

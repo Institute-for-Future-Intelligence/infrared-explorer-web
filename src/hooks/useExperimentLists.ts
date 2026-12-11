@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import type { Timestamp } from 'firebase/firestore';
 import { firebaseDatabase } from '../services/firebase';
@@ -23,7 +23,12 @@ export const isCaptureSource = (t: ExperimentType | undefined): boolean =>
 type ListState = {
   items: ExperimentCard[];
   setItems: React.Dispatch<React.SetStateAction<ExperimentCard[]>>;
+  /** The signed-in user's list has not come back yet. False for a visitor: nothing is fetched. */
   loading: boolean;
+  /** The fetch failed: `items` is empty because nothing came back, not because there is nothing. */
+  error: boolean;
+  /** Fetches again (the Try Again of a failed load). */
+  reload: () => void;
 };
 
 /** Newest-first by server-set createdAt, tolerant of legacy docs missing it. */
@@ -32,7 +37,13 @@ const byCreatedDesc = (a: ExperimentCard, b: ExperimentCard) =>
 
 function useExperimentQuery(user: User | null, fetcher: (user: User) => Promise<ExperimentCard[]>): ListState {
   const [items, setItems] = useState<ExperimentCard[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Whose list has come back (or failed): loading is "a user is signed in and it is not theirs yet",
+  // worked out in the render instead of set by the effect — so the render in which the user first
+  // appears already says loading, and a page never shows "nothing here" for the frame before the fetch
+  // starts.
+  const [settledFor, setSettledFor] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   // Keyed on the user id, not the user object: a same-user update (e.g. a display-name change calls
   // setUser with a fresh object) must not refetch, but an account switch (sign out → sign in in the
@@ -40,29 +51,30 @@ function useExperimentQuery(user: User | null, fetcher: (user: User) => Promise<
   // they can't flash under the new user.
   const uid = user?.id;
   useEffect(() => {
-    if (!user) {
-      setItems([]);
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
     setItems([]);
-    setLoading(true);
+    setSettledFor(null);
+    setError(false);
+    if (!user) return;
+    let cancelled = false;
     fetcher(user)
       .then((docs) => {
         if (!cancelled) setItems(docs);
       })
-      .catch((e) => console.error('failed to load experiments', e))
+      .catch((e) => {
+        console.error('failed to load experiments', e);
+        if (!cancelled) setError(true);
+      })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setSettledFor(user.id);
       });
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the account (uid) changes; fetchers are constants and only read user.id
-  }, [uid]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the account (uid) changes or on reload; fetchers are constants and only read user.id
+  }, [uid, attempt]);
 
-  return { items, setItems, loading };
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return { items, setItems, loading: !!uid && settledFor !== uid, error, reload };
 }
 
 /**
@@ -112,20 +124,23 @@ export interface HistoryItem extends GridItem {
  * `max` bounds the Firestore read: the Recent page pulls a deep slice (200) so its recency filter
  * has rows to work over.
  */
-export function useViewHistory(user: User | null, max: number): { items: HistoryItem[]; loading: boolean } {
+export function useViewHistory(
+  user: User | null,
+  max: number,
+): { items: HistoryItem[]; loading: boolean; error: boolean; reload: () => void } {
   const [items, setItems] = useState<HistoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  // As in useExperimentQuery: loading is worked out from whose history has come back.
+  const [settledFor, setSettledFor] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   const uid = user?.id;
   useEffect(() => {
-    if (!user) {
-      setItems([]);
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
     setItems([]);
-    setLoading(true);
+    setSettledFor(null);
+    setError(false);
+    if (!user) return;
+    let cancelled = false;
     const fetchRecent = async () => {
       const q = query(
         collection(firebaseDatabase, `users/${user.id}/history`),
@@ -161,15 +176,19 @@ export function useViewHistory(user: User | null, max: number): { items: History
       );
     };
     fetchRecent()
-      .catch((e) => console.error('failed to load history', e))
+      .catch((e) => {
+        console.error('failed to load history', e);
+        if (!cancelled) setError(true);
+      })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setSettledFor(user.id);
       });
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch on account (uid) or max change; only user.id is read
-  }, [uid, max]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch on account (uid) or max change, or on reload; only user.id is read
+  }, [uid, max, attempt]);
 
-  return { items, loading };
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return { items, loading: !!uid && settledFor !== uid, error, reload };
 }

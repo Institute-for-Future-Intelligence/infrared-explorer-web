@@ -12,6 +12,8 @@ import ListSearch, { matchesSearch } from '../components/listSearch';
 import { SelectButton } from '../components/selectionBar';
 import BackToTop from '../components/backToTop';
 import UploadThermalImagesButton from '../components/uploadThermalImages';
+import EmptyState from '../components/emptyState';
+import { ListLoading, SignedOutState } from '../components/listStates';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { useOwnedExperiments } from '../hooks/useExperimentLists';
@@ -22,7 +24,7 @@ const TIER_ORDER: Visibility[] = [Visibility.Public, Visibility.Unlisted, Visibi
 
 const MyExperimentsList = () => {
   const user = useCommonStore((state) => state.user);
-  const { items: experiments, setItems: setExperiments } = useOwnedExperiments(user);
+  const { items: experiments, setItems: setExperiments, loading, error, reload } = useOwnedExperiments(user);
   // When each one was shot, worked out over the whole list (not the filtered view), so a copy still
   // finds its original when a filter hides the original.
   const captureTimes = useCaptureTimes(experiments);
@@ -100,7 +102,43 @@ const MyExperimentsList = () => {
   );
   const sel = useMultiSelect(shown);
 
-  if (!user) return <div>Please sign in to see your recordings.</div>;
+  if (!user) {
+    return (
+      <SignedOutState
+        title="Sign in to see your recordings"
+        hint="The recordings and photos you upload from the Infrared Explorer app are kept here."
+      />
+    );
+  }
+
+  // What stands in the list's place while there are no cards to show: on its way, could not be
+  // fetched, none yet, or none that the filter and the search let through. Null = show the cards.
+  const placeholder = loading ? (
+    <ListLoading />
+  ) : error ? (
+    <EmptyState
+      title="Could not load your recordings"
+      hint="Check your connection and try again."
+      action={{ label: 'Try Again', onClick: reload }}
+    />
+  ) : experiments.length === 0 ? (
+    <EmptyState
+      title="No recordings here yet"
+      hint="Upload a recording or photos from the Infrared Explorer app, or use Upload Thermal Images above for pictures from a FLIR camera."
+    />
+  ) : filtered.length === 0 ? (
+    <EmptyState
+      title="No recordings match"
+      hint="Try clearing the filter and the search to see all of them."
+      action={{
+        label: 'Clear filters',
+        onClick: () => {
+          setFilters([]);
+          setTerm('');
+        },
+      }}
+    />
+  ) : null;
 
   return (
     <div className="my-experiments-page">
@@ -120,32 +158,33 @@ const MyExperimentsList = () => {
         </div>
       )}
 
-      {groupByVisibility ? (
-        sections.map(({ tier, items }) => {
-          const opt = VISIBILITY_OPTIONS.find((o) => o.value === tier);
-          const isCollapsed = !!collapsed[tier];
-          return (
-            <section className="visibility-section" key={tier}>
-              <button
-                type="button"
-                className="visibility-section-header"
-                aria-expanded={!isCollapsed}
-                onClick={() => setCollapsed((c) => ({ ...c, [tier]: !c[tier] }))}
-              >
-                <RightOutlined className={`visibility-section-chevron${isCollapsed ? '' : ' open'}`} />
-                {opt && <opt.icon size={14} strokeWidth={2} aria-hidden />}
-                <span className="visibility-section-label">{opt?.label}</span>
-                <span className="visibility-section-count">{items.length}</span>
-              </button>
-              {!isCollapsed && (
-                <OwnedExperimentGrid items={items} setItems={setExperiments} captureTimes={captureTimes} sel={sel} />
-              )}
-            </section>
-          );
-        })
-      ) : (
-        <OwnedExperimentGrid items={sorted} setItems={setExperiments} captureTimes={captureTimes} sel={sel} />
-      )}
+      {placeholder ??
+        (groupByVisibility ? (
+          sections.map(({ tier, items }) => {
+            const opt = VISIBILITY_OPTIONS.find((o) => o.value === tier);
+            const isCollapsed = !!collapsed[tier];
+            return (
+              <section className="visibility-section" key={tier}>
+                <button
+                  type="button"
+                  className="visibility-section-header"
+                  aria-expanded={!isCollapsed}
+                  onClick={() => setCollapsed((c) => ({ ...c, [tier]: !c[tier] }))}
+                >
+                  <RightOutlined className={`visibility-section-chevron${isCollapsed ? '' : ' open'}`} />
+                  {opt && <opt.icon size={14} strokeWidth={2} aria-hidden />}
+                  <span className="visibility-section-label">{opt?.label}</span>
+                  <span className="visibility-section-count">{items.length}</span>
+                </button>
+                {!isCollapsed && (
+                  <OwnedExperimentGrid items={items} setItems={setExperiments} captureTimes={captureTimes} sel={sel} />
+                )}
+              </section>
+            );
+          })
+        ) : (
+          <OwnedExperimentGrid items={sorted} setItems={setExperiments} captureTimes={captureTimes} sel={sel} />
+        ))}
 
       <BackToTop />
     </div>
