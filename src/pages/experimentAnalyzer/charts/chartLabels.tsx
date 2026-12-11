@@ -64,6 +64,59 @@ export const renderYAxisTitle =
     );
   };
 
+// How wide the frame's time is drawn, near enough (the axis title's font, ~7.5px a character), and the gap
+// kept between it and the title.
+const approxLabelWidth = (label: string) => label.length * 7.5;
+const TITLE_GAP = 16;
+
+/**
+ * Render-prop for a recharts `<XAxis><Label>`: the axis title on the row under the tick labels, and with it,
+ * at the right end of that row, which frame the chart is drawn from (`t = 00:12.4`, `Photo 3 of 12` — the
+ * player's frameLabel; user, 2026-12-10: "图表时间刻度应该放到横轴"). The title is centred in the room left
+ * of the time, so the two never meet on a narrow chart. Where recharts' own `position="bottom"` with
+ * `offset={-5}` drew the title (its default grey, the inherited font), so the row looks as it did. SVG
+ * inside the chart, so a PNG export carries it; `textProps` restyles both (chartChrome's `text`, laid over
+ * the player).
+ */
+export const renderXAxisTitle =
+  (title: string, frameLabel?: string, textProps: SVGProps<SVGTextElement> = {}) =>
+  ({ viewBox }: { viewBox?: ViewBoxLike }): ReactNode => {
+    if (!viewBox || !('x' in viewBox)) return null;
+    const { x, y, width, height } = viewBox;
+    if (x == null || y == null || width == null || height == null) return null;
+    const top = y + height - 5;
+    const timeRoom = frameLabel ? approxLabelWidth(frameLabel) + TITLE_GAP : 0;
+    return (
+      <g className="recharts-label">
+        <text
+          x={x + (width - timeRoom) / 2}
+          y={top}
+          dy="0.71em"
+          textAnchor="middle"
+          className="recharts-text"
+          fill="#808080"
+          {...textProps}
+        >
+          {title}
+        </text>
+        {frameLabel && (
+          <text
+            x={x + width}
+            y={top}
+            dy="0.71em"
+            textAnchor="end"
+            className="recharts-text chart-frame-time"
+            fill="#666"
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+            {...textProps}
+          >
+            {frameLabel}
+          </text>
+        )}
+      </g>
+    );
+  };
+
 // The background of a chart's hover tooltip: a see-through white, so the curves under it still show
 // (user, 2026-12-10: "所有浮标都应该半透明").
 export const TOOLTIP_BG = 'rgba(255, 255, 255, 0.7)';
