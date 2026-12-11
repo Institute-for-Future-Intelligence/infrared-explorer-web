@@ -34,7 +34,7 @@ export interface ChartManagerProps {
   // capture that kept none; the chart then says so.
   visibleFrame?: VisibleFrameFetcher;
   // Which frame the per-frame charts (every one but T(t)) are drawn from, named on the control bar's
-  // clock (utils/frameTime frameInstantLabel) or as a photo's place in the set; each shows it over its plot.
+  // clock (utils/frameTime frameInstantLabel) or as a photo's place in the set; each shows it at the right end of its X axis.
   frameLabel?: string;
 }
 

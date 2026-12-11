@@ -35,7 +35,6 @@ import ChartMenu from './chartMenu';
 import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
-import FrameTimeLabel from './frameTimeLabel';
 import ChartEmptyHint from './chartEmptyHint';
 import { VisibleFrameFetcher, useVisibleGrid } from './useVisibleGrid';
 
@@ -52,7 +51,7 @@ interface Props {
   // 'hue' the hue chart (hueTemp) — two charts in the panel, this one component.
   axis?: ColorAxis;
   // Which frame the chart is drawn from, as the player names it (`t = 00:12.4`, `Photo 3 of 12`); shown
-  // over the plot (FrameTimeLabel). Absent: no label.
+  // under the right end of the axis ramp's labels (AxisRamp). Absent: no label.
   frameLabel?: string;
 }
 
@@ -141,6 +140,9 @@ const greyAt = (lightness: number): string => {
 
 const RAMP_GAP = 5; // under the axis line
 const RAMP_HEIGHT = 9;
+// From the ramp labels' baseline down to the frame time's, on the row under them: the last that fits in
+// the room under the plot (the X axis band's 30px and CHART_MARGIN.bottom).
+const FRAME_TIME_ROW = 14;
 // Under this width the hue strip has no room for a label at each end and one in the middle.
 const HUE_LABELS_MIN_WIDTH = 250;
 
@@ -190,17 +192,23 @@ const Strip = ({
  * stands, with the purples — which no single wavelength makes — as a thinner tail at each end, and to its
  * left a small black-to-white ramp under the slot the hueless surfaces stand in. `offset` (the plot's box)
  * is injected by recharts' <Customized>; the rest is threaded by the caller.
+ *
+ * Which frame the chart is drawn from (`frameLabel`) is at the right end of the axis as on every per-frame
+ * chart (chartLabels renderXAxisTitle) — here on a row of its own under the ramp's labels, whose right end
+ * is taken ("Lighter →", "Longer →").
  */
 const AxisRamp = ({
   axis,
   offset,
   textProps,
   edge,
+  frameLabel,
 }: {
   axis: ColorAxis;
   offset?: { left: number; top: number; width: number; height: number };
   textProps: SVGProps<SVGTextElement>;
   edge: string;
+  frameLabel?: string;
 }) => {
   if (!offset || !(offset.width > 0)) return null;
   const top = offset.top + offset.height + RAMP_GAP;
@@ -222,6 +230,20 @@ const AxisRamp = ({
   const frame = (x0: number, x1: number) => (
     <rect x={x0} y={top} width={x1 - x0} height={RAMP_HEIGHT} fill="none" stroke={edge} strokeWidth={1} />
   );
+  const frameTime = frameLabel ? (
+    <text
+      x={offset.left + offset.width}
+      y={top + RAMP_HEIGHT + 14 + FRAME_TIME_ROW}
+      textAnchor="end"
+      className="recharts-text chart-frame-time"
+      fill="#666"
+      fontSize={12}
+      style={{ fontVariantNumeric: 'tabular-nums' }}
+      {...textProps}
+    >
+      {frameLabel}
+    </text>
+  ) : null;
   if (axis === 'lightness') {
     return (
       <g style={{ pointerEvents: 'none' }}>
@@ -230,6 +252,7 @@ const AxisRamp = ({
         {label(px(0), 'start', '← Darker')}
         {label(px(50), 'middle', 'Surface')}
         {label(px(100), 'end', 'Lighter →')}
+        {frameTime}
       </g>
     );
   }
@@ -252,6 +275,7 @@ const AxisRamp = ({
       {roomy && label(px(violet), 'start', '← Shorter')}
       {label(px(0.5), 'middle', roomy ? 'Wavelength' : 'Wavelength →')}
       {roomy && label(px(red), 'end', 'Longer →')}
+      {frameTime}
     </g>
   );
 };
@@ -421,7 +445,6 @@ const ColorTempPlot = ({
           onVerticalGrid: (v: boolean) => patch({ verticalGrid: v }),
         }}
       />
-      {!hint && <FrameTimeLabel label={frameLabel} onPlayer={overlay.active} />}
       {hint && <ChartEmptyHint>{hint}</ChartEmptyHint>}
       {note && !hint && (
         <div
@@ -478,7 +501,13 @@ const ColorTempPlot = ({
           <Tooltip content={<DotTooltip unit={unit} axis={axis} />} />
           <Customized
             component={(rc: { offset?: { left: number; top: number; width: number; height: number } }) => (
-              <AxisRamp axis={axis} offset={rc.offset} textProps={chrome.text} edge={chrome.neutral ?? '#999'} />
+              <AxisRamp
+                axis={axis}
+                offset={rc.offset}
+                textProps={chrome.text}
+                edge={chrome.neutral ?? '#999'}
+                frameLabel={hint ? undefined : frameLabel}
+              />
             )}
           />
           {/* Where the grey slot ends and the spectrum begins. */}
