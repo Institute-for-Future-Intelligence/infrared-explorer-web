@@ -5,6 +5,7 @@ import Sidebar from './sidebar/sidebar';
 import AcceptCookie from '../components/acceptCookie';
 import SignInDialog from '../components/signInDialog';
 import AiChatWidget from '../components/aiChat/AiChatWidget';
+import { LAB_ASSISTANT_ENABLED } from '../components/aiChat/enabled';
 import TopProgressBar from '../components/topProgressBar';
 import ScrollMemory from '../components/scrollMemory';
 import useCommonStore from '../stores/common';
@@ -84,8 +85,9 @@ const Layout = () => {
       <AcceptCookie />
       {/* The one provider chooser every "Sign in" affordance opens (services/auth signIn()). */}
       <SignInDialog />
-      {/* Site-wide AI assistant; renders its own bottom-right FAB and self-gates to staff. */}
-      <AiChatWidget />
+      {/* Site-wide AI assistant; renders its own bottom-right FAB and self-gates to staff. Hidden for now
+          (components/aiChat/enabled.ts). */}
+      {LAB_ASSISTANT_ENABLED && <AiChatWidget />}
     </div>
   );
 };

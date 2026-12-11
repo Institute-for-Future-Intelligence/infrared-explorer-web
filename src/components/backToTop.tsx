@@ -3,6 +3,7 @@ import { matchPath, useLocation } from 'react-router-dom';
 import useCommonStore from '../stores/common';
 import { isStaff } from '../utils/staff';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { LAB_ASSISTANT_ENABLED } from './aiChat/enabled';
 
 // Floating back-to-top button shared across the experiment-list pages. The app scrolls inside the
 // `.content` container (not the window), so point antd's BackTop at that element. It auto-shows once
@@ -20,7 +21,11 @@ const BackToTop = () => {
   // ANALYZER_FAB_BOTTOM = 64), so stack above that raised spot there (64 + 52 + 16 = 132) instead.
   const onDesktopAnalyzer = !isMobile && !!matchPath('/experiments/:expId', location.pathname);
   const fabClearance = onDesktopAnalyzer ? 132 : 92;
-  const style = isStaff(user) ? { insetInlineEnd: 24, insetBlockEnd: fabClearance, width: 52, height: 52 } : undefined;
+  // While the assistant is hidden (components/aiChat/enabled.ts) there is no FAB to clear for anyone.
+  const style =
+    LAB_ASSISTANT_ENABLED && isStaff(user)
+      ? { insetInlineEnd: 24, insetBlockEnd: fabClearance, width: 52, height: 52 }
+      : undefined;
   return (
     <FloatButton.BackTop
       target={() => document.querySelector('.content') as HTMLElement}
