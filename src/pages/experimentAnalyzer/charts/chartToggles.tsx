@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import TimeGraphSVG from '../../../assets/time_graph.svg?react';
 import XGraphSVG from '../../../assets/x_graph.svg?react';
 import YGraphSVG from '../../../assets/y_graph.svg?react';
@@ -33,6 +34,46 @@ const CHIPS = [
   { option: ExperimentGraphOption.hueTemp, Img: HueGraphSVG, label: 'Hue', sub: 'vs temperature' },
 ] as const;
 
+// How many steps of detail the chips can shed to stay on one line (App.css .chart-toggles[data-fit]):
+// sub-label, icon, two steps of padding and type, and last the leave to wrap.
+const FIT_TIERS = 5;
+
+/**
+ * Keeps the chip row on one line: starting from the full chips, puts the compaction tiers in force one
+ * at a time (the row's data-fit, read by App.css) until the row no longer overflows. Measured rather
+ * than keyed to fixed widths, so it holds for however many chips there are (a photo set has one fewer)
+ * and whatever the font makes of them. Run before paint, again whenever the row's width changes (the
+ * ruler: as wide as the row, with no height of its own to change with the tier), and once the web font
+ * is in.
+ */
+const useOneLineFit = (chipCount: number) => {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const rulerRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const ruler = rulerRef.current;
+    if (!row || !ruler) return;
+    const fit = () => {
+      const tiers: number[] = [];
+      row.dataset.fit = '';
+      while (row.scrollWidth > row.clientWidth && tiers.length < FIT_TIERS) {
+        tiers.push(tiers.length + 1);
+        row.dataset.fit = tiers.join(' ');
+      }
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(ruler);
+    let live = true;
+    document.fonts?.ready.then(() => live && fit());
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [chipCount]);
+  return { rowRef, rulerRef };
+};
+
 // A chip row pinned above the charts: pick which of T(t)/T(x)/T(y) to plot. Toggling writes to the
 // experiment's graphsOptions (owner edits autosave); it never changes the workspace tab, since the
 // user is already looking at the Charts panel.
@@ -49,12 +90,14 @@ const ChartToggles = ({ expId, graphsOptions, hideTime = false }: Props) => {
     0,
   );
   const atCap = inGridCount >= MAX_VISIBLE_CHARTS;
+  const { rowRef, rulerRef } = useOneLineFit(chips.length);
   return (
-    <div className="chart-toggles" role="group" aria-label="Choose graphs to plot">
+    <div className="chart-toggles" role="group" aria-label="Choose graphs to plot" ref={rowRef}>
+      <span className="chart-toggles-ruler" ref={rulerRef} aria-hidden />
       {chips.map(({ option, Img, label, sub }) => {
         const active = !!graphsOptions?.includes(option);
         const disabled = !active && atCap;
-        // In a narrow workspace the chip sheds its sub-label and icon (App.css @container tiers), so the
+        // In a narrow workspace the chip sheds its sub-label and icon (App.css data-fit tiers), so the
         // full wording is pinned here: aria-label keeps the accessible name whole regardless of what's
         // visually hidden, and the title makes the dropped sub-label hoverable again.
         return (

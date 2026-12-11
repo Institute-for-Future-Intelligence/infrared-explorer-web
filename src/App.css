@@ -3804,17 +3804,29 @@ body {
 
 /* Charts tab: the graph-picker chips sit above the plots (these toggles used to live on the player
    toolbar). flex:0 0 auto keeps them at natural height so the plots below still take the rest.
-   The row is a named container-query scope: the workspace's width follows the player's aspect ratio
-   (it can be squeezed to its ~350px floor beside a wide clip — see .video-player's min()), which a
-   viewport media query can't see, so the chips shed detail against the row's own width instead
-   (tiers below). flex-wrap stays as the fallback for no-@container browsers. */
+   The chips hold ONE line: the workspace's width follows the player's aspect ratio (it can be squeezed
+   to its ~350px floor beside a wide clip — see .video-player's min()), so the chips shed detail until
+   the row fits (the data-fit tiers below, picked by measuring the row — chartToggles.tsx). */
 .chart-toggles {
+  position: relative; /* for the ruler */
   flex: 0 0 auto;
-  container: chart-chips / inline-size;
+  /* The row takes the width it is given and asks for none: without this the unwrapped chips' full
+     width would count as the least the workspace can be, and the card could no longer be squeezed. */
+  contain: inline-size;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
   padding-bottom: 10px;
+}
+/* As wide as the row and of no height: what the fit watches, so the row's own change of height from one
+   tier to the next is not a resize to answer. */
+.chart-toggles-ruler {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 0;
+  pointer-events: none;
 }
 
 /* Shared thermometer colour key for the colour-coded plots (T(t)/T(x)/T(y)). Sits between the graph-picker
@@ -3855,6 +3867,9 @@ body {
   color: #64748b;
 }
 .chart-toggle {
+  /* Never squeezed: a row too narrow for its chips overflows, which is what the fit measures. */
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -3932,27 +3947,48 @@ body {
   font-size: 11px;
   opacity: 0.75;
 }
-/* Compaction tiers — the five full chips need ≈620px, more than a squeezed workspace has, and a
-   wrapped second chip row would eat the plots' height. So the chips shed detail to hold ONE line:
-   first the sub-label goes (icon + T(t) still identify the graph), then the icon too (the axes
-   glyphs differ only by their italic letter — the T(t)/T(x)/… label IS the identity, so it stays;
-   label-only chips ≈270px, clearing the ~350px workspace floor). The dropped wording stays
-   hoverable (title) and audible (aria-label) — pinned in chartToggles.tsx. */
-@container chart-chips (max-width: 640px) {
-  .chart-toggle {
-    gap: 6px;
-  }
-  .chart-toggle-sub {
-    display: none;
-  }
+/* Compaction tiers — the nine full chips need ≈1230px, more than most workspaces have, and a wrapped
+   second chip row would eat the plots' height. So the chips shed detail to hold ONE line: first the
+   sub-label goes (icon + T(t) still identify the graph), then the icon too (the T(t)/T(x)/… label IS
+   the identity, so it stays), then the padding and the type come down in two steps — the last one
+   (≈310px) clears the ~350px workspace floor. data-fit lists every tier in force ("1 2" = the first
+   two); chartToggles.tsx adds them one at a time until the row no longer overflows, so nothing here
+   is a width to keep in step with the chips. Should even the tightest row not fit, tier 5 lets it
+   wrap rather than be cut off. The dropped wording stays hoverable (title) and audible (aria-label)
+   — pinned in chartToggles.tsx. */
+.chart-toggles[data-fit~='1'] .chart-toggle {
+  gap: 6px;
 }
-@container chart-chips (max-width: 460px) {
-  .chart-toggle {
-    padding: 4px 10px;
-  }
-  .chart-toggle-icon {
-    display: none;
-  }
+.chart-toggles[data-fit~='1'] .chart-toggle-sub {
+  display: none;
+}
+.chart-toggles[data-fit~='2'] .chart-toggle {
+  padding: 4px 10px;
+}
+.chart-toggles[data-fit~='2'] .chart-toggle-icon {
+  display: none;
+}
+.chart-toggles[data-fit~='3'] {
+  gap: 4px;
+}
+.chart-toggles[data-fit~='3'] .chart-toggle {
+  padding: 3px 6px;
+}
+.chart-toggles[data-fit~='3'] .chart-toggle-label {
+  font-size: 12px;
+}
+.chart-toggles[data-fit~='4'] {
+  gap: 2px;
+}
+.chart-toggles[data-fit~='4'] .chart-toggle {
+  padding: 3px;
+  border-radius: 6px; /* a pill's round ends would run into the text at this padding */
+}
+.chart-toggles[data-fit~='4'] .chart-toggle-label {
+  font-size: 11px;
+}
+.chart-toggles[data-fit~='5'] {
+  flex-wrap: wrap;
 }
 /* A chart with nothing to plot yet that still draws its empty axes (T(r) before its first line): the
    hint sits centred over the plot area (its box is set inline from the chart margins), inert. */
@@ -5639,7 +5675,7 @@ body {
   min-height: 0;
   gap: 10px;
   /* Named container: the viewport | settings split follows the PANEL's width — ~350px squeezed beside a
-     wide clip, ~1500px beside a portrait one — which a viewport query can't see (same as chart-chips). */
+     wide clip, ~1500px beside a portrait one — which a viewport query can't see. */
   container: twin / inline-size;
 }
 .twin-toolbar {
