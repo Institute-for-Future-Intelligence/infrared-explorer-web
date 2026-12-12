@@ -22,6 +22,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import useThumbnail from '../../../components/card/useThumbnail';
 import { photoPlaces } from '../../../utils/photoOrder';
+import { dateTimeWhen } from '../../../utils/when';
 
 /**
  * The photo browser's transport — what a PHOTO SET (sourceType 'photos') shows in place of the
@@ -150,7 +151,6 @@ const SortablePhotoThumb = (props: Omit<Parameters<typeof PhotoThumb>[0], 'sorta
   return <PhotoThumb {...props} sortable={{ setNodeRef, attributes, listeners, transform, transition, isDragging }} />;
 };
 
-
 const PhotoStrip = ({
   recordingId,
   photoCount,
@@ -168,7 +168,7 @@ const PhotoStrip = ({
   const atEnd = place >= photoCount - 1;
   const title = titles?.[index]?.trim() ?? '';
   const takenMs = capturedAt?.[index] ?? 0;
-  const taken = takenMs > 0 ? new Date(takenMs).toLocaleString() : '';
+  const taken = takenMs > 0 ? dateTimeWhen(takenMs) : '';
   const noData = thermal?.[index] === false ? 'picture only' : '';
   const caption = [title, taken, noData].filter(Boolean).join(' · ');
 
@@ -244,9 +244,7 @@ const PhotoStrip = ({
         >
           ›
         </button>
-        {caption && (
-          <span className="photo-strip-caption">{caption}</span>
-        )}
+        {caption && <span className="photo-strip-caption">{caption}</span>}
       </div>
       {sortable ? (
         <DndContext

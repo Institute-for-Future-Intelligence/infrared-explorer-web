@@ -14,6 +14,7 @@ import styled from 'styled-components';
 import { splitReportTitle } from '../core/markdown';
 import type { ProjectImage } from '../core/types';
 import MarkdownView from '../MarkdownView';
+import { dateWhen } from '../../utils/when';
 
 const PAPER = '#f7f5f0';
 const PAGE_HEIGHT = 210;
@@ -151,7 +152,7 @@ const ReportCard = ({
       <div className="rc-strip">
         <FileText size={16} />
         <span className="rc-strip-text">
-          {writtenAt != null ? `Report · ${new Date(writtenAt).toLocaleDateString()}` : 'Report · Writing…'}
+          {writtenAt != null ? `Report · ${dateWhen(writtenAt)}` : 'Report · Writing…'}
         </span>
         {writtenAt != null && <span className="rc-open">Open ›</span>}
       </div>

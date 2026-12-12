@@ -18,6 +18,7 @@ import ClassActionsMenu from '../../components/classroom/ClassActionsMenu';
 import ClassPasswordField from '../../components/classroom/ClassPasswordField';
 import { SignedOutState } from '../../components/listStates';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { dateTimeWhen } from '../../utils/when';
 
 const ClassDetailPage = () => {
   const { classId } = useParams<{ classId: string }>();
@@ -183,7 +184,7 @@ const ClassDetailPage = () => {
                 title={r.title || 'Untitled report'}
                 description={
                   <span style={{ fontSize: 12, color: '#888' }}>
-                    {r.studentName || 'Student'} · {new Date(r.submittedAt).toLocaleString()}
+                    {r.studentName || 'Student'} · {dateTimeWhen(r.submittedAt)}
                   </span>
                 }
               />

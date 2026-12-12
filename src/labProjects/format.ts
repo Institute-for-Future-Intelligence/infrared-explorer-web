@@ -4,6 +4,7 @@
  */
 
 import type { ProjectImage } from './core/types';
+import { dateTimeWhen, relativeWhen } from '../utils/when';
 
 /** The caption with the drawing's version in front when it was redrawn. */
 export const pictureCaption = (image: Pick<ProjectImage, 'caption' | 'version'>): string =>
@@ -17,23 +18,11 @@ export function capturesInOrder<T extends { at: number }>(takes: T[]): T[] {
 /** "1 project" / "3 projects". */
 export const countProjects = (n: number): string => `${n} ${n === 1 ? 'experiment' : 'experiments'}`;
 
-/** How long ago, short, as the app's project list says it. */
-export function ago(ms: number): string {
-  const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 60) {
-    return 'just now';
-  }
-  if (s < 3600) {
-    return `${Math.floor(s / 60)} min ago`;
-  }
-  if (s < 86400) {
-    return `${Math.floor(s / 3600)} h ago`;
-  }
-  return new Date(ms).toLocaleDateString();
-}
+/** How long ago ("2 weeks ago"), as a recording's card says it (utils/when.ts). */
+export const ago = (ms: number): string => relativeWhen(Math.min(ms, Date.now()));
 
-/** When something was written, in full. */
-export const writtenWhen = (ms: number): string => new Date(ms).toLocaleString();
+/** When something was written, in full ("Oct 3, 2026, 3:41 PM"). */
+export const writtenWhen = (ms: number): string => dateTimeWhen(ms);
 
 /** A tool call's arguments, or nothing when they do not parse. */
 export function parseArgs(raw: string): Record<string, unknown> {

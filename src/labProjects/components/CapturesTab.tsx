@@ -26,17 +26,15 @@ import { capturesInOrder } from '../format';
 import type { CloudThumbState } from '../useCloudThumbs';
 import { useNewTabLink } from '../../hooks/useNavTrail';
 import type { LightboxPicture } from './Lightbox';
+import { dayWhen, timeWhen } from '../../utils/when';
 
 const kindOf = (t: Pick<Take, 'source' | 'timelapse'>): string =>
   t.source === 'photos' ? 'Photo' : t.timelapse ? 'Time-lapse' : 'Recording';
 
-const pad = (v: number) => String(v).padStart(2, '0');
-
-/** When it was captured, short: the time today, the date and time before. */
+/** When it was captured, short: the time today ("3:41 PM"), the day and the time before ("Oct 3, 3:41 PM"). */
 function capturedWhen(ms: number): string {
-  const d = new Date(ms);
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return d.toDateString() === new Date().toDateString() ? time : `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${time}`;
+  const today = new Date(ms).toDateString() === new Date().toDateString();
+  return today ? timeWhen(ms) : `${dayWhen(ms)}, ${timeWhen(ms)}`;
 }
 
 const Grid = styled.div`

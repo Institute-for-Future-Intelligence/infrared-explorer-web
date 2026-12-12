@@ -19,6 +19,7 @@ import Lightbox from '../../labProjects/components/Lightbox';
 import { SignedOutState } from '../../components/listStates';
 import type { ProjectImage } from '../../labProjects/core/types';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { dateTimeWhen } from '../../utils/when';
 
 const ClassReportPage = () => {
   const { classId, projectId } = useParams<{ classId: string; projectId: string }>();
@@ -88,7 +89,7 @@ const ClassReportPage = () => {
         <>
           <div style={{ margin: '8px 0 16px' }}>
             <Typography.Text strong>{report.studentName || 'Student'}</Typography.Text>
-            <div style={{ fontSize: 12, color: '#888' }}>Submitted {new Date(report.submittedAt).toLocaleString()}</div>
+            <div style={{ fontSize: 12, color: '#888' }}>Submitted {dateTimeWhen(report.submittedAt)}</div>
           </div>
           <ReportTab
             project={project}

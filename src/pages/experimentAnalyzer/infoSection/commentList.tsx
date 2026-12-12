@@ -13,6 +13,7 @@ import { isSignInCancelled, signIn } from '../../../services/auth';
 import { userDisplayName } from '../../../utils/displayName';
 import { MENU_ICONS } from '../../../components/menuIcons';
 import OptionSVG from '../../../assets/option.svg?react';
+import { dateTimeWhen, parseStoredStamp, relativeWhen } from '../../../utils/when';
 
 interface Props {
   commentIds: string[];
@@ -74,6 +75,20 @@ const CommentTitleDate = styled.span`
   line-height: 18px;
   color: var(--ifi-text-tertiary); /* was #cccccc (~1.6:1, effectively invisible) */
 `;
+
+/**
+ * When a comment was written: its age ("2 weeks ago", as a card's byline has it) with the moment in the
+ * title. The stored stamp is a locale string in the author's browser's layout (see parseStoredStamp);
+ * one that cannot be read is shown as it was stored.
+ */
+const CommentWhen = ({ stored }: { stored: string }) => {
+  const ms = parseStoredStamp(stored);
+  return ms == null ? (
+    <CommentTitleDate>{stored}</CommentTitleDate>
+  ) : (
+    <CommentTitleDate title={dateTimeWhen(ms)}>{relativeWhen(ms)}</CommentTitleDate>
+  );
+};
 
 const CommentDescription = styled.div`
   color: black;
@@ -389,7 +404,7 @@ const CommentList = ({ commentIds, onCountChange }: Props) => {
             <Link to={`/users/${comment.senderId}`} title="View profile">
               <CommenterName userId={comment.senderId} fallback={comment.senderName} />
             </Link>
-            <CommentTitleDate>{comment.date}</CommentTitleDate>
+            <CommentWhen stored={comment.date} />
           </div>
 
           {isEditing ? (

@@ -17,6 +17,7 @@ import {
   reviewStreetView,
   suspendAuthor,
 } from '../../services/streetViewModeration';
+import { dateTimeWhen } from '../../utils/when';
 
 /*
  * Admin → Street view reports.
@@ -57,7 +58,7 @@ const SUSPEND_REASONS = [
 ];
 
 const reasonLabel = (value: string) => REPORT_REASONS.find((r) => r.value === value)?.label ?? value;
-const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : '—');
+const when = (ms: number | null) => (ms ? dateTimeWhen(ms) : '—');
 
 interface ReportGroup {
   key: string;

@@ -12,6 +12,7 @@ import useCommonStore from '../../stores/common';
 import { ClassInfo } from '../../classroom/types';
 import { fetchEnrolledClasses, fetchMySubmissions, submitReport } from '../../classroom/classroomApi';
 import { userDisplayName } from '../../utils/displayName';
+import { dateTimeWhen } from '../../utils/when';
 
 const NAME_KEY = 'ie.classroom.studentName.';
 
@@ -128,7 +129,7 @@ const SubmitReportDialog = ({
                   <span>{c.name || 'Unnamed class'}</span>
                   <div style={{ fontSize: 12, color: 'var(--ifi-grey)' }}>
                     {submitted[c.id] != null
-                      ? `Submitted ${new Date(submitted[c.id]).toLocaleString()} — submitting again replaces it`
+                      ? `Submitted ${dateTimeWhen(submitted[c.id])} — submitting again replaces it`
                       : c.teacherName.trim() || 'Teacher'}
                   </div>
                 </Radio>

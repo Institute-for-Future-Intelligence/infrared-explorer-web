@@ -15,6 +15,7 @@ import { shownTitle } from '../../../labProjects/core/empty';
 import ExperimentSubject from './experimentSubject';
 import { SUBJECT_META } from '../../../components/card/subjectMeta';
 import { EMBEDDED } from '../../../utils/embedded';
+import { dateTimeWhen, dateWhen } from '../../../utils/when';
 
 interface DescriptionProps {
   experiment: Experiment | undefined;
@@ -178,13 +179,13 @@ const Description = ({ experiment }: DescriptionProps) => {
         {when && (
           <div className="fact">
             <dt>{when.label}</dt>
-            <dd title={when.at.format('MM/DD/YYYY hh:mm a')}>{when.at.format('MMM D, YYYY')}</dd>
+            <dd title={dateTimeWhen(when.at.valueOf())}>{dateWhen(when.at.valueOf())}</dd>
           </div>
         )}
         {showUpdated && (
           <div className="fact">
             <dt>Updated</dt>
-            <dd title={dayjs(updatedDate).format('MM/DD/YYYY hh:mm a')}>{dayjs(updatedDate).format('MMM D, YYYY')}</dd>
+            <dd title={dateTimeWhen(updatedDate?.getTime())}>{dateWhen(updatedDate?.getTime())}</dd>
           </div>
         )}
         {/* Author credits whose experiment this is. Only shown on someone else's experiment — the owner

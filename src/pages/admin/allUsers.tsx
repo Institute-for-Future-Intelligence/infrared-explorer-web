@@ -4,13 +4,13 @@ import type { ColumnsType, SortOrder } from 'antd/es/table/interface';
 import { FilterOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import styled from 'styled-components';
-import dayjs from 'dayjs';
 import useCommonStore from '../../stores/common';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { isStaff } from '../../utils/staff';
 import { StaffOnlyState } from '../../components/listStates';
 import { AdminUserRow, AdminUsersResult, listAllUsers } from '../../services/admin';
+import { dateTimeWhen, dateWhen } from '../../utils/when';
 
 // Admin → "List All Users" (telelab parity: client/src/pages/home/users.tsx). The live-mode
 // "Rooms Visited / Rooms Created" columns are dropped — this app has no rooms — leaving the
@@ -103,7 +103,7 @@ const ROLE_COLORS: Record<string, string> = {
   other: 'default',
 };
 
-const stampText = (ms: number | null) => (ms ? dayjs(ms).format('MM/DD/YYYY HH:mm') : 'never');
+const stampText = (ms: number | null) => (ms ? dateTimeWhen(ms) : 'never');
 
 function signInTooltip(row: AdminUserRow) {
   if (row.lastWebSignInMillis == null && row.lastAppSignInMillis == null) {
@@ -173,7 +173,7 @@ const columns: ColumnsType<AdminUserRow> = [
     dataIndex: 'createdAtMillis',
     key: 'createdAtMillis',
     width: 120,
-    render: (ms: number | null) => (ms ? dayjs(ms).format('MM/DD/YYYY') : ''),
+    render: (ms: number | null) => (ms ? dateWhen(ms) : ''),
     sorter: (a, b) => (a.createdAtMillis ?? 0) - (b.createdAtMillis ?? 0),
   },
   {
@@ -189,7 +189,7 @@ const columns: ColumnsType<AdminUserRow> = [
       ms ? (
         <Tooltip title={signInTooltip(row)}>
           <span>
-            {dayjs(ms).format('MM/DD/YYYY')}
+            {dateWhen(ms)}
             {row.lastActivityVia && (
               <Tag
                 color={row.lastActivityVia === 'app' ? 'purple' : 'geekblue'}

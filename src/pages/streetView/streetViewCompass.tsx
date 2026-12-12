@@ -12,6 +12,7 @@
 
 import { CARDINALS, bearingScreenX, normalizeDeg, pitchScreenY, STREET_VIEW_HFOV } from '../../utils/streetViewPano';
 import type { StreetViewNeighbor } from '../../types';
+import { dateTimeWhen } from '../../utils/when';
 
 const WHITE = '#ffffff';
 const BLACK = '#000000';
@@ -46,16 +47,7 @@ export default function StreetViewCompass({
 }: Props) {
   if (width <= 0 || height <= 0 || Number.isNaN(azimuthDeg)) return null;
 
-  const dateText =
-    timestampMs != null && Number.isFinite(timestampMs)
-      ? new Date(timestampMs).toLocaleString(undefined, {
-          year: 'numeric',
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      : null;
+  const dateText = dateTimeWhen(timestampMs) || null;
   const readout = `${normalizeDeg(azimuthDeg).toFixed(0)}°${dateText ? `  ·  ${dateText}` : ''}`;
 
   // Compass geometry (bottom-left) — kept compact so it doesn't dominate the

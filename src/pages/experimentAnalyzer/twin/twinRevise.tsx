@@ -60,6 +60,7 @@ import {
   twinStopTitle,
   useTwinRun,
 } from './twinRun';
+import { dayWhen, timeWhen } from '../../../utils/when';
 
 /** The server's cap on a note (TWIN_REVISION_NOTE_MAX in functions/src/twinBuilding.ts). */
 const NOTE_MAX = 1000;
@@ -73,10 +74,7 @@ const SELECTED_HINT = 'Say what to change about the selected parts.';
 /** The line over the box while something is selected (§28.7): how many things the note is about. */
 const selectedCount = (n: number) => `${n} ${n === 1 ? 'part' : 'parts'} selected in the view`;
 
-const when = (at: number) =>
-  at > 0
-    ? new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-    : '';
+const when = (at: number) => (at > 0 ? `${dayWhen(at)}, ${timeWhen(at)}` : '');
 const pictures = (n: number) => `${n} picture${n === 1 ? '' : 's'}`;
 
 /** What goes with a note besides its words (§28). */

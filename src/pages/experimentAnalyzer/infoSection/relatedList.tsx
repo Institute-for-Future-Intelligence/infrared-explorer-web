@@ -10,6 +10,7 @@ import { SUBJECT_META } from '../../../components/card/subjectMeta';
 import useThumbnail from '../../../components/card/useThumbnail';
 import { formatDuration } from '../../../utils/helpers';
 import { listedDurationSec } from '../../../utils/frameTime';
+import { dateWhen, relativeWhen } from '../../../utils/when';
 
 type RelatedCard = ExperimentDoc & { id: string };
 
@@ -126,7 +127,9 @@ const ShowMore = styled.button`
 const RelatedRow = ({ item, onOpen }: { item: RelatedCard; onOpen: (id: string) => void }) => {
   const dataURL = useThumbnail(item.thumbnailURL);
   const ratingAvg = item.ratingCount ? item.ratingSum / item.ratingCount : 0;
-  const created = item.createdAt?.toDate ? item.createdAt.toDate().toLocaleDateString() : '';
+  // an age, as a card's byline has it ("2 weeks ago"), with the day itself in the title
+  const createdMs = item.createdAt?.toDate ? item.createdAt.toDate().getTime() : null;
+  const created = relativeWhen(createdMs);
   const subjectMeta = item.subject ? SUBJECT_META[item.subject] : undefined;
 
   return (
@@ -158,7 +161,7 @@ const RelatedRow = ({ item, onOpen }: { item: RelatedCard; onOpen: (id: string) 
 
         <Meta>
           {created && (
-            <span title="Created">
+            <span title={`Created ${dateWhen(createdMs)}`}>
               <CalendarOutlined /> {created}
             </span>
           )}

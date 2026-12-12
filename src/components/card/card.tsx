@@ -14,6 +14,7 @@ import { useThumbnailState } from './useThumbnail';
 import { formatDuration } from '../../utils/helpers';
 import { formatIntervalSec } from '../../utils/frameTime';
 import type { CaptureTime } from '../../utils/captureTime';
+import { dateTimeWhen, dateWhen, dayWhen, relativeWhen } from '../../utils/when';
 
 export interface CardMeta {
   subject?: ExperimentSubjects | null;
@@ -35,37 +36,8 @@ export interface CardMeta {
   timelapse?: { intervalSec: number } | null;
 }
 
-/** Firestore Timestamp → locale date string; tolerant of legacy docs missing `createdAt`. */
-const formatDate = (ts?: Timestamp | null) => (ts?.toDate ? ts.toDate().toLocaleDateString() : '');
-
-// Relative date ("3 weeks ago") for the byline. Locale is pinned to 'en' (the UI language) so a
-// visitor's browser locale can't surface a stray "3周前" inside an English page; the absolute date
-// rides along in the element's title for anyone who needs it.
-const REL_FMT = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-const REL_DIVS: [Intl.RelativeTimeFormatUnit, number][] = [
-  ['year', 31536000],
-  ['month', 2592000],
-  ['week', 604800],
-  ['day', 86400],
-  ['hour', 3600],
-  ['minute', 60],
-];
-const formatRelative = (ts?: Timestamp | null): string => {
-  if (!ts?.toDate) return '';
-  const secs = (ts.toDate().getTime() - Date.now()) / 1000; // negative = in the past
-  for (const [unit, size] of REL_DIVS) {
-    if (Math.abs(secs) >= size) return REL_FMT.format(Math.round(secs / size), unit);
-  }
-  return 'just now';
-};
-
-// The capture date is a fixed fact, so it reads as a date ("Oct 3", with the year once it isn't this
-// one), not as an age. Same pinned 'en' locale as the relative dates above.
-const DAY_FMT = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
-const DAY_YEAR_FMT = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' });
-const FULL_FMT = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' });
-const formatDay = (ms: number) =>
-  new Date(ms).getFullYear() === new Date().getFullYear() ? DAY_FMT.format(ms) : DAY_YEAR_FMT.format(ms);
+/** A Firestore Timestamp's time; null for a legacy doc that is missing it. */
+const msOf = (ts?: Timestamp | null): number | null => (ts?.toDate ? ts.toDate().getTime() : null);
 
 interface CardProps extends CardMeta {
   id: string;
@@ -146,13 +118,15 @@ const Card = React.memo(
     // Owner grids pass updatedAt (showUpdated); public grids pass only createdAt. Show one date — and a
     // grid that passed `captured` shows that one instead ("Captured Oct 3"; nothing when not known).
     const showCaptured = captured !== undefined;
-    const dateLabel = updatedAt ? formatRelative(updatedAt) : formatRelative(createdAt);
-    const dateTitle = updatedAt ? `Updated ${formatDate(updatedAt)}` : `Created ${formatDate(createdAt)}`;
-    const capturedLabel = captured ? `${captured.exact ? 'Captured' : 'Uploaded'} ${formatDay(captured.ms)}` : '';
+    // The byline's date is an age ("3 weeks ago") with the day itself in its title; the capture date is
+    // a fixed fact, so it reads as a day ("Oct 3"). The forms are the site's own (utils/when.ts).
+    const dateLabel = relativeWhen(msOf(updatedAt ?? createdAt));
+    const dateTitle = updatedAt ? `Updated ${dateWhen(msOf(updatedAt))}` : `Created ${dateWhen(msOf(createdAt))}`;
+    const capturedLabel = captured ? `${captured.exact ? 'Captured' : 'Uploaded'} ${dayWhen(captured.ms)}` : '';
     const capturedTitle = captured
       ? captured.exact
-        ? `Captured ${FULL_FMT.format(captured.ms)}`
-        : `Uploaded ${FULL_FMT.format(captured.ms)} — the app didn't record when it was shot`
+        ? `Captured ${dateTimeWhen(captured.ms)}`
+        : `Uploaded ${dateTimeWhen(captured.ms)} — the app didn't record when it was shot`
       : '';
     const hasStats = !!ratingCount || typeof viewCount === 'number';
     const hasBadgeRow = !!(subject && SUBJECT_META[subject]) || (showVisibility && visibility);
