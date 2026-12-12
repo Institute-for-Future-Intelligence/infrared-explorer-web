@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
-import { Avatar as AntAvatar, Empty, Result, Spin } from 'antd';
+import { useLocation, useParams } from 'react-router-dom';
+import { Avatar as AntAvatar, Spin } from 'antd';
+import EmptyState from '../components/emptyState';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import styled from 'styled-components';
 import { StarFilled } from '@ant-design/icons';
@@ -145,11 +146,10 @@ const ShowcaseAuthor = () => {
 
   if (experiments.length === 0) {
     return (
-      <Result
-        status="404"
+      <EmptyState
         title="Author not found"
-        subTitle="No public showcases are credited to this author."
-        extra={<Link to="/">Back to home</Link>}
+        hint="No public showcases are credited to this author."
+        action={{ label: 'Back to Home', to: '/' }}
       />
     );
   }
@@ -188,7 +188,7 @@ const ShowcaseAuthor = () => {
       </HeaderRow>
 
       {visible.length === 0 ? (
-        <Empty style={{ marginTop: 48 }} description="No showcases match this filter." />
+        <EmptyState title="No showcases match this filter" />
       ) : (
         <>
           <div className="home-toolbar">

@@ -1,5 +1,6 @@
-import { Link, useParams } from 'react-router-dom';
-import { Empty, Modal } from 'antd';
+import { useParams } from 'react-router-dom';
+import { Modal } from 'antd';
+import EmptyState from '../../components/emptyState';
 import VideoPlayer from './videoPlayer/videoPlayer';
 import ImagePlayer from './imagePlayer/imagePlayer';
 import Spinner from '../../components/spinner';
@@ -277,18 +278,22 @@ const ExperimentAnalyzer = () => {
   if (accessDenied) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-        <Empty description="This recording is private. Sign in with the owner account to view it.">
-          <Link to="/">Back to home</Link>
-        </Empty>
+        <EmptyState
+          title="This recording isn't available"
+          hint="It is private, or it has been deleted. If it is yours, sign in with the account that owns it."
+          action={{ label: 'Back to Home', to: '/' }}
+        />
       </div>
     );
   }
   if (notFound) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-        <Empty description="Oops… we cannot find this recording.">
-          <Link to="/">Back to home</Link>
-        </Empty>
+        <EmptyState
+          title="Recording not found"
+          hint="It may have been deleted, or the link may be wrong."
+          action={{ label: 'Back to Home', to: '/' }}
+        />
       </div>
     );
   }

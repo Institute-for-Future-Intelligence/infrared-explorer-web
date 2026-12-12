@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Button, Empty, Spin } from 'antd';
+import { Button, Spin } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import useCommonStore from '../../stores/common';
 import { ClassInfo } from '../../classroom/types';
@@ -16,6 +16,7 @@ import { fetchTaughtClasses } from '../../classroom/classroomApi';
 import { teacherRoleOf, useTeacherRole } from '../../classroom/teacherRole';
 import CreateClassModal from '../../components/classroom/CreateClassModal';
 import ClassCard from '../../components/classroom/ClassCard';
+import EmptyState from '../../components/emptyState';
 import { SignedOutState } from '../../components/listStates';
 import ClassActionsMenu from '../../components/classroom/ClassActionsMenu';
 import { useIsMobile, useIsPhone } from '../../hooks/useIsMobile';
@@ -56,12 +57,12 @@ const MyClassesPage = () => {
   if (!teacher)
     return (
       <div style={{ padding: 24, maxWidth: 640, margin: '0 auto' }}>
-        <Empty
-          description={
-            <span>
-              Classes are for teachers. Turn on <b>I'm a teacher</b> in <Link to="/account">Account › Classes</Link> to
-              create one.
-            </span>
+        <EmptyState
+          title="Classes are for teachers"
+          hint={
+            <>
+              Turn on <b>I'm a teacher</b> in <Link to="/account">Account › Classes</Link> to create one.
+            </>
           }
         />
       </div>
@@ -89,7 +90,7 @@ const MyClassesPage = () => {
           <Spin />
         </div>
       ) : taught.length === 0 ? (
-        <Empty description="No classes yet. Create one, then share its number and password with your students." />
+        <EmptyState title="No classes yet" hint="Create one, then share its number and password with your students." />
       ) : (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
           {taught.map((c) => (

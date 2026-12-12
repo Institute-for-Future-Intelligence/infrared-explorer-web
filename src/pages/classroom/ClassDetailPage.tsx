@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Button, Empty, List, Spin, Switch, Typography, message } from 'antd';
+import { Button, List, Spin, Switch, Typography, message } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import useCommonStore from '../../stores/common';
 import { ClassInfo, ClassReport } from '../../classroom/types';
@@ -16,6 +16,7 @@ import { fetchClass, fetchClassReports, setJoinOpen } from '../../classroom/clas
 import { cachedReports, forgetReports, rememberReports } from '../../classroom/reportsCache';
 import ClassActionsMenu from '../../components/classroom/ClassActionsMenu';
 import ClassPasswordField from '../../components/classroom/ClassPasswordField';
+import EmptyState from '../../components/emptyState';
 import { SignedOutState } from '../../components/listStates';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { dateTimeWhen } from '../../utils/when';
@@ -167,9 +168,9 @@ const ClassDetailPage = () => {
           <Spin />
         </div>
       ) : reports.length === 0 ? (
-        <Empty
-          style={{ marginTop: 24 }}
-          description="No reports yet. Students submit a report from an experiment's page, in the app or here."
+        <EmptyState
+          title="No reports yet"
+          hint="Students submit a report from an experiment's page, in the app or here."
         />
       ) : (
         <List

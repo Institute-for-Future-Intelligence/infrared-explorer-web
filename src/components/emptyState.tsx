@@ -1,11 +1,16 @@
 import { type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 interface Props {
   /** Illustration (an SVG); defaults to the iron-pseudocolour "heat handprint". */
   image?: ReactNode;
   title: string;
-  hint?: string;
-  action?: { label: string; onClick: () => void };
+  /** A line under the title; may carry a link. */
+  hint?: ReactNode;
+  /** The one thing to do next: something to run, or (`to`) a page of the site to go to. */
+  action?: { label: string; onClick: () => void } | { label: string; to: string };
+  /** Inside a panel (an analyzer tab, a profile shelf): smaller art, tighter padding. */
+  compact?: boolean;
 }
 
 /** The iron-colormap "heat handprint" — an infrared thumbprint left on a cold surface. Used as the
@@ -36,18 +41,24 @@ export const HeatHandprint = () => (
 );
 
 /** Centered empty / error placeholder: an illustration over a title, an optional hint, and an
- *  optional primary action. Shared by the home empty grid, Trash, and the 404 page so they read as
- *  one family ("No heat signatures found" / "All cool here" / "This spot has gone cold"). */
-const EmptyState = ({ image, title, hint, action }: Props) => (
-  <div className="empty-state">
+ *  optional primary action. The site's one such placeholder — the lists, the profile pages, a
+ *  recording that is private or gone, the 404 page — so they read as one family; antd's own
+ *  `Empty` / `Result` (grey tray, blue 404 scene) are not used for a page's or a panel's state. */
+const EmptyState = ({ image, title, hint, action, compact }: Props) => (
+  <div className={`empty-state${compact ? ' is-compact' : ''}`}>
     <div className="empty-state-art">{image ?? <HeatHandprint />}</div>
     <h3 className="empty-state-title">{title}</h3>
     {hint && <p className="empty-state-hint">{hint}</p>}
-    {action && (
-      <button type="button" className="empty-state-action" onClick={action.onClick}>
-        {action.label}
-      </button>
-    )}
+    {action &&
+      ('to' in action ? (
+        <Link className="empty-state-action" to={action.to}>
+          {action.label}
+        </Link>
+      ) : (
+        <button type="button" className="empty-state-action" onClick={action.onClick}>
+          {action.label}
+        </button>
+      ))}
   </div>
 );
 

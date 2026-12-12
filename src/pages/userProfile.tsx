@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Avatar as AntAvatar, Button, Empty, Form, Input, Modal, Result, Spin, message } from 'antd';
+import { Avatar as AntAvatar, Button, Form, Input, Modal, Spin, message } from 'antd';
+import EmptyState from '../components/emptyState';
 import type { MenuProps } from 'antd';
 import { EditOutlined, PushpinFilled, StarFilled, VideoCameraOutlined } from '@ant-design/icons';
 import { collection, getDocs, query, where } from 'firebase/firestore';
@@ -253,11 +254,10 @@ const UserProfile = () => {
 
   if (isReserved) {
     return (
-      <Result
-        status="404"
+      <EmptyState
         title="User not found"
-        subTitle="This profile does not exist."
-        extra={<Link to="/">Back to home</Link>}
+        hint="This profile does not exist."
+        action={{ label: 'Back to Home', to: '/' }}
       />
     );
   }
@@ -274,11 +274,10 @@ const UserProfile = () => {
   // sees their own page, even before ever saving a profile.)
   if (!isSelf && !profile && experiments.length === 0) {
     return (
-      <Result
-        status="404"
+      <EmptyState
         title="User not found"
-        subTitle="This profile does not exist or has nothing public."
-        extra={<Link to="/">Back to home</Link>}
+        hint="This profile does not exist or has nothing public."
+        action={{ label: 'Back to Home', to: '/' }}
       />
     );
   }
@@ -396,7 +395,7 @@ const UserProfile = () => {
     // Visitors with nothing to show get a single centered empty state; owners always get the two
     // reserved shelves below (each with its own prompt) so the page layout stays consistent.
     publicExperiments.length === 0 && !isSelf ? (
-      <Empty style={{ marginTop: 48 }} description="No public recordings yet." />
+      <EmptyState title="No public recordings yet" />
     ) : (
       <>
         {/* Owners always see the Featured shelf — even empty — so the slot reads as "pin your best

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useRouteError } from 'react-router-dom';
-import { Button, Result, Typography } from 'antd';
+import { useRouteError } from 'react-router-dom';
+import { Button, Typography } from 'antd';
 import { CopyOutlined, ReloadOutlined } from '@ant-design/icons';
+import EmptyState from '../components/emptyState';
 import { buildCrashDetails, logErrorToFirebase } from '../services/errorLog';
 
 /**
@@ -98,15 +99,10 @@ const ErrorPage = () => {
 
   const routeError = error as { statusText?: string; message?: string } | undefined;
   return (
-    <Result
-      status="404"
+    <EmptyState
       title="Page not found"
-      subTitle={routeError?.statusText || routeError?.message || 'The page you are looking for does not exist.'}
-      extra={
-        <Link to="/">
-          <Button type="primary">Back to home</Button>
-        </Link>
-      }
+      hint={routeError?.statusText || routeError?.message || 'The page you are looking for does not exist.'}
+      action={{ label: 'Back to Home', to: '/' }}
     />
   );
 };

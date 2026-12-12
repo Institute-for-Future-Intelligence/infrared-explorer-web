@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button, Empty, Select, Spin, Tag, Modal, message } from 'antd';
+import { Button, Select, Spin, Tag, Modal, message } from 'antd';
 import useCommonStore from '../../stores/common';
 import { isStaff } from '../../utils/staff';
 import EmptyState from '../../components/emptyState';
@@ -330,7 +330,7 @@ const StreetViewReports = () => {
           <Spin size="large" />
         </div>
       ) : groups.length === 0 ? (
-        <Empty description="Nothing waiting" style={{ padding: 32 }} />
+        <EmptyState title="Nothing waiting" />
       ) : (
         groups.map((group) => (
           <div

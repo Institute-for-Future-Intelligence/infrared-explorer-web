@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { CalendarOutlined, ClockCircleOutlined, EyeOutlined, StarFilled } from '@ant-design/icons';
-import { Empty, Spin } from 'antd';
+import { Spin } from 'antd';
+import EmptyState from '../../../components/emptyState';
 import styled from 'styled-components';
 import { firebaseDatabase } from '../../../services/firebase';
 import { Experiment, ExperimentDoc, ExperimentSubjects } from '../../../types';
@@ -255,7 +256,7 @@ const RelatedList = ({ experiment }: Props) => {
   }
 
   if (!items.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No related recordings yet." />;
+    return <EmptyState compact title="No related recordings yet" />;
   }
 
   return (

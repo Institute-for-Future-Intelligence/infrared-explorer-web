@@ -7,7 +7,8 @@
  * become a line of text (decision D).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Dropdown, Empty, Input, Popconfirm, Select, message } from 'antd';
+import { Button, Dropdown, Input, Popconfirm, Select, message } from 'antd';
+import EmptyState from '../../../components/emptyState';
 import {
   DeleteOutlined,
   DownOutlined,
@@ -566,9 +567,10 @@ const RecordingReport = ({ experiment }: { experiment: Experiment }) => {
         </div>
       ) : (
         !showProgress && (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={isOwner && supported ? 'No report yet — click Generate report above.' : 'No AI report yet.'}
+          <EmptyState
+            compact
+            title="No AI report yet"
+            hint={isOwner && supported ? 'Click Generate report above to have one written.' : undefined}
           />
         )
       )}

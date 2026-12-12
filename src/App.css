@@ -1318,8 +1318,11 @@ body {
   color: var(--ifi-text-tertiary);
 }
 .empty-state-action {
+  display: inline-flex; /* a <button>, or a <Link> to another page */
+  align-items: center;
   height: 36px;
   padding: 0 16px;
+  text-decoration: none;
   border: none;
   border-radius: 10px;
   background: var(--ifi-teal-fill);
@@ -1330,6 +1333,7 @@ body {
 }
 .empty-state-action:hover {
   background: var(--ifi-teal-press);
+  color: #fff;
 }
 /* A spinner standing where a list will be (components/listStates.tsx). */
 .list-loading {
@@ -1337,6 +1341,25 @@ body {
   justify-content: center;
   padding: 64px 0;
 }
+/* The same placeholder inside a panel (an analyzer tab, a profile shelf): no illustration's worth of
+   room, so the art is smaller and the padding tighter. */
+.empty-state.is-compact {
+  padding: 28px 16px;
+}
+.empty-state.is-compact .empty-state-art {
+  margin-bottom: 6px;
+}
+.empty-state.is-compact .empty-state-art svg {
+  width: 64px;
+  height: auto;
+}
+.empty-state.is-compact .empty-state-title {
+  font-size: 14px;
+}
+.empty-state-hint a {
+  color: var(--ifi-teal-dark);
+}
+
 /* ======================================================================
    About (pages/about.tsx): the product, the two ways in, the credits
    ====================================================================== */
