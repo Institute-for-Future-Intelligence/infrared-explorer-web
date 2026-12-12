@@ -348,7 +348,7 @@ const Root = styled.div`
     align-items: center;
     gap: 8px;
     padding: 10px 12px;
-    background: var(--ifi-teal);
+    background: var(--ifi-teal-fill); /* white text on it: the solid fill (AA), as a solid button */
     color: #fff;
     cursor: move;
   }

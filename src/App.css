@@ -197,12 +197,15 @@ body {
   padding: 8px 18px;
   font-weight: 500;
   color: white;
-  background-color: var(--ifi-teal);
+  background-color: var(--ifi-teal-fill); /* white text: the solid fill, not the interaction teal (~4.1:1) */
   cursor: pointer;
   transition: background-color 0.2s;
 }
 .signInButton:hover {
   background-color: var(--ifi-teal-dark);
+}
+.signInButton:active {
+  background-color: var(--ifi-teal-press);
 }
 /* Sign-in consent line. The header button opens the Google popup directly (there is no sign-in page in
    between), so the notice that signing in accepts the Terms / Privacy Policy sits right under the

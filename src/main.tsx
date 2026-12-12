@@ -28,7 +28,16 @@ const theme = {
   },
   components: {
     Rate: { starColor: '#f08c1e' },
-    Button: { primaryShadow: '0 2px 6px rgba(0, 140, 140, 0.28)' },
+    // A solid button carries white text, which on the interaction teal (#008c8c) is only ~4.1:1. Its
+    // fill is the deeper --ifi-teal-fill (~4.9:1, AA), going darker on hover and press as the brand's
+    // own solid buttons do (.empty-state-action, .signInButton) — antd's default would go LIGHTER on
+    // hover, below AA again. Links, selected states and focus rings keep the interaction teal above.
+    Button: {
+      colorPrimary: '#007a7a',
+      colorPrimaryHover: '#006e6e',
+      colorPrimaryActive: '#005c5c',
+      primaryShadow: '0 2px 6px rgba(0, 122, 122, 0.28)',
+    },
   },
 };
 
