@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Modal, Spin, message } from 'antd';
+import { Modal, message } from 'antd';
 import styled from 'styled-components';
 import { FlaskConical, Images, Pencil } from 'lucide-react';
 import Card from '../components/card/card';
 import CardListWrapper from '../components/card/cardListWrapper';
+import CardGridSkeleton from '../components/card/cardGridSkeleton';
 import type { CardCuration } from '../components/home/curationControls';
 import TakedownModal from '../components/home/takedownModal';
 import BackToTop from '../components/backToTop';
@@ -372,11 +373,7 @@ const Community = () => {
 
   const renderBody = () => {
     if (community.loading && community.items.length === 0) {
-      return (
-        <div className="home-pool-loading">
-          <Spin size="large" />
-        </div>
-      );
+      return <CardGridSkeleton count={12} />;
     }
     if (community.error && community.items.length === 0) {
       return (

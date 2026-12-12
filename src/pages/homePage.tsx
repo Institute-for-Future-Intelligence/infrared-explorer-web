@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Modal, Spin, message } from 'antd';
+import { Modal, message } from 'antd';
 import { Globe, Pencil } from 'lucide-react';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { firebaseDatabase } from '../services/firebase';
 import Card from '../components/card/card';
 import CardListWrapper from '../components/card/cardListWrapper';
+import CardGridSkeleton from '../components/card/cardGridSkeleton';
 import type { CardCuration } from '../components/home/curationControls';
 import HeroBoard from '../components/home/heroBoard';
 import HeroTray from '../components/home/heroTray';
@@ -577,10 +578,23 @@ const HomePage = () => {
       </CardListWrapper>
     );
 
+  // The first load holds the page's own shape — the hero's five tiles (not while a search is on:
+  // results have no hero) and a grid of cards — so what arrives lands where its placeholder stood.
   if (loading) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 80 }}>
-        <Spin size="large" />
+      <div className="home-page">
+        {!filtering && (
+          <div className="hero-board" aria-hidden>
+            {Array.from({ length: 5 }, (_, i) => (
+              <div className={`hero-tile hero-tile-ghost${i === 0 ? ' hero-tile-main' : ''}`} key={i}>
+                <span className="card-media-wait" />
+              </div>
+            ))}
+          </div>
+        )}
+        <section className={`home-all${filtering ? '' : ' home-all-ghost'}`}>
+          <CardGridSkeleton count={12} />
+        </section>
       </div>
     );
   }

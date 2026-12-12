@@ -1281,6 +1281,29 @@ body {
   );
   animation: ifi-shimmer 1.6s var(--ifi-ease-inout) infinite;
 }
+/* A whole card standing in for one not loaded yet (cardGridSkeleton.tsx): the shimmer above in the
+   picture's place, two bars for the title and byline, no hover lift. The hero's tiles wait the same
+   way (homePage.tsx). */
+.card-ghost::after {
+  display: none;
+}
+.card-ghost-line {
+  height: 12px;
+  margin: 3px 0;
+  border-radius: 6px;
+  background: var(--ifi-fill-1);
+}
+.card-ghost-line.short {
+  width: 55%;
+}
+.hero-tile.hero-tile-ghost {
+  background: var(--ifi-fill-1);
+  cursor: default;
+}
+/* under the hero's placeholder, the gap a section head would keep (.home-all-head) */
+.home-all-ghost {
+  margin-top: 48px;
+}
 /* A card with no thumbnail to show (none filed, or it could not be fetched): a quiet mark on the
    media's night ground. */
 .card-media-none {
@@ -1915,12 +1938,7 @@ body {
   color: var(--ifi-text-tertiary);
 }
 
-/* Community feed: initial-load spinner + Load more. */
-.home-pool-loading {
-  display: flex;
-  justify-content: center;
-  padding: 64px 0;
-}
+/* Community feed: Load more (the first load is the card skeleton, cardGridSkeleton.tsx). */
 .home-loadmore-wrap {
   display: flex;
   justify-content: center;
