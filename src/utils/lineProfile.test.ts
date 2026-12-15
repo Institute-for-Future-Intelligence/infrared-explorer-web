@@ -14,6 +14,7 @@ import {
   makeShapedLine,
   pathOf,
   profileMeanC,
+  radialMeanC,
   ringLabel,
   sampleArcProfile,
   sampleHeatFlow,
@@ -260,6 +261,25 @@ describe('a line as one number a frame: its mean (T(ρ), and T(t) with its line 
     ]) {
       assert.ok(Math.abs(lineMeanC(f.temps, f.width, f.height, three, ring) - radius) < 1, `ring ${ring}`);
     }
+  });
+
+  test('T(ρ): the mean round a thermoprotractor at any radius, rings or none', () => {
+    // every pixel reads its distance from the centre (150, 200), in px: the mean at a radius is the radius
+    const f = frame(300, 400, (x, y) => Math.hypot(x + 0.5 - 150, y + 0.5 - 200));
+    const arc = arcOf(protractor)!;
+    assert.equal(arc.rings, undefined);
+    for (const part of [0.1, 0.25, 0.5, 0.8, 1]) {
+      const mean = radialMeanC(f.temps, f.width, f.height, arc, part);
+      assert.ok(Math.abs(mean - 60 * part) < 1, `radius ${part}: ${mean}`);
+    }
+    // at the centre it is the pixel there, as a point thermometer reads
+    assert.equal(radialMeanC(f.temps, f.width, f.height, arc, 0), f.temps[200 * 300 + 150]);
+    // and at a ring's radius it is that ring's mean, the number T(t) plots for the ring
+    const three = makeShapedLine(withArc(withRings(arc, 3)));
+    assert.equal(
+      radialMeanC(f.temps, f.width, f.height, arcOf(three)!, 2 / 3),
+      lineMeanC(f.temps, f.width, f.height, three, 1),
+    );
   });
 
   test('a pixel without a reading is left out of a mean, and a line with none has no mean', () => {

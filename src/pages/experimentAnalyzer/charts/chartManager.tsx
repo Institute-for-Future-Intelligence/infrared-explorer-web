@@ -155,7 +155,7 @@ const ChartManager = ({
       frameLabel={frameLabel}
     />
   ) : null;
-  // T(ρ): the same chart again, over the protractors' rings — each ring's mean against its radius.
+  // T(ρ): the same chart again, over the protractors — each one's mean round its centre against the radius.
   const radialChart = wantsRadial ? (
     <ProfilePlot
       key="radial"

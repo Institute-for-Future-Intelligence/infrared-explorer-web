@@ -179,7 +179,7 @@ export const flowSubmenuItems = (
 /**
  * A thermoprotractor's own submenu: how many concentric arcs it reads — its own and the ones inside it,
  * evenly spaced toward its centre (the app's long-press menu has the same row). T(θ) draws a curve for
- * each, and T(ρ) each one's mean against its radius.
+ * each, and T(ρ) marks each on its curve.
  */
 export const arcSubmenuItems = (arc: ArcShape, onPick: (rings: number) => void): NonNullable<MenuProps['items']> => [
   radioSubmenuItem<number>({

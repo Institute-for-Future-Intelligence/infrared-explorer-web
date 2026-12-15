@@ -12,7 +12,9 @@ run `npm run sync:lab-core` here. A change made here is lost on the next sync.
 
 Files copied:
 
-- `probeShapes.ts`
+- `probeShapes.ts` (copied by hand again on 2026-12-15, as the app has it at its commit `703480e`:
+  T(ρ)'s spokes — `arcSpokes`, `arcRadialMeans`, `arcRadialProfile` — which the app reads the
+  chart from; the website's own T(ρ) is `utils/lineProfile.ts` `radialMeanC`)
 - `regionSample.ts`
 - `colorTemp.ts`
 - `pictureRotation.ts`

@@ -333,8 +333,8 @@ const arcStats = (frame: DecodedFrame | null, arc: ArcShape, unit: TemperatureUn
  *
  * The pointer on the protractor's charts is shown on it: on T(θ) at an angle from end A (`probeAngle`,
  * degrees) — a dot there on every ring, as T(r)'s hover puts one on a thermoruler, and none where the arc
- * does not reach that far; on T(ρ) at a ring's radius (`probeRadius`, a part of the arc's own) — the ring
- * it has at that radius wears the hover accent.
+ * does not reach that far; on T(ρ) at a radius (`probeRadius`, a part of the arc's own) — the arc at that
+ * radius, which is what the chart's reading there is the mean along, and at radius 0 a dot on the centre.
  */
 export const ArcMarker = ({
   arc,
@@ -452,21 +452,15 @@ export const ArcMarker = ({
     30,
     9 / (Math.hypot(rx * Math.sin(arc.start * RAD), ry * Math.cos(arc.start * RAD)) || 1) / RAD,
   );
-  // The ring T(ρ)'s pointer is at: the one of this protractor's at that radius, when it has several (the
-  // chart plots no other).
-  let probeRing: number | null = null;
-  for (let ring = 0; probeRadius != null && ringCount > 1 && ring < ringCount; ring++) {
-    if (Math.abs(arcRingScale(arc, ring) - probeRadius) < 1e-5) probeRing = ring;
-  }
-  // The hover accent is on the ring that is hovered, or that T(ρ)'s pointer is at: the band's edge for the
-  // arc itself (and for the marker as a whole), an inner ring's own line for that ring.
-  const accentRing = probeRing ?? (hovered ? hoveredRing : null);
+  // The hover accent is on the ring that is hovered: the band's edge for the arc itself (and for the marker
+  // as a whole), an inner ring's own line for that ring.
+  const accentRing = hovered ? hoveredRing : null;
   const innerHovered = accentRing != null && accentRing > 0 ? accentRing : null;
   const edge = selected ? SELECTED : (hovered && innerHovered == null) || accentRing === 0 ? HOVERED : '#fff';
   // T(θ)'s pointer: the point at that angle from end A on each ring, while the arc reaches it.
   const probes: [number, number][] = [];
   // …and T(ρ)'s at radius 0: the centre, whose reading the chart has there.
-  if (probeRadius != null && ringCount > 1 && Math.abs(probeRadius) < 1e-5) probes.push([cx, cy]);
+  if (probeRadius != null && Math.abs(probeRadius) < 1e-5) probes.push([cx, cy]);
   if (probeAngle != null && probeAngle <= arc.sweep + 1e-6) {
     const a = (arc.start + probeAngle) * RAD;
     for (let ring = 0; ring < ringCount; ring++) {
@@ -505,6 +499,17 @@ export const ArcMarker = ({
   const needle =
     probeAngle != null && probeAngle <= arc.sweep + 1e-6
       ? segment([cx, cy], at(arc.start + probeAngle, HALF_WIDTH))
+      : null;
+  // T(ρ)'s pointer anywhere else: the arc at that radius, over the angle the protractor spans — the chart's
+  // reading there is the mean along it (the chart plots every protractor, with rings or without).
+  const sweepArc =
+    probeRadius != null && probeRadius >= 1e-5 && probeRadius <= 1 + 1e-6
+      ? `${polyline(
+          Array.from({ length: steps + 1 }, (_, i): [number, number] => {
+            const a = (arc.start + (arc.sweep * i) / steps) * RAD;
+            return [cx + rx * probeRadius * Math.cos(a), cy - ry * probeRadius * Math.sin(a)];
+          }),
+        )}${full ? ' Z' : ''}`
       : null;
   // A ring says it is under the pointer only where there are several to tell apart.
   const ringHover = (ring: number) =>
@@ -699,6 +704,13 @@ export const ArcMarker = ({
         <g style={{ pointerEvents: 'none' }}>
           <path d={needle} fill="none" stroke="rgba(0,0,0,0.6)" strokeWidth={3.2} strokeLinecap="round" />
           <path d={needle} fill="none" stroke={color} strokeWidth={1.6} strokeLinecap="round" />
+        </g>
+      )}
+      {/* T(ρ)'s hover: the arc at that radius (at radius 0 it is the dot on the centre, below). */}
+      {sweepArc && (
+        <g style={{ pointerEvents: 'none' }}>
+          <path d={sweepArc} fill="none" stroke="rgba(0,0,0,0.6)" strokeWidth={3.6} strokeLinecap="round" />
+          <path d={sweepArc} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />
         </g>
       )}
       {probes.map(([x, y], i) => (

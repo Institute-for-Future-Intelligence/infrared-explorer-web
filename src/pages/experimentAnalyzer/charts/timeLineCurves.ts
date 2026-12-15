@@ -1,10 +1,9 @@
 import { ProfileLine } from '../../../types';
 import { arcOf, lineColor, lineLabel, lineMeanCount, RING_DASH, ringLabel } from '../../../utils/lineProfile';
-import { arcRings } from '../../../measure/core/probeShapes';
 
 // One curve a line sensor gives T(t) (LineChartSettings.rulers / .protractors): the mean along a thermoruler,
-// or along one ring of a thermoprotractor, frame by frame (utils/lineProfile lineMeanC — the number T(ρ) sets
-// against the ring's radius). Named and coloured as on T(r) / T(θ): the line's name ("R1"), a ring's with its
+// or along one ring of a thermoprotractor, frame by frame (utils/lineProfile lineMeanC — the number T(ρ)'s
+// curve has at the ring's radius). Named and coloured as on T(r) / T(θ): the line's name ("R1"), a ring's with its
 // radius ("P1 67%"), the line's colour on every ring and a dash of its own on each inner one. Also an entry
 // of the key above the grid (keyLineCurves), which names those charts' curves as well.
 export interface LineCurve {
@@ -57,8 +56,8 @@ export const timeLineCurves = (
  * charts showing there draw, once, in the lines' order (user, 2026-12-08: T(r) / T(θ) / T(ρ) in that row
  * too, not a legend inside each plot). `rulers`: a chart plots the thermorulers (T(r), or T(t) with them
  * ticked). `rings`: one plots a thermoprotractor's rings each as a curve (T(θ), or T(t) with them ticked) —
- * an entry a ring, in its dash. `radial`: T(ρ) is showing, which draws one curve for a protractor with
- * several rings — an entry for the protractor, unless its rings are named already (they carry its colour).
+ * an entry a ring, in its dash. `radial`: T(ρ) is showing, which draws one curve for a protractor — an
+ * entry for the protractor, unless its rings are named already (they carry its colour).
  */
 export const keyLineCurves = (
   allLines: readonly ProfileLine[],
@@ -67,7 +66,7 @@ export const keyLineCurves = (
   allLines.flatMap((line, index) => {
     const arc = arcOf(line);
     if (arc ? show.rings : show.rulers) return curvesOf(line, index);
-    if (arc && show.radial && arcRings(arc) > 1)
+    if (arc && show.radial)
       return [
         {
           line,

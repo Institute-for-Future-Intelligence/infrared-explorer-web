@@ -467,9 +467,9 @@ interface CommonStoreState {
   hoveredProfilePos: number | null;
   setHoveredProfilePos: (pos: number | null) => void;
   // The same for the thermoprotractors' two charts. T(θ): the angle hovered, in degrees from end A — a dot
-  // at that angle on every ring of every protractor whose arc reaches it. T(ρ): the ring radius hovered,
-  // as a part of the protractor's own (1 = the arc itself) — the ring at that radius wears the hover
-  // accent. null = not over that chart.
+  // at that angle on every ring of every protractor whose arc reaches it. T(ρ): the radius hovered,
+  // as a part of the protractor's own (0 = its centre, 1 = the arc itself) — the arc at that radius is
+  // drawn on every protractor. null = not over that chart.
   hoveredArcAngle: number | null;
   setHoveredArcAngle: (deg: number | null) => void;
   hoveredArcRadius: number | null;

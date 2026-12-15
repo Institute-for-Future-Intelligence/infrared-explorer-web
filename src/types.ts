@@ -1139,8 +1139,11 @@ export enum ExperimentGraphOption {
   // frame's visible-light picture under it, the dot filled with that colour. A Charts-panel chip; it needs
   // a capture that kept its visible-light pictures (vis_N.jpg). The app's 'color'.
   colorTemp = 13,
-  // T(ρ): each ring of a thermoprotractor that has more than one (ArcShape.rings) — the ring's mean
-  // temperature against its radius, from the centre out to the arc. A Charts-panel chip. The app's 'rho'.
+  // T(ρ): a thermoprotractor's mean temperature round its centre against the radius, from the centre out
+  // to the arc — a curve for any protractor, sampled from the whole frame, with a dot where each inner ring
+  // it has (ArcShape.rings) stands. A Charts-panel chip. The app's 'rho', the same curve read along
+  // spokes from the centre (probeShapes.arcSpokes). Until 2026-12-15 both drew the rings' means alone,
+  // for a protractor with more than one.
   radialProfile = 14,
   // Hue against temperature: the colour chart's dots (colorTemp, 13) set against the HUE of the surface
   // under each thermometer, laid out by wavelength, instead of its lightness. A chart of its own, so the

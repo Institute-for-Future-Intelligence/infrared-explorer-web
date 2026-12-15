@@ -168,9 +168,10 @@ export const straightRulers = <T extends Shaped>(list: readonly T[]): T[] =>
 /**
  * The line probes a chart draws: T(r) is thermorulers, straight and folded
  * (each against the position along itself); T(θ) and T(ρ) are
- * thermoprotractors — T(ρ) the ones with rings (each ring's mean against its
- * radius); and T(x) / T(y) project all of those onto their axis. A heat flow
- * arrow's lattice is not a profile, so it is on none of them.
+ * thermoprotractors — T(θ) along the arc, T(ρ) out from the centre
+ * (arcRadialProfile), rings or none; and T(x) / T(y) project all of those onto
+ * their axis. A heat flow arrow's lattice is not a profile, so it is on none
+ * of them.
  */
 export function chartRulers<T extends Shaped>(
   /** The app's ChartType ('r', 'a', 'rho', 'x', 'y'; any other draws no line probe). */
@@ -181,9 +182,8 @@ export function chartRulers<T extends Shaped>(
     case 'r':
       return list.filter(p => rulerKind(p) === 'ruler' || rulerKind(p) === 'path');
     case 'a':
-      return list.filter(p => rulerKind(p) === 'arc');
     case 'rho':
-      return list.filter(p => rulerKind(p) === 'arc' && arcRings(p.arc as ArcShape) > 1);
+      return list.filter(p => rulerKind(p) === 'arc');
     case 'x':
     case 'y':
       return list.filter(p => rulerKind(p) !== 'flow');
@@ -539,9 +539,11 @@ export function withRings(arc: ArcShape, rings: number): ArcShape {
 
 /**
  * Each ring's mean temperature against its radius, from the centre outward —
- * what T(ρ) plots: `values` are the protractor's readings in shapePoints
- * order, `radius` is the ring's as a part of the protractor's own (arcRingScale).
- * A ring none of whose points has a reading is left out.
+ * what T(ρ) plotted until 2026-12-15, and still does where nothing has read
+ * the picture between the rings (arcRadialProfile; a recording's traces):
+ * `values` are the protractor's readings in shapePoints order, `radius` is the
+ * ring's as a part of the protractor's own (arcRingScale). A ring none of
+ * whose points has a reading is left out.
  */
 export function arcRingMeans(
   arc: {rings?: number; radii?: number[]},
@@ -563,6 +565,144 @@ export function arcRingMeans(
     }
   }
   return out;
+}
+
+/* ---- T(ρ): the mean round a protractor's centre, radius by radius ---- */
+
+/**
+ * T(ρ) reads a protractor at this many steps of its radius: the centre (0),
+ * the arc itself (1) and the radii evenly between — whether it has rings or
+ * not, and wherever they are.
+ */
+export const RADIAL_STEPS = 30;
+
+/** A point of T(ρ): the mean temperature round the centre at `radius`, a part of the protractor's own. */
+export interface RadialPoint {
+  radius: number;
+  mean: number;
+}
+
+/** A spoke about every this many degrees of the sweep, unless the reader asks for fewer. */
+const SPOKE_DEG = 10;
+
+/**
+ * How many spokes T(ρ) reads a protractor along (arcSpokes): one about every
+ * `everyDeg` degrees — ten, which is 36 round a full ring — and both ends of
+ * an open arc, so one more than its steps; a full ring's last would be its
+ * first again. A reader that pays for every reading (the live camera) asks
+ * for them further apart.
+ */
+export function arcSpokeCount(arc: {sweep: number}, everyDeg: number = SPOKE_DEG): number {
+  const step = Math.max(1, everyDeg);
+  const steps = Math.max(1, Math.min(Math.round(360 / step), Math.round(arc.sweep / step)));
+  return arc.sweep >= 360 ? steps : steps + 1;
+}
+
+/** A straight run of `points` readings, as a line sampler takes one: reading i is i/points of the way from end 1 to end 2. */
+export interface SpokeLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  points: number;
+}
+
+/**
+ * The spokes T(ρ) reads a protractor along: `count` straight lines from its
+ * centre, spread evenly over its sweep, each with RADIAL_STEPS + 1 readings —
+ * reading i at i/RADIAL_STEPS of the radius, the same on every spoke, so the
+ * mean of the readings i is the mean round the centre at that radius
+ * (arcRadialMeans). They are plain lines so that anything that reads a
+ * thermoruler reads them: the camera's line sampler, shapePoints. Such a
+ * sampler stops one step short of a line's far end, so each spoke runs one
+ * step past the arc and its last reading is on it.
+ *
+ * `count` is the protractor's own (arcSpokeCount) unless the caller holds it
+ * fixed — the live camera does through a drag, as it does a ruler's points.
+ */
+export function arcSpokes(arc: ArcShape, count: number = arcSpokeCount(arc)): SpokeLine[] {
+  const n = Math.max(1, Math.floor(count));
+  const points = RADIAL_STEPS + 1;
+  const reach = points / RADIAL_STEPS;
+  const out: SpokeLine[] = [];
+  for (let j = 0; j < n; j++) {
+    const deg =
+      arc.sweep >= 360
+        ? arc.start + (360 * j) / n
+        : n > 1
+        ? arc.start + (arc.sweep * j) / (n - 1)
+        : arc.start + arc.sweep / 2;
+    out.push({
+      x1: arc.cx,
+      y1: arc.cy,
+      x2: arc.cx + arc.rx * reach * Math.cos(deg * DEG),
+      y2: arc.cy - arc.ry * reach * Math.sin(deg * DEG),
+      points,
+    });
+  }
+  return out;
+}
+
+/**
+ * T(ρ) from the spokes' readings (arcSpokes order; each spoke's from the
+ * centre outward): at each step of the radius, the mean of every spoke's
+ * reading there — the centre's is the one pixel all of them start on. A radius
+ * none of whose readings is a number is left out.
+ */
+export function arcRadialMeans(spokes: readonly (readonly number[])[]): RadialPoint[] {
+  const out: RadialPoint[] = [];
+  for (let i = 0; i <= RADIAL_STEPS; i++) {
+    let sum = 0;
+    let n = 0;
+    for (const spoke of spokes) {
+      const v = spoke[i];
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        sum += v;
+        n++;
+      }
+    }
+    if (n > 0) {
+      out.push({radius: i / RADIAL_STEPS, mean: sum / n});
+    }
+  }
+  return out;
+}
+
+/**
+ * T(ρ) of a protractor on a picture that can be read anywhere: `read` gives
+ * the temperature at a fraction of the picture (a decoded frame's). A point
+ * off the picture has no reading.
+ */
+export function arcRadialProfile(
+  arc: ArcShape,
+  read: (fx: number, fy: number) => number,
+): RadialPoint[] {
+  return arcRadialMeans(
+    arcSpokes(arc).map(line =>
+      shapePoints(line, line.points).map(p =>
+        p.fx < 0 || p.fx > 1 || p.fy < 0 || p.fy > 1 ? NaN : read(p.fx, p.fy),
+      ),
+    ),
+  );
+}
+
+/**
+ * T(ρ) at any radius: between the two readings it lies between (the nearest
+ * one's beyond either end); NaN when there is none.
+ */
+export function radialMeanAt(profile: readonly RadialPoint[], radius: number): number {
+  let below: RadialPoint | null = null;
+  for (const p of profile) {
+    if (p.radius > radius) {
+      if (!below) {
+        return p.mean;
+      }
+      const t = (radius - below.radius) / (p.radius - below.radius);
+      return below.mean + (p.mean - below.mean) * t;
+    }
+    below = p;
+  }
+  return below ? below.mean : NaN;
 }
 
 /**

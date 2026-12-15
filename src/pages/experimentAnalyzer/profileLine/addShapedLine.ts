@@ -90,7 +90,7 @@ export const setFlowOption = (
  * Give a thermoprotractor another number of rings — concentric arcs inside its own, evenly spaced toward
  * its centre (each can then be dragged by its own handle), each read over the same angle (the app's
  * withRings). T(θ) then has a curve for each, and
- * T(ρ) a point.
+ * T(ρ) a dot on its curve.
  */
 export const setArcRings = (expId: string, lineId: string, rings: number) => {
   const store = useCommonStore.getState();

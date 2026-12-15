@@ -10,7 +10,6 @@ import {
   PathShape,
   RulerGeometry,
   arcPoint,
-  arcRing,
   arcRingScale,
   arcRings,
   flowPoints,
@@ -332,7 +331,8 @@ export const sampleLineProfile = (
 };
 
 // ---- A line as one number a frame: its mean ------------------------------------------------------------
-// What T(ρ) plots against a ring's radius, and T(t) against time (LineChartSettings.lines).
+// What T(t) plots against time (LineChartSettings.lines) — and, taken round a thermoprotractor at every
+// radius from its centre out to its arc, what T(ρ) plots against the radius (radialMeanC).
 
 // How many readings a mean is taken over: about one per frame pixel of a half circle that fills the frame.
 export const MEAN_SAMPLES = 120;
@@ -350,9 +350,34 @@ export const profileMeanC = (samples: readonly ProfileSample[]): number => {
   return n ? sum / n : NaN;
 };
 
+/**
+ * The mean temperature round a thermoprotractor at one radius (°C): along the arc about its centre whose
+ * radius is `radius` of its own (1 = the arc it draws; 0 = the centre, where the arc is the one pixel
+ * there), over the angle it spans. T(ρ) is this against the radius — a curve for any protractor, with
+ * rings or without (user, 2026-12-15) — and a ring's mean is this at the ring's radius.
+ */
+export const radialMeanC = (
+  temps: Float32Array,
+  width: number,
+  height: number,
+  arc: ArcShape,
+  radius: number,
+): number => {
+  const k = Math.max(0, radius);
+  return profileMeanC(
+    sampleArcProfile(
+      temps,
+      width,
+      height,
+      { cx: arc.cx, cy: arc.cy, rx: arc.rx * k, ry: arc.ry * k, start: arc.start, sweep: arc.sweep },
+      k > 0 ? MEAN_SAMPLES : 1,
+    ),
+  );
+};
+
 /** The mean temperature along one ring of a thermoprotractor (°C; ring 0 is its own arc). */
 export const ringMeanC = (temps: Float32Array, width: number, height: number, arc: ArcShape, ring: number): number =>
-  profileMeanC(sampleArcProfile(temps, width, height, arcRing(arc, ring), MEAN_SAMPLES));
+  radialMeanC(temps, width, height, arc, arcRingScale(arc, ring));
 
 /**
  * How many means a line has in a frame: one for a thermoruler (along it, every segment of a folded one),
