@@ -2818,7 +2818,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const lockBlocked: string | null = lockInForce
     ? null
     : !hasThermal(shownFrame)
-      ? 'This photo has no temperature data, so its colours cannot be painted over a locked scale.'
+      ? 'This photo has no temperature data, so its colors cannot be painted over a locked scale.'
       : !(palettePick ?? recordedPalette)
         ? // (A lock kept from when the palette was known has no view to be opened on: the padlock opens it here.)
           scaleLock
@@ -2826,19 +2826,19 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
           : `The palette this ${isPhotoSet ? 'photo' : 'recording'} was made in is not known, so it cannot be painted over a locked scale.`
         : viewMode === 'visible'
           ? scaleLock
-            ? 'The locked scale colours the Infrared and Blended views. Switch to one of them to change or unlock it.'
-            : 'Switch to Infrared or Blended to lock the colour scale.'
+            ? 'The locked scale colors the Infrared and Blended views. Switch to one of them to change or unlock it.'
+            : 'Switch to Infrared or Blended to lock the color scale.'
           : viewMode === 'blended' && (isPhotoSet ? !!scaleLock : mixFrames === true)
-            ? `This ${isPhotoSet ? 'photo' : 'recording'} shows the camera’s own Blended picture, whose colours cannot be painted again. Switch to Infrared to ${scaleLock ? 'change or unlock the scale' : 'lock the colour scale'}.`
+            ? `This ${isPhotoSet ? 'photo' : 'recording'} shows the camera’s own Blended picture, whose colors cannot be painted again. Switch to Infrared to ${scaleLock ? 'change or unlock the scale' : 'lock the color scale'}.`
             : null;
   // Why the Palette key cannot act on the view on screen (null: it can). The key is greyed then and says
   // this under the pointer; a click on the scale bar's ramp says it too.
   const paletteBlocked: string | null = !hasThermal(shownFrame)
     ? 'This photo has no temperature data, so it cannot be painted in another palette.'
     : viewMode === 'visible'
-      ? 'The palette colours the Infrared and Blended views. Switch to one of them to change it.'
+      ? 'The palette colors the Infrared and Blended views. Switch to one of them to change it.'
       : viewMode === 'blended' && (isPhotoSet ? !!pickNow && !pickInForce : mixFrames === true)
-        ? `This ${isPhotoSet ? 'photo' : 'recording'} shows the camera’s own Blended picture, whose colours cannot be painted again. Switch to Infrared to change the palette.`
+        ? `This ${isPhotoSet ? 'photo' : 'recording'} shows the camera’s own Blended picture, whose colors cannot be painted again. Switch to Infrared to change the palette.`
         : null;
   const openPalette = () => {
     if (paletteBlocked) {

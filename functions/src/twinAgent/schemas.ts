@@ -50,9 +50,9 @@ const OBJECT = {
 const CAMERA = {
   type: 'object',
   description:
-    'Where the recording’s camera stood and how it was turned, in the program’s own coordinates (metres, y up). pitchDeg 0 looks level, −90 straight down; yawDeg 0 looks along −z, positive turns to the left (towards −x); rollDeg turns the picture, usually 0. The lens is the FLIR ONE’s: 55° of vertical field of view, the picture three quarters as wide as it is tall.',
+    'Where the recording’s camera stood and how it was turned, in the program’s own coordinates (meters, y up). pitchDeg 0 looks level, −90 straight down; yawDeg 0 looks along −z, positive turns to the left (toward −x); rollDeg turns the picture, usually 0. The lens is the FLIR ONE’s: 55° of vertical field of view, the picture three quarters as wide as it is tall.',
   properties: {
-    position: { type: 'array', items: { type: 'number' }, description: '[x, y, z], metres.' },
+    position: { type: 'array', items: { type: 'number' }, description: '[x, y, z], meters.' },
     yawDeg: { type: 'number' },
     pitchDeg: { type: 'number' },
     rollDeg: { type: 'number' },
@@ -64,7 +64,7 @@ export const TWIN_SCHEMAS: ToolSchema[] = [
   {
     name: 'build_scene',
     description:
-      'Run a three.js scene program in the twin viewer and score it against a thermal frame, seen through the camera you give. The program is the body of function (THREE, scene, api) — the same api as the twin builder: api.part(name, kind, description) returns a part with .box(w, h, d, x, y, z, kind?, colour?) and .cylinder(r, h, x, y, z, kind?, colour?) (y is the centre), api.material(kind, colour), and raw THREE is allowed. Units are metres, y up, the ground (or the bench top) at y = 0; the camera is given in these same coordinates. Returns what was built (the parts, their sizes and centres), the alignment report — every object the frame shows against the parts over it: IoU, centre offset in pixels, size ratio, and a verdict — and two pictures: the overlay (the frame’s objects red, the model blue, agreement purple) and the model as rendered. At most 3 builds in one session.',
+      'Run a three.js scene program in the twin viewer and score it against a thermal frame, seen through the camera you give. The program is the body of function (THREE, scene, api) — the same api as the twin builder: api.part(name, kind, description) returns a part with .box(w, h, d, x, y, z, kind?, color?) and .cylinder(r, h, x, y, z, kind?, color?) (y is the center), api.material(kind, color), and raw THREE is allowed. Units are meters, y up, the ground (or the bench top) at y = 0; the camera is given in these same coordinates. Returns what was built (the parts, their sizes and centers), the alignment report — every object the frame shows against the parts over it: IoU, center offset in pixels, size ratio, and a verdict — and two pictures: the overlay (the frame’s objects red, the model blue, agreement purple) and the model as rendered. At most 3 builds in one session.',
     parameters: {
       type: 'object',
       properties: {

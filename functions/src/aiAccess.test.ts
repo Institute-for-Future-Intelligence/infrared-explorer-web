@@ -393,7 +393,7 @@ describe('AI_SAFETY_RULE', () => {
   it('reads, word for word', () => {
     assert.equal(
       AI_SAFETY_RULE,
-      'Do not make medical, body-temperature, health or veterinary judgements. When people or animals appear, describe only heat-transfer physics — surface temperatures, emissivity, ambient conditions — never their health or condition.',
+      'Do not make medical, body-temperature, health or veterinary judgments. When people or animals appear, describe only heat-transfer physics — surface temperatures, emissivity, ambient conditions — never their health or condition.',
     );
   });
 });

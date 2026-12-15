@@ -254,7 +254,7 @@ describe('alignmentReport', () => {
 // ---- overlayRgba ---------------------------------------------------------------------------------------
 
 describe('overlayRgba', () => {
-  it('paints agreement purple, the frame alone red, the model alone blue, the bench grey', () => {
+  it('paints agreement purple, the frame alone red, the model alone blue, the bench gray', () => {
     const s = segmentThermal(frame(DISCS));
     const m = model([
       [58.5, 46.8, 25],

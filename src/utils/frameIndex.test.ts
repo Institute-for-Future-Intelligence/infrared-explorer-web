@@ -67,7 +67,7 @@ describe('parseFrameIndexBytes', () => {
 describe('frameScaleOf', () => {
   const index = parseFrameIndex(file);
 
-  it('is the range the camera coloured a recording frame over (1-based)', () => {
+  it('is the range the camera colored a recording frame over (1-based)', () => {
     assert.deepEqual(frameScaleOf(index, 1), { min: 20.5, max: 31.2 });
     assert.deepEqual(frameScaleOf(index, 2), { min: 20.4, max: 31.3 });
   });

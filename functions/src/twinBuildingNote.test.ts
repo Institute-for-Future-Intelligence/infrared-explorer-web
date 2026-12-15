@@ -143,7 +143,7 @@ describe('buildTwinBuildingPrompt (§28)', () => {
     });
     assert.match(
       user,
-      /The owner selected in the viewer, before writing the note: the box of part mainBlock \(8 × 3 × 0\.3 m, centred at \(0, 1\.5, 4\) m\), its front \(\+z\) face; the round mesh of part porch \(1 × 2 × 1 m, centred at \(2, 1, 3\) m\); the part chimney as a whole\. The note is about those unless it plainly says otherwise/,
+      /The owner selected in the viewer, before writing the note: the box of part mainBlock \(8 × 3 × 0\.3 m, centered at \(0, 1\.5, 4\) m\), its front \(\+z\) face; the round mesh of part porch \(1 × 2 × 1 m, centered at \(2, 1, 3\) m\); the part chimney as a whole\. The note is about those unless it plainly says otherwise/,
     );
     assert.match(user, /find each in the program by its part, size and position/);
     assert.match(user, /attached 2 pictures — after the photos above/);
@@ -153,7 +153,7 @@ describe('buildTwinBuildingPrompt (§28)', () => {
     assert.ok(user.indexOf('Photo 2:') < user.indexOf('Then 2 more pictures'));
     assert.ok(user.indexOf('Then 2 more pictures') < user.indexOf('The model as it stands'));
   });
-  it('says "that" of one thing, without size or centre when the frame gave none', () => {
+  it('says "that" of one thing, without size or center when the frame gave none', () => {
     const { user } = buildTwinBuildingPrompt({
       photos,
       revision: {

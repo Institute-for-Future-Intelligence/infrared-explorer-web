@@ -114,7 +114,7 @@ describe('normaliseTemperatures', () => {
 });
 
 describe('cubicWeights', () => {
-  it('sums to one and gives the cell itself at its centre', () => {
+  it('sums to one and gives the cell itself at its center', () => {
     assert.deepEqual(cubicWeights(0), [0, 1, 0, 0]);
     for (const t of [0.1, 0.25, 0.5, 0.9]) {
       const w = cubicWeights(t);
@@ -162,7 +162,7 @@ describe('paintThermalRgba', () => {
     }
   });
 
-  it('paints a flat field one colour, and a range with no span the cold end', () => {
+  it('paints a flat field one color, and a range with no span the cold end', () => {
     const flat = new Float32Array(gridW * gridH).fill(25);
     const mid = paintThermalRgba(flat, gridW, gridH, 20, 30, indexRamp(100), 24, 32);
     for (let i = 0; i < 24 * 32; i++) assert.equal(mid[i * 4], 50);

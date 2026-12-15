@@ -509,7 +509,7 @@ const ScaleBar = ({ buffer, paletteName, paintedRange, lock, onPalette }: Props)
             type="button"
             data-html2canvas-ignore
             className={`scale-lock-button${locked ? ' locked' : ''}${lock.blocked ? ' dim' : ''}`}
-            aria-label={locked ? 'Unlock the colour scale' : 'Lock the colour scale'}
+            aria-label={locked ? 'Unlock the color scale' : 'Lock the color scale'}
             aria-pressed={locked}
             onPointerDown={keep}
             onMouseDown={keep}

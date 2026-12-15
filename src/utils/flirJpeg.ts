@@ -262,7 +262,7 @@ function decodeTiffGrey16(bytes: Uint8Array, width: number, height: number): Uin
   const h = one(0x101, 0);
   if (w !== width || h !== height) throw new Error('the TIFF is not the size the record states');
   if (one(0x102, 1) !== 16 || one(0x103, 1) !== 1 || one(0x115, 1) !== 1) {
-    throw new Error('not an uncompressed 16-bit greyscale TIFF');
+    throw new Error('not an uncompressed 16-bit grayscale TIFF');
   }
   const offsets = tiff.numbers(ifd.get(0x111));
   const counts = tiff.numbers(ifd.get(0x117));
@@ -298,7 +298,7 @@ function decodePngGrey(bytes: Uint8Array, width: number, height: number): Uint16
       }
       depth = bytes[body + 8];
       if (bytes[body + 9] !== 0 || bytes[body + 12] !== 0 || (depth !== 8 && depth !== 16)) {
-        throw new Error('not a plain 8- or 16-bit greyscale PNG');
+        throw new Error('not a plain 8- or 16-bit grayscale PNG');
       }
     } else if (ascii(bytes, at + 4, 'IDAT')) {
       idat.push(bytes.subarray(body, body + size));

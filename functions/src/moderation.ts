@@ -315,7 +315,7 @@ export function shouldAutoHide(input: AutoHideInputs): { hide: boolean; note: st
 export function reasonLabel(reason: ReportReason): string {
   switch (reason) {
     case 'privacy':
-      return 'Privacy — a person, a licence plate or inside a home';
+      return 'Privacy — a person, a license plate or inside a home';
     case 'inappropriate':
       return 'Inappropriate or offensive';
     case 'wrong_location':

@@ -262,7 +262,7 @@ const ProfileTooltip = ({
           ? `Angle: ${(label ?? 0).toFixed(1)}°`
           : kind === 'radial'
             ? label === 0
-              ? 'Centre'
+              ? 'Center'
               : `Radius: ${(label ?? 0).toFixed(2)} of the arc's`
             : `Position: ${(label ?? 0).toFixed(3)}`}
       </div>
@@ -674,7 +674,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
           {angle
             ? 'Add a thermoprotractor from the toolbar to plot temperature along its arc.'
             : radial
-              ? 'Add a thermoprotractor from the toolbar to plot temperature against the distance from its centre.'
+              ? 'Add a thermoprotractor from the toolbar to plot temperature against the distance from its center.'
               : 'Add a thermoruler from the toolbar to plot temperature along it.'}
         </ChartEmptyHint>
       )}
@@ -752,7 +752,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                   angle
                     ? 'Angle along thermoprotractor (A→B)'
                     : radial
-                      ? 'Radius in thermoprotractor (centre→arc)'
+                      ? 'Radius in thermoprotractor (center→arc)'
                       : 'Position along thermoruler (A→B)',
                   noLines ? undefined : frameLabel,
                   chrome.text,

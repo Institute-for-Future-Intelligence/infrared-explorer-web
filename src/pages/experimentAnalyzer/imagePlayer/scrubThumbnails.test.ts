@@ -36,7 +36,7 @@ describe('stopOfFrame', () => {
 });
 
 describe('nearestFreeStop', () => {
-  it('is the stop under the pointer, then its neighbours outwards, each once', () => {
+  it('is the stop under the pointer, then its neighbors outwards, each once', () => {
     const taken = new Set<number>();
     const order: number[] = [];
     for (;;) {

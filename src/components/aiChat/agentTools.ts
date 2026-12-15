@@ -781,7 +781,7 @@ export async function executeAgentTool(
         const x = Number(input.x);
         const y = Number(input.y);
         if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
-          return err('x and y must be in [0,1] (x left→right, y top→bottom; 0.5,0.5 is the centre).');
+          return err('x and y must be in [0,1] (x left→right, y top→bottom; 0.5,0.5 is the center).');
         }
         const areaType = typeof input.areaType === 'string' ? input.areaType.toLowerCase() : undefined;
         // (given on the upright picture; the player takes the stored frame's)

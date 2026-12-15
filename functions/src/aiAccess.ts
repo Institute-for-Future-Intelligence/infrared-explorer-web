@@ -34,7 +34,7 @@ const STAFF_EMAIL_SUFFIX = '@intofuture.org';
  * when a person or an animal is in the frame, or when the owner's notes ask for one.
  */
 export const AI_SAFETY_RULE =
-  'Do not make medical, body-temperature, health or veterinary judgements. When people or animals appear, describe only heat-transfer physics — surface temperatures, emissivity, ambient conditions — never their health or condition.';
+  'Do not make medical, body-temperature, health or veterinary judgments. When people or animals appear, describe only heat-transfer physics — surface temperatures, emissivity, ambient conditions — never their health or condition.';
 
 /** Staff only with a VERIFIED company address: an unverified email is a claim anyone can type. */
 export function aiTierOf(token: { email?: unknown; email_verified?: unknown }): AiTier {

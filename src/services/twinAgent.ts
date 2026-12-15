@@ -78,7 +78,7 @@ export function streamTwinAgentTurn(opts: {
       }
       return await data;
     } catch (e) {
-      if (controller.signal.aborted) throw new RecTurnError('Cancelled.', null, true);
+      if (controller.signal.aborted) throw new RecTurnError('Canceled.', null, true);
       const raw = (e as Error)?.message ?? '';
       throw new RecTurnError(raw || 'Something went wrong.', callableCode(e));
     }

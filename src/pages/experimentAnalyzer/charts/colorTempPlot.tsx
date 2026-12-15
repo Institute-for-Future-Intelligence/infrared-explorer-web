@@ -127,7 +127,7 @@ const DotTooltip = ({
       </div>
       <div>{`T: ${p.y.toFixed(1)}${unit}`}</div>
       <div>{`Lightness: ${p.lightness.toFixed(0)} / 100`}</div>
-      {axis === 'hue' && <div>{p.hue == null ? 'No hue (black, grey or white)' : `Hue: ${p.hue.toFixed(0)}°`}</div>}
+      {axis === 'hue' && <div>{p.hue == null ? 'No hue (black, gray or white)' : `Hue: ${p.hue.toFixed(0)}°`}</div>}
     </div>
   );
 };
@@ -271,7 +271,7 @@ const AxisRamp = ({
         height={(t) => (t < violet || t > red ? RAMP_HEIGHT / 2 : RAMP_HEIGHT)}
       />
       {frame(px(violet), px(red))}
-      {label((px(GREY_SLOT[0]) + px(GREY_SLOT[1])) / 2, 'middle', 'Grey')}
+      {label((px(GREY_SLOT[0]) + px(GREY_SLOT[1])) / 2, 'middle', 'Gray')}
       {roomy && label(px(violet), 'start', '← Shorter')}
       {label(px(0.5), 'middle', roomy ? 'Wavelength' : 'Wavelength →')}
       {roomy && label(px(red), 'end', 'Longer →')}
@@ -322,7 +322,7 @@ const ColorTempPlot = ({
   const byHue = axis === 'hue';
   const option = byHue ? ExperimentGraphOption.hueTemp : ExperimentGraphOption.colorTemp;
   // What a saved picture or table of it is called.
-  const fileStem = byHue ? 'hue-temperature' : 'colour-temperature';
+  const fileStem = byHue ? 'hue-temperature' : 'color-temperature';
   const overlay = useChartOverlay(expId, option);
   const { maximized, toggle: toggleMaximize } = useChartMaximize(option, overlay.active, alone);
   const close = useChartClose(expId, option);
@@ -386,9 +386,9 @@ const ColorTempPlot = ({
 
   const hint =
     state === 'none'
-      ? 'This recording kept no visible-light pictures to read colours from.'
+      ? 'This recording kept no visible-light pictures to read colors from.'
       : thermometersId.length === 0
-        ? 'Add thermometers on surfaces of different colours to compare them.'
+        ? 'Add thermometers on surfaces of different colors to compare them.'
         : state === 'missing'
           ? 'This frame has no visible-light picture.'
           : state === 'loading' && data.length === 0
@@ -405,7 +405,7 @@ const ColorTempPlot = ({
       : `r = ${fit.r.toFixed(2)} · ${acrossRamp > 0 ? '+' : ''}${acrossRamp.toFixed(1)}${unit} black → white`
     : byHue
       ? data.length > 0 && coloured < 3
-        ? 'Three coloured surfaces or more draw a line'
+        ? 'Three colored surfaces or more draw a line'
         : null
       : data.length > 0 && data.length < 3
         ? 'Three thermometers or more draw a line'

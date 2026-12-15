@@ -36,7 +36,7 @@ describe('frameColourTable', () => {
     }
   });
 
-  it('blends the bins no pixel fell in from their neighbours, and extends the ends', () => {
+  it('blends the bins no pixel fell in from their neighbors, and extends the ends', () => {
     // Eleven temperatures, 0, 2 … 20 °C, grey 10 × t: eleven filled bins (0, 25, 51 … 255), gaps between.
     const temps = new Float32Array(W * H);
     for (let i = 0; i < temps.length; i++) temps[i] = (i % 11) * 2;

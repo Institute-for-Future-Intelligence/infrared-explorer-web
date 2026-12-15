@@ -140,7 +140,7 @@ const TwinPanel = ({ experiment }: Props) => {
     legacy && storedRevisions
       ? `This replaces the twin and the ${storedRevisions === 1 ? 'revision' : `${storedRevisions} revisions`} made to it.`
       : null;
-  const noPhotos = 'This recording has no visible-light photos, so there is nothing to recognise.';
+  const noPhotos = 'This recording has no visible-light photos, so there is nothing to recognize.';
   const compose = (layout: 'card' | 'inline') => (
     <TwinBuildCompose
       expId={experiment.id}
@@ -249,7 +249,7 @@ const TwinPanel = ({ experiment }: Props) => {
           type="info"
           showIcon
           message="This recording cannot be built in 3D"
-          description="It has no visible-light photos — only recordings captured with the current app carry them (this one is a legacy recording, or a copy of one). The AI model needs the photo to recognise the apparatus; the thermal frames alone are not enough."
+          description="It has no visible-light photos — only recordings captured with the current app carry them (this one is a legacy recording, or a copy of one). The AI model needs the photo to recognize the apparatus; the thermal frames alone are not enough."
         />
       )}
       {!rawRecord && canGenerate && hasVisible !== false && (

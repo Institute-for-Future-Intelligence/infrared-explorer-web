@@ -31,7 +31,7 @@ export type ReportReason = 'privacy' | 'inappropriate' | 'wrong_location' | 'spa
 
 /** The reasons, in the order both clients list them. Labels match the staff e-mail's wording. */
 export const REPORT_REASONS: { value: ReportReason; label: string }[] = [
-  { value: 'privacy', label: 'Privacy — a person, a licence plate or inside a home' },
+  { value: 'privacy', label: 'Privacy — a person, a license plate or inside a home' },
   { value: 'inappropriate', label: 'Inappropriate or offensive' },
   { value: 'wrong_location', label: 'Wrong place on the map' },
   { value: 'spam', label: 'Spam or not a street view' },

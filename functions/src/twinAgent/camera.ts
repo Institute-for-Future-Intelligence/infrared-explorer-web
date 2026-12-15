@@ -56,7 +56,7 @@ export function readAgentCamera(raw: unknown): AgentCamera | { error: string } {
     p = [q.x, q.y, q.z];
   }
   if (!p || p.length !== 3 || !p.every(finite))
-    return { error: 'camera.position must be [x, y, z] in metres, in the same coordinates as the program.' };
+    return { error: 'camera.position must be [x, y, z] in meters, in the same coordinates as the program.' };
   if (p.some((v) => Math.abs(v as number) > AGENT_CAMERA_MAX_M))
     return { error: `camera.position must be within ${AGENT_CAMERA_MAX_M} m of the origin.` };
   const pitch = angle(o, 'pitch');

@@ -30,10 +30,10 @@ export const AnnotationColorRow = ({ value, onChange }: RowProps) => {
         </Tooltip>
       ))}
       <ColorPicker value={current} disabledAlpha onChange={(c) => onChange(storedAnnotationColor(c.toHexString()))}>
-        <Tooltip title="Any other colour" mouseEnterDelay={0.4}>
+        <Tooltip title="Any other color" mouseEnterDelay={0.4}>
           <button
             type="button"
-            aria-label="Any other colour"
+            aria-label="Any other color"
             className={`annotation-swatch annotation-swatch--custom${!inPalette ? ' annotation-swatch--active' : ''}`}
             style={!inPalette ? { background: current } : undefined}
           />

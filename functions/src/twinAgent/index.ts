@@ -394,7 +394,7 @@ export function twinAgentFunctions(deps: TwinAgentDeps) {
               emit({ t: 'twin', record: { ...record, analyzedAt: Date.now() } });
               return {
                 ok: true,
-                text: `The twin is saved: "${record.name}", ${(record.parts as unknown[]).length} parts, checked against frame ${read.frame}, colour scale ${range[0]}–${range[1]} °C over the whole recording. The user sees it now. Say in one or two sentences what was built and what was assumed, then stop.`,
+                text: `The twin is saved: "${record.name}", ${(record.parts as unknown[]).length} parts, checked against frame ${read.frame}, color scale ${range[0]}–${range[1]} °C over the whole recording. The user sees it now. Say in one or two sentences what was built and what was assumed, then stop.`,
                 images: [],
               };
             },

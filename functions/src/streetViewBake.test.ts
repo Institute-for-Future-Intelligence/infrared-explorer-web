@@ -160,7 +160,7 @@ describe('contentDurationSec / isFrameObject', () => {
   it('is the frame clock, not the padded file', () => {
     assert.equal(contentDurationSec(110), 22);
   });
-  it('recognises the upload contract and nothing else', () => {
+  it('recognizes the upload contract and nothing else', () => {
     for (const n of ['data_1.dat', 'data_110.png', 'mix_7.jpg', 'vis_7.jpg']) assert.equal(isFrameObject(n), true, n);
     for (const n of ['stream_ir.mp4', 'pano.jpg', 'data_1.jpg', 'meta.json']) assert.equal(isFrameObject(n), false, n);
   });

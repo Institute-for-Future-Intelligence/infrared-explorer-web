@@ -23,7 +23,7 @@ const lineColours = (expId: string) =>
 const t = (id: string, name?: string) =>
   ({ id, x: 0.5, y: 0.5, value: 0, unit: 'celsius', name }) as unknown as Thermometer;
 
-test('store: thermometers keep their labels and colours', () => {
+test('store: thermometers keep their labels and colors', () => {
   const s = useCommonStore.getState();
   s.setExperiment('e', { id: 'e', thermometersId: [], profileLines: [] } as unknown as Experiment);
   ['a', 'b', 'c', 'd'].forEach((id) => useCommonStore.getState().addThermometer('e', t(id)));
@@ -54,7 +54,7 @@ test('store: thermometers saved without either keep the ones of their place when
   assert.deepEqual(colours('f'), [0, 2, 3]);
 });
 
-test('store: lines keep their labels and colours', () => {
+test('store: lines keep their labels and colors', () => {
   const s = useCommonStore.getState();
   s.setExperiment('g', { id: 'g', thermometersId: [], profileLines: [] } as unknown as Experiment);
   for (let i = 0; i < 3; i++)

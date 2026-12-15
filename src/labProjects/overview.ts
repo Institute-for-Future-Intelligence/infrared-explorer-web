@@ -259,7 +259,7 @@ export async function takeOverview(
         });
         sheets.push(
           `${kind}: ${tiles.length} photos${pages.length > 1 ? ` on ${pages.length} sheets` : ''}, the number under each${
-            scale ? `, all on one colour scale (${scale.min} to ${scale.max} °C, shown on the sheet)` : ''
+            scale ? `, all on one color scale (${scale.min} to ${scale.max} °C, shown on the sheet)` : ''
           }`,
         );
       };
@@ -376,7 +376,7 @@ export async function takeOverview(
     });
     sheets.push(
       `${kind}: ${tiles.length} frames evenly across the take${pages.length > 1 ? ` on ${pages.length} sheets` : ''}, time under each${
-        scale ? `, all on one colour scale (${scale.min} to ${scale.max} °C, shown on the sheet)` : ''
+        scale ? `, all on one color scale (${scale.min} to ${scale.max} °C, shown on the sheet)` : ''
       }`,
     );
   };

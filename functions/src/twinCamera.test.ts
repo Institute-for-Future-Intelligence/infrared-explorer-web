@@ -157,7 +157,7 @@ describe('buildTwinLandmarkPrompt', () => {
   // A view with numbers found nowhere else in the prompt, so any that leaks in is caught.
   const view = { photo: 2, x: 13.7, y: 2.9, z: 41.3, targetX: 0.6, targetY: 5.2, targetZ: -3.4 };
   const ctx = {
-    subject: 'a two-storey house',
+    subject: 'a two-story house',
     subjectKind: 'building' as const,
     parts,
     code: "const m = api.part('mainBlock', 'wall', 'the house');\nm.box(8, 6, 10, 0, 0, 0);",
@@ -172,9 +172,9 @@ describe('buildTwinLandmarkPrompt', () => {
     assert.match(system, /PIXELS of the 1080×1440 visible photo/);
     assert.match(system, /DIFFERENT DEPTHS/);
     assert.match(system, /Prefer corners of boxes; never a point on a tree, a hedge/);
-    assert.match(system, /BOTTOM face is centred at \(x, y, z\)/);
+    assert.match(system, /BOTTOM face is centered at \(x, y, z\)/);
     assert.match(system, /api\.cylinder/);
-    assert.match(system, /raw THREE\.Mesh sits centred on its position, then rotated, inside its part's group/);
+    assert.match(system, /raw THREE\.Mesh sits centered on its position, then rotated, inside its part's group/);
     assert.match(system, /attached only to help you see edges; place every point on the visible photo/);
     assert.match(system, new RegExp(`At most ${TWIN_LANDMARK_MAX} landmarks`));
     assert.match(user, /Photo 2, 1080×1440 px \(the first picture\); its thermal render is the second picture/);

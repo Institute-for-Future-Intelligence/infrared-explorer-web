@@ -66,9 +66,9 @@ const good = {
   renderable: true,
   reason: '',
   confidence: 0.8,
-  subject: 'A two-storey office wing raised on columns over a glazed hall.',
+  subject: 'A two-story office wing raised on columns over a glazed hall.',
   subjectKind: 'building',
-  name: 'two-storey raised office wing',
+  name: 'two-story raised office wing',
   description: 'A long wing on columns with a glazed hall beneath.',
   parts: [
     { name: 'mainBlock', kind: 'wall', description: 'the raised office wing' },
@@ -150,7 +150,7 @@ describe('buildTwinBuildingPrompt', () => {
     assert.match(system, /never for a roof or a slab/);
     assert.match(system, /Everything STANDS ON something/);
     assert.match(system, /A roof covers the WHOLE footprint of the walls under it/);
-    assert.match(system, /Begin the program with a comment that counts the storeys/);
+    assert.match(system, /Begin the program with a comment that counts the stories/);
     assert.match(system, /does every part stand on something, does each roof cover its walls/);
     assert.match(system, /p\.add\(/);
     assert.match(system, /p\.group/);
@@ -724,7 +724,7 @@ describe('buildTwinSurfacePrompt', () => {
     assert.match(system, /larger clear side only/);
     assert.match(system, /1\/20 of the picture/);
     assert.match(system, /reflections in glass/);
-    assert.match(system, /NEVER read temperatures from its colours/);
+    assert.match(system, /NEVER read temperatures from its colors/);
     assert.match(system, /'camLeft'/);
     assert.match(system, /JSON/);
     assert.match(system, new RegExp(`At most ${TWIN_SURFACE_MAX_PER_PHOTO} surfaces`));
@@ -768,7 +768,7 @@ describe('buildTwinSurfacePrompt', () => {
     assert.match(user, /declares no named parts/);
     assert.match(user, /the thermal render is the picture/);
     assert.doesNotMatch(system, /NEVER read temperatures/);
-    assert.match(system, /false-colour render\)/);
+    assert.match(system, /false-color render\)/);
   });
 
   it('promises no second picture when the render is not attached, and names the picture as phase 1 did', () => {
@@ -1232,9 +1232,9 @@ describe('revision (§19)', () => {
       /Notes already applied, oldest first:\n1\. "The roof is flat\." — answered: "Made the roof flat\."/,
     );
     // Worded for whichever model revises — the owner may send the note to another one (§20).
-    assert.match(system, /has already been written — its program is in the message, perhaps by another modeller/);
+    assert.match(system, /has already been written — its program is in the message, perhaps by another modeler/);
     assert.doesNotMatch(user, /you wrote|you answered|Where you judged/);
-    assert.match(user, /Where each camera was judged to stand \(metres\):/);
+    assert.match(user, /Where each camera was judged to stand \(meters\):/);
     assert.match(user, /The owner's note on the model as it stands:\n"""\nThere are eight columns, not six\.\n"""/);
     assert.match(user, /Revise the model: fix what the note says, keep the rest/);
     assert.doesNotMatch(user, /Write the model\./);
@@ -1312,7 +1312,7 @@ describe('revision (§19)', () => {
     assert.equal(parseTwinBuildingCode('no json').changes, '');
   });
 
-  it('reads the owner’s note: normalised, refused when empty, not text or too long', () => {
+  it('reads the owner’s note: normalized, refused when empty, not text or too long', () => {
     assert.deepEqual(readRevisionNote('  The roof is flat.\r\n\r\n\r\n\r\nAnd the door is left.  \n'), {
       note: 'The roof is flat.\n\nAnd the door is left.',
     });

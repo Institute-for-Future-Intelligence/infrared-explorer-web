@@ -778,7 +778,7 @@
             account identifier if you are signed in or of your IP address if you are not; to rate-limit the contact form
             we store a one-way hash of your IP address with a message count, for two hours; to rate-limit class joins and
             AI requests we store counts under your account identifier (the AI counts expire about a day after your last
-            request). We do not store raw IP addresses in our database. These hashes are rate-limit keys, not anonymised
+            request). We do not store raw IP addresses in our database. These hashes are rate-limit keys, not anonymized
             data: an IP address is drawn from a small enough set of possibilities that we do not claim a hash of one
             cannot be reversed &mdash; what we do claim is that it is short-lived and is never attached to what you
             sent. Two details apply to every period named here and in section 5: the clock on a record restarts each
@@ -1189,7 +1189,7 @@
             users&rsquo; notification history and in their private viewing history;
           </li>
           <li>
-            if you cancelled an upload, or it was interrupted before it finished, the files it had already sent were never
+            if you canceled an upload, or it was interrupted before it finished, the files it had already sent were never
             linked to your account, so deletion cannot find them; they sit at an unguessable address, are shown nowhere on
             the Service, and we will remove them if you ask.
           </li>

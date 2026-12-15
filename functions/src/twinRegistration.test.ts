@@ -68,7 +68,7 @@ describe('primitives', () => {
     assert.ok(Math.abs(small.data[3] - 255) < 1e-6);
   });
 
-  it('finds edges only where the value changes, and normalises to unit variance', () => {
+  it('finds edges only where the value changes, and normalizes to unit variance', () => {
     const g: Gray = { data: new Float32Array(W * H).fill(10), width: W, height: H };
     for (let y = 0; y < H; y++) for (let x = 60; x < W; x++) g.data[y * W + x] = 50;
     const e = gradientMagnitude(g);

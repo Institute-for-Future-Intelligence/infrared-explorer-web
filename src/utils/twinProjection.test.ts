@@ -162,7 +162,7 @@ describe('projectPoint', () => {
     nearAll(projectPoint(c, [8, 1, -1]), [0.75, 0.5, 2]);
   });
 
-  it('follows a pitched camera: a level point straight ahead drops below the centre', () => {
+  it('follows a pitched camera: a level point straight ahead drops below the center', () => {
     const c = cam({ pitch: 30 * DEG });
     nearAll(projectPoint(c, [0, 1, -Math.sqrt(3)]), [0.5, 0.5, 2]); // on the axis, 2 m out
     nearAll(projectPoint(c, [0, 0, -2]), [0.5, 0.5 + 0.5 / Math.sqrt(3), Math.sqrt(3)]);

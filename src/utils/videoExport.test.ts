@@ -156,10 +156,10 @@ describe('videoOutcomeText', () => {
     assert.equal(videoOutcomeText({ kind: 'saved', total: 3 }, 3, 1), 'Saved 2 videos. 1 was already downloaded.');
   });
 
-  it('says what a cancelled export kept', () => {
-    assert.equal(videoOutcomeText({ kind: 'cancelled', total: 3 }, 1), 'Export cancelled. Saved 1 of 3.');
-    assert.equal(videoOutcomeText({ kind: 'cancelled', total: 3 }, 0), 'Export cancelled. Saved 0 of 3.');
-    assert.equal(videoOutcomeText({ kind: 'cancelled', total: 1 }, 0), 'Export cancelled.');
+  it('says what a canceled export kept', () => {
+    assert.equal(videoOutcomeText({ kind: 'cancelled', total: 3 }, 1), 'Export canceled. Saved 1 of 3.');
+    assert.equal(videoOutcomeText({ kind: 'cancelled', total: 3 }, 0), 'Export canceled. Saved 0 of 3.');
+    assert.equal(videoOutcomeText({ kind: 'cancelled', total: 1 }, 0), 'Export canceled.');
   });
 
   it('gives the reason one could not be made, and what was kept', () => {
@@ -227,7 +227,7 @@ describe('megabytesText', () => {
 });
 
 describe('videoCaptureScale', () => {
-  it('brings a small box up towards 1280, to twice its size at most', () => {
+  it('brings a small box up toward 1280, to twice its size at most', () => {
     assert.equal(videoCaptureScale(640, 480), 2);
     assert.equal(videoCaptureScale(400, 300), 2);
     assert.equal(videoCaptureScale(800, 600), 1.6);

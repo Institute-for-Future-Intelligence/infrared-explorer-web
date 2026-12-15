@@ -694,7 +694,7 @@ describe('labels', () => {
 // ---- scale --------------------------------------------------------------------------------------------
 
 describe('photoMatchedPalette', () => {
-  it('folds a display map into a 256-colour LUT, clamped, linear where the map is short', () => {
+  it('folds a display map into a 256-color LUT, clamped, linear where the map is short', () => {
     const base = ['#000000', '#404040', '#808080', '#c0c0c0', '#ffffff'];
     const map = new Float32Array(256);
     for (let i = 0; i < 256; i++) map[i] = i < 128 ? 0.15 : 0.8; // a two-step equalisation
@@ -1060,7 +1060,7 @@ describe('paletteKeyFor', () => {
     assert.equal(paletteKeyFor({}), 'iron');
   });
 
-  it('takes the palette of the photo the colours follow, as the player renders it (§31.6)', () => {
+  it('takes the palette of the photo the colors follow, as the player renders it (§31.6)', () => {
     const mixed = { photoPalettes: ['Iron', 'Lava', null] };
     assert.equal(paletteKeyFor(mixed, 2), 'lava');
     assert.equal(paletteKeyFor(mixed, 1), 'iron');

@@ -82,7 +82,7 @@ describe('estimateShift', () => {
     assert.ok(e.score < 0.25, `score=${e.score}`);
   });
 
-  it('searches around a given centre', () => {
+  it('searches around a given center', () => {
     const a = highPass(scene(), W, H);
     const b = highPass(shifted(scene(), 9, -7), W, H);
     const e = estimateShift(a, b, W, H, 2, 1, { dx: 10, dy: -8 });
@@ -177,7 +177,7 @@ describe('assessStability', () => {
     assert.ok(n.maxShiftPx >= 7.5 && n.maxShiftPx <= 8.6, `max=${n.maxShiftPx}`);
   });
 
-  it('measures drift from the reference, not between neighbours, so a slow creep adds up', () => {
+  it('measures drift from the reference, not between neighbors, so a slow creep adds up', () => {
     const s = scene();
     // 3 px per sample, monotonic: neighbours only ever differ by 3, but the ends sit 12 apart.
     const creep = [0, 3, 6, 9, 12].map((d, i) => ({ index: 1 + 5 * i, temps: shifted(s, d, 0) }));
@@ -257,7 +257,7 @@ describe('excuseStability', () => {
 describe('changedFrameRanges', () => {
   const sampled = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 30];
 
-  it('widens a run of changed samples to the frames between it and its matching neighbours', () => {
+  it('widens a run of changed samples to the frames between it and its matching neighbors', () => {
     assert.deepEqual(changedFrameRanges(sampled, [1, 4, 7, 10], 30), [{ from: 1, to: 12 }]);
     assert.deepEqual(changedFrameRanges(sampled, [13, 16], 30), [{ from: 11, to: 18 }]);
     assert.deepEqual(changedFrameRanges(sampled, [28, 30], 30), [{ from: 26, to: 30 }]);

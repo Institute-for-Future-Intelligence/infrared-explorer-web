@@ -190,7 +190,7 @@ export function videoOutcomeText(outcome: VideoExportOutcome, saved: number, bef
   }
   // (One video asked for and none made: there is no count to give.)
   const kept = outcome.total > 1 || saved > 0 ? ` Saved ${saved} of ${outcome.total}.` : '';
-  if (outcome.kind === 'cancelled') return `Export cancelled.${kept}`;
+  if (outcome.kind === 'cancelled') return `Export canceled.${kept}`;
   return `${outcome.error?.trim() || 'The video could not be made.'}${kept}`;
 }
 
@@ -205,7 +205,7 @@ export class VideoExportUnsupportedError extends Error {
 /** The export was cancelled (its AbortSignal). */
 export class VideoExportCancelledError extends Error {
   constructor() {
-    super('The export was cancelled.');
+    super('The export was canceled.');
     this.name = 'VideoExportCancelledError';
   }
 }

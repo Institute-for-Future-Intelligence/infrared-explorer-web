@@ -353,7 +353,7 @@ const SaveVideoDialog = ({ views, shown, title, frameCount, seconds, exportView,
                     </Typography.Text>
                   ) : gone ? (
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      Cancelled
+                      Canceled
                     </Typography.Text>
                   ) : (
                     // (With one video there is nothing to tell apart: the Cancel below is its own.)

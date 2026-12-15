@@ -490,7 +490,7 @@ const SimulationControls = ({
           unit={unit}
           minWidth={minScaleWidth}
           onChange={onRange}
-          tip="The colour scale is fixed: temperatures beyond its ends saturate at the palette's ends. Choosing a scenario resets it."
+          tip="The color scale is fixed: temperatures beyond its ends saturate at the palette's ends. Choosing a scenario resets it."
         />
       </div>
       <MaterialsTable

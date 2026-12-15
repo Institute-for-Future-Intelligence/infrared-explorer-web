@@ -339,7 +339,7 @@ export function streamTurn(opts: {
       return await data;
     } catch (e) {
       if (controller.signal.aborted) {
-        throw new TurnError('Cancelled.', null, true);
+        throw new TurnError('Canceled.', null, true);
       }
       const code = callableCode(e);
       const raw = (e as Error)?.message ?? '';

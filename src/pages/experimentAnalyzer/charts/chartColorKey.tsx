@@ -104,7 +104,7 @@ const ChartColorKey = ({ thermometersId, referenceId, curves = NO_CURVES, curves
   if (items.length === 0 && curves.length === 0) return null;
 
   return (
-    <div className="chart-color-key" role="list" aria-label="Sensor colour key">
+    <div className="chart-color-key" role="list" aria-label="Sensor color key">
       {items.map((it) => (
         <span
           key={it.id}

@@ -214,7 +214,7 @@ describe('totalMotion', () => {
     assert.equal(totalMotion([]), 0);
   });
 
-  it('does not refuse a walk around a centred, symmetric subject as a fixed camera', () => {
+  it('does not refuse a walk around a centered, symmetric subject as a fixed camera', () => {
     // Eight standpoints around the kettle, with a careful user's jitter: the thermal outline of the body
     // and the disc never moves, the room behind them turns.
     const walk = Array.from({ length: 8 }, (_, i) =>

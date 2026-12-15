@@ -40,7 +40,7 @@ describe('photoPlaces / isCaptureOrder', () => {
     assert.deepEqual(photoPlaces([0, 1, 2]), [0, 1, 2]);
   });
 
-  it('recognises capture order', () => {
+  it('recognizes capture order', () => {
     assert.equal(isCaptureOrder([0, 1, 2]), true);
     assert.equal(isCaptureOrder([]), true);
     assert.equal(isCaptureOrder([1, 0, 2]), false);

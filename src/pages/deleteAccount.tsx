@@ -60,7 +60,7 @@ const KEPT = [
   // the 12-month expiry. privacy.html §6 carries the same sentence.
   'reports other people filed about you or about your recordings — including the recording titles and class names written into them — are kept until they expire, 12 months after they were filed; reports about your street views are deleted with them',
   'your name, and the title and description of your recordings, may remain in other people’s notification history and in their private viewing history',
-  'files from an upload you cancelled, or that was interrupted before it finished — they were never linked to your account, so deletion cannot find them (ask us and we will remove them)',
+  'files from an upload you canceled, or that was interrupted before it finished — they were never linked to your account, so deletion cannot find them (ask us and we will remove them)',
   'anything already downloaded or saved to a device by you or anyone else',
 ];
 
@@ -94,7 +94,7 @@ const DeleteAccountPage = () => {
         } catch (e) {
           console.error('failed to delete account', e);
           if (isSignInCancelled(e)) {
-            message.info('Deletion cancelled — nothing was changed.');
+            message.info('Deletion canceled — nothing was changed.');
           } else {
             message.error(
               'The account could not be deleted. Please try again, or use the request form below and we will do it for you.',

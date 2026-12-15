@@ -509,7 +509,7 @@ const ToolBar = ({
             kind: 'thermometer',
             Img: ThermometerSVG,
             name: 'Thermometer',
-            hint: 'Click to add a thermometer at the centre, or drag it onto the image',
+            hint: 'Click to add a thermometer at the center, or drag it onto the image',
             add: onAddThermometer,
             draggable: true,
           },
@@ -728,7 +728,7 @@ const ToolBar = ({
                 : diffOn
                   ? diffTip
                   : scaleBarHidden
-                    ? 'The scale bar is not shown over a processed picture: its colours are no longer the scale’s'
+                    ? 'The scale bar is not shown over a processed picture: its colors are no longer the scale’s'
                     : 'Show or hide the temperature scale on the image'
             }
             active={scaleBarShown(graphsOptions)}

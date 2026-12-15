@@ -7,7 +7,7 @@ type S = SensorIdentity & { id?: string };
 const names = (list: S[]) => list.map((t) => t.name);
 const colours = (list: S[]) => list.map((t) => t.colorIndex);
 
-test('sensors without a label or a colour take the ones of their place', () => {
+test('sensors without a label or a color take the ones of their place', () => {
   const list = settleThermometers<S>([{}, { name: null }, { name: ' ', colorIndex: null }]);
   assert.deepEqual(names(list), ['T1', 'T2', 'T3']);
   assert.deepEqual(colours(list), [0, 1, 2]);
@@ -21,7 +21,7 @@ test('a list with nothing missing comes back as it is', () => {
   assert.equal(settleThermometers(list), list);
 });
 
-test('deleting one changes neither the labels nor the colours of the rest', () => {
+test('deleting one changes neither the labels nor the colors of the rest', () => {
   const four = settleThermometers<S>([{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }]);
   const three = settleThermometers(four.filter((t) => t.id !== 'b'));
   assert.deepEqual(names(three), ['T1', 'T3', 'T4']);
@@ -40,13 +40,13 @@ test('a place another sensor already carries is not given twice', () => {
   assert.deepEqual(colours(settleThermometers<S>([{ colorIndex: 2 }, {}, {}])), [2, 1, 0]);
 });
 
-test('a name the user gave is left alone while the colour is filled in', () => {
+test('a name the user gave is left alone while the color is filled in', () => {
   const list = settleThermometers<S>([{ name: 'Hand' }, { name: 'T1', colorIndex: 0 }]);
   assert.deepEqual(names(list), ['Hand', 'T1']);
   assert.deepEqual(colours(list), [1, 0]);
 });
 
-test('a new thermometer takes the lowest free number and the lowest free colour', () => {
+test('a new thermometer takes the lowest free number and the lowest free color', () => {
   assert.deepEqual(newThermometerIdentity([]), { name: 'T1', colorIndex: 0 });
   assert.deepEqual(
     newThermometerIdentity([
@@ -65,7 +65,7 @@ test('a new thermometer takes the lowest free number and the lowest free colour'
   );
 });
 
-test('a sensor saved without a colour draws in the colour of its place', () => {
+test('a sensor saved without a color draws in the color of its place', () => {
   assert.equal(seriesIndex({}, 4), 4);
   assert.equal(seriesIndex({ colorIndex: null }, 4), 4);
   assert.equal(seriesIndex(undefined, 4), 4);

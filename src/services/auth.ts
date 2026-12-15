@@ -67,7 +67,7 @@ export function linkedProviderEmail(provider: SignInProvider): string | null {
 export class SignInCancelledError extends Error {
   code = 'auth/sign-in-cancelled';
   constructor() {
-    super('Sign-in cancelled');
+    super('Sign-in canceled');
   }
 }
 

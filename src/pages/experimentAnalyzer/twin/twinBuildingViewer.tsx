@@ -763,7 +763,7 @@ const SceneView = ({
   const hasGlass = !!built && built.parts.some((p) => p.kinds.includes('glass'));
   const windowsNote =
     built && !hasGlass && (record.subjectKind === 'building' || record.subjectKind === 'interior')
-      ? `No window is modelled as glass, so none can be painted colder than its wall. In the Realistic view, tell the AI: "model every window as its own thin glass box".`
+      ? `No window is modeled as glass, so none can be painted colder than its wall. In the Realistic view, tell the AI: "model every window as its own thin glass box".`
       : null;
   // ---- The projection (§18.8): the thermal frames of the photos registered to the model, which the frame
   // paints over the table wherever a photo's camera sees the model squarely. The frames load after the
@@ -1389,7 +1389,7 @@ const SceneView = ({
           {/* The heat map or the model's own colours (§44.8): on the picture's corner, beside the frame's
               own outline button. Only where there is a heat map to show. */}
           {measuredOffered && !frameDown && (
-            <Tooltip title={heatMap ? "Show the model's own colours" : 'Show the heat map: what the camera measured'}>
+            <Tooltip title={heatMap ? "Show the model's own colors" : 'Show the heat map: what the camera measured'}>
               <button
                 type="button"
                 className={`twin-canvas-toggle${heatMap ? ' on' : ''}`}
@@ -1460,10 +1460,10 @@ const SceneView = ({
             {!follow && matchable.length > 0 && (
               <div className="twin-fields">
                 <Tooltip
-                  title={`Paint the model in one ${pictureWord}'s own colours — its render's histogram equalisation over its own range, the sky's included, so the same temperature has the same colour on the model and in the ${pictureWord} — or stretch the palette evenly over the scale below`}
+                  title={`Paint the model in one ${pictureWord}'s own colors — its render's histogram equalization over its own range, the sky's included, so the same temperature has the same color on the model and in the ${pictureWord} — or stretch the palette evenly over the scale below`}
                 >
                   <div className="twin-field twin-field-stack">
-                    <span>Colours</span>
+                    <span>Colors</span>
                     <Segmented
                       size="small"
                       block
@@ -1495,7 +1495,7 @@ const SceneView = ({
                   tip={
                     matched
                       ? `The ${pictureWord}'s own range, painted as its render paints it; moving a handle switches to the palette stretched evenly over the scale.`
-                      : "The colour scale is fixed: temperatures beyond its ends saturate at the palette's ends. It starts a degree beyond the coldest and warmest measured surface."
+                      : "The color scale is fixed: temperatures beyond its ends saturate at the palette's ends. It starts a degree beyond the coldest and warmest measured surface."
                   }
                 />
               </div>
