@@ -7,9 +7,9 @@ model is told (`prompt.ts`, `toolSchemas.ts`) and how it is called (`llm.ts`, wi
 change made here is lost on the next sync. The analyzer's Ask AI and AI Report run on them
 (`functions/src/recordingAi/`; docs/analyzer-ai-app-flow-plan.md).
 
-- Source commit: `b0972be0e544b52fbb4fdf7ec882454e5f745d23`
-- Source commit date: 2026-12-07T15:50:23-05:00
-- Synced on: 2026-12-07T20:50:26.678Z
+- Source commit: `c971b05f177b5c65efe82618524328e97b115752`
+- Source commit date: 2026-12-15T17:37:06-05:00
+- Synced on: 2026-12-15T22:39:13.023Z
 
 Files copied:
 
