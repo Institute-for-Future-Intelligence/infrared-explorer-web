@@ -104,9 +104,31 @@ interface MarkerProps {
 }
 
 const RAD = Math.PI / 180;
-// Protractor ticks: one every 10°, a long one every 30° (the app's).
-const ARC_TICK_DEG = 10;
-const ARC_MAJOR_DEG = 30;
+// ---- The thermoprotractor's face: a real protractor's -------------------------------------------------
+// Its scale is graduated in degrees from end A, on the outer edge of the band: as fine as the radius leaves
+// room for (the finest of these steps whose ticks stand at least ARC_TICK_MIN_GAP px apart), a tick at
+// every 5° a little longer and at every 10° longer still, stopping short of the measure points' holes.
+const ARC_TICK_STEPS = [1, 2, 5, 10];
+const ARC_TICK_MIN_GAP = 3.2;
+const ARC_TICK_MINOR = 2.6;
+const ARC_TICK_MID = 4.4;
+const ARC_TICK_MAJOR = 6.4;
+// The degrees are written inside the band, every 10° where they fit and else every 30° or 90°
+// (ARC_NUMBER_MIN_GAP px of arc from one to the next), and not at all on a protractor too small to hold
+// them. The first and the last stand a little in from the plate's straight edges.
+const ARC_NUMBER_STEPS = [10, 30, 90];
+const ARC_NUMBER_MIN_GAP = 20;
+const ARC_NUMBER_INSET = 8;
+const ARC_NUMBER_NUDGE = 8;
+const ARC_NUMBER_MIN_RADIUS = 60;
+const ARC_NUMBER_FONT = 9;
+// The plate inside the band: a wash, so the picture under it reads as it did. And the dark casing under a
+// white line, which is what keeps the plate's edge and its scale visible on the hottest part of a picture.
+const PLATE_FILL = 'rgba(255,255,255,0.1)';
+const CASING = 'rgba(0,0,0,0.38)';
+const CASING_EXTRA = 1.6;
+// The centre mark: a ring about the pixel the angles are measured from, which shows through it.
+const CENTRE_R = 4.5;
 const HIT_R = 13; // transparent grab radius of a handle, as the thermoruler's ends
 // How far under the marker's centre / lower edge its label sits.
 const LABEL_GAP = 6;
@@ -137,6 +159,7 @@ const FLOW_STROKE: Record<FlowArrowStyle, number> = { arrow: 5, line: 4, wedge: 
 
 const polyline = (points: [number, number][], move = true) =>
   points.map(([x, y], i) => `${i === 0 && move ? 'M' : 'L'}${f(x)},${f(y)}`).join(' ');
+const segment = (a: [number, number], b: [number, number]) => `M${f(a[0])},${f(a[1])} L${f(b[0])},${f(b[1])} `;
 
 const hole = (x: number, y: number) =>
   `M${f(x - HOLE_R)},${f(y)} a${HOLE_R},${HOLE_R} 0 1 0 ${2 * HOLE_R},0 a${HOLE_R},${HOLE_R} 0 1 0 ${-2 * HOLE_R},0 `;
@@ -292,10 +315,15 @@ const arcStats = (frame: DecodedFrame | null, arc: ArcShape, unit: TemperatureUn
 };
 
 /**
- * A thermoprotractor: the band bent along the arc from end A (at `start`) counter-clockwise through
- * `sweep` degrees to end B, a tick every 10°, a hole at every measure point, the arms from the centre to
- * the two ends, and under the centre the label with the angle it spans and the live min-max ø mean along
- * it. Grabbed anywhere in its fan — the band, the centre, what lies between (moves it) — or, while it is SELECTED, the thermometer's rule: its
+ * A thermoprotractor, drawn as the instrument it is named for (Charles, 2026-12-15: "just make a
+ * representation that looks like a real protractor. no one can recognize it now" — it was the thermoruler's
+ * band bent into an arc, with dashed arms): a translucent plate over the fan from the centre out to the
+ * arc, from end A (at `start`) counter-clockwise through `sweep` degrees to end B — a half disc when new, a
+ * full disc at 360° — with a scale on its rim graduated in degrees from A and numbered, the 90° lines, a
+ * ring at the centre, a hole at every measure point (they are on the arc, down the middle of the scale's
+ * band), and under the centre the label with the angle it spans and the live min-max ø mean along it. The
+ * app's marker is drawn the same (its shapedRulers.tsx; the app repo's docs/DECISIONS.md, "A
+ * thermoprotractor looks like a protractor"). Grabbed anywhere in its fan — the band, the centre, what lies between (moves it) — or, while it is SELECTED, the thermometer's rule: its
  * handles show and are live only then — by an end (that end's angle, and the radius).
  *
  * With several rings, each ring is a thing to point at: the pointer on the arc's band (ring 0) or on an
@@ -361,13 +389,26 @@ export const ArcMarker = ({
   // of a full ring) — the protractor's body, which a press selects and moves it by like its band.
   const fan = full ? `${polyline(outer)} Z` : `M${f(cx)},${f(cy)} ${polyline(outer, false)} Z`;
 
-  let ticks = '';
-  for (let d = ARC_TICK_DEG; d < arc.sweep - 1e-6; d += ARC_TICK_DEG) {
+  // The plate's edge: the fan's outline — the curved edge and the two straight ones, from the centre out
+  // to each end. A full ring has no straight edge, so the line from the centre to where its scale starts
+  // is drawn for it. And the band's inner edge, which sets the scale off from the rest of the plate.
+  const outline = full ? `${fan} ${segment([cx, cy], at(arc.start, HALF_WIDTH))}` : fan;
+  const innerEdge = `${polyline(inner)}${full ? ' Z' : ''}`;
+  // The scale, in degrees from end A (which is what T(θ) plots against).
+  const rMean = (rx + ry) / 2;
+  const tickGap = (rMean + HALF_WIDTH) * RAD;
+  const tickStep = ARC_TICK_STEPS.find((step) => step * tickGap >= ARC_TICK_MIN_GAP) ?? 30;
+  let minorTicks = '';
+  let majorTicks = '';
+  for (let d = tickStep; d < arc.sweep - 1e-6; d += tickStep) {
     const a = arc.start + d;
-    const tick = d % ARC_MAJOR_DEG === 0 ? MAJOR_TICK : MINOR_TICK;
-    ticks += `${polyline([at(a, HALF_WIDTH), at(a, HALF_WIDTH - tick)])} `;
-    ticks += `${polyline([at(a, -HALF_WIDTH), at(a, -HALF_WIDTH + tick)])} `;
+    if (d % 10 === 0) majorTicks += segment(at(a, HALF_WIDTH), at(a, HALF_WIDTH - ARC_TICK_MAJOR));
+    else minorTicks += segment(at(a, HALF_WIDTH), at(a, HALF_WIDTH - (d % 5 === 0 ? ARC_TICK_MID : ARC_TICK_MINOR)));
   }
+  // The quarter lines: from the centre to the scale at 90°, 180° and 270° — a protractor's 90° line, and
+  // with the line to the scale's start a full ring's cross.
+  let quarters = '';
+  for (let d = 90; d < arc.sweep - 1e-6; d += 90) quarters += segment([cx, cy], at(arc.start + d, -HALF_WIDTH));
   // Measure points: one every MEASURE_SPACING of arc, as on the thermoruler.
   const points = Math.max(1, Math.round((arc.sweep * RAD * (rx + ry)) / 2 / MEASURE_SPACING));
   let holes = '';
@@ -434,15 +475,56 @@ export const ArcMarker = ({
     }
   }
   const stats = arcStats(frame, arc, unit);
+  const label = `${name} ${Math.round(arc.sweep)}°`;
+  const labelTop = cy + CENTRE_R + LABEL_GAP;
+  // The degrees written inside the scale. None where the label block stands (it hangs under the centre;
+  // on a frame shown turned it stands elsewhere, and is left to overlap), nor one so close to end B that
+  // it would sit on the plate's edge.
+  const numbers: { x: number; y: number; text: string }[] = [];
+  const numberGap = (rMean - HALF_WIDTH - ARC_NUMBER_INSET) * RAD;
+  const numberStep =
+    Math.min(rx, ry) >= ARC_NUMBER_MIN_RADIUS
+      ? ARC_NUMBER_STEPS.find((step) => step * numberGap >= ARC_NUMBER_MIN_GAP)
+      : undefined;
+  if (numberStep) {
+    const nudge = ARC_NUMBER_NUDGE / numberGap;
+    const blockHalfW =
+      Math.max(textWidth(label, LABEL_FONT_CSS) + 2 * PILL_PAD_X, stats ? textWidth(stats, LABEL_FONT_CSS) : 0) / 2 +
+      ARC_NUMBER_FONT;
+    const blockBottom = labelTop + PILL_H + (stats ? LINE_H + STATS_GAP : 0) + ARC_NUMBER_FONT;
+    for (let d = 0; d <= arc.sweep + 1e-6; d += numberStep) {
+      if (full && d >= 360 - 1e-6) break;
+      const last = !full && d >= arc.sweep - 1e-6;
+      if (!last && !full && (arc.sweep - d) * numberGap < 2 * ARC_NUMBER_NUDGE) continue;
+      const [x, y] = at(arc.start + (d === 0 ? nudge : last ? d - nudge : d), -HALF_WIDTH - ARC_NUMBER_INSET);
+      if (!frameTurn && Math.abs(x - cx) < blockHalfW && y > labelTop - ARC_NUMBER_FONT && y < blockBottom) continue;
+      numbers.push({ x, y, text: String(d) });
+    }
+  }
+  // T(θ)'s pointer as a protractor shows an angle: a line from the centre out to the scale.
+  const needle =
+    probeAngle != null && probeAngle <= arc.sweep + 1e-6
+      ? segment([cx, cy], at(arc.start + probeAngle, HALF_WIDTH))
+      : null;
   // A ring says it is under the pointer only where there are several to tell apart.
   const ringHover = (ring: number) =>
     ringCount > 1 ? { onPointerEnter: () => onRing(ring), onPointerLeave: () => onRing(null) } : {};
 
   return (
     <g onPointerEnter={onEnter} onPointerLeave={onLeave}>
+      {/* The plate: a wash over the whole fan, the scale's band on its rim. */}
+      <path d={fan} fill={PLATE_FILL} />
       <path d={band} fill={BAND_FILL} fillRule="evenodd" />
-      <path d={band} fill="none" stroke={edge} strokeWidth={EDGE_STROKE} strokeLinejoin="miter" />
-      <path d={ticks} fill="none" stroke="#fff" strokeWidth={HOLE_STROKE} />
+      <path d={quarters} fill="none" stroke={CASING} strokeWidth={0.8 + CASING_EXTRA} />
+      <path d={quarters} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={0.8} />
+      <path d={innerEdge} fill="none" stroke={CASING} strokeWidth={0.8 + CASING_EXTRA} />
+      <path d={innerEdge} fill="none" stroke="rgba(255,255,255,0.85)" strokeWidth={0.8} />
+      <path d={outline} fill="none" stroke={CASING} strokeWidth={EDGE_STROKE + CASING_EXTRA} strokeLinejoin="round" />
+      <path d={outline} fill="none" stroke={edge} strokeWidth={EDGE_STROKE} strokeLinejoin="round" />
+      <path d={minorTicks} fill="none" stroke="rgba(0,0,0,0.22)" strokeWidth={HOLE_STROKE + 1.1} />
+      <path d={majorTicks} fill="none" stroke={CASING} strokeWidth={1 + CASING_EXTRA} />
+      <path d={minorTicks} fill="none" stroke="#fff" strokeWidth={HOLE_STROKE} />
+      <path d={majorTicks} fill="none" stroke="#fff" strokeWidth={1} />
       {rings.map((d, i) => (
         <path
           key={`ring${i + 1}`}
@@ -453,15 +535,23 @@ export const ArcMarker = ({
         />
       ))}
       <path d={holes} fill={HOLE_FILL} stroke="#fff" strokeWidth={HOLE_STROKE} />
-      {/* The arms: from the centre to each end, so the angle the arc spans is seen, not just read. */}
-      <path
-        d={`${polyline([endA, [cx, cy], endB])}`}
-        fill="none"
-        stroke="rgba(255,255,255,0.7)"
-        strokeWidth={1}
-        strokeDasharray="4 3"
-        style={{ pointerEvents: 'none' }}
-      />
+      {numbers.map((n) => (
+        <text
+          key={n.text}
+          x={n.x}
+          y={n.y}
+          dominantBaseline="central"
+          textAnchor="middle"
+          fontSize={ARC_NUMBER_FONT}
+          fontWeight={600}
+          fill="#fff"
+          stroke="rgba(0,0,0,0.7)"
+          strokeWidth={2.2}
+          style={endLetterStyle}
+        >
+          {n.text}
+        </text>
+      ))}
 
       {/* The fan grabs the body (move) + right-click to select, as a heat flow arrow's region does: under
           the band's own hit stroke below, which widens the band's part of it. */}
@@ -504,8 +594,8 @@ export const ArcMarker = ({
 
       <LabelBlock
         x={cx}
-        y={cy + END_HANDLE_R + LABEL_GAP}
-        label={`${name} ${Math.round(arc.sweep)}°`}
+        y={labelTop}
+        label={label}
         stats={stats}
         color={color}
         selected={selected}
@@ -514,8 +604,12 @@ export const ArcMarker = ({
         turn={frameTurn}
       />
 
-      {/* The centre: always marked (it is what the angles are measured about), and a grab of its own. */}
-      <HandleDot x={cx} y={cy} />
+      {/* The centre: always marked (it is what the angles are measured about) — a ring, so the pixel it
+          stands on shows through, as through the hole at a protractor's centre — and a grab of its own. */}
+      <g style={{ pointerEvents: 'none' }}>
+        <circle cx={cx} cy={cy} r={CENTRE_R} fill="none" stroke="rgba(0,0,0,0.5)" strokeWidth={3.2} />
+        <circle cx={cx} cy={cy} r={CENTRE_R} fill="none" stroke={selected ? SELECTED : '#fff'} strokeWidth={1.6} />
+      </g>
       <circle
         className="profile-line-hit"
         cx={cx}
@@ -600,7 +694,13 @@ export const ArcMarker = ({
         );
       })}
 
-      {/* The dots tracking the T(θ) chart's hover, one a ring: the thermoruler's probe dot. */}
+      {/* T(θ)'s hover: the line at that angle, and on it a dot a ring (the thermoruler's probe dot). */}
+      {needle && (
+        <g style={{ pointerEvents: 'none' }}>
+          <path d={needle} fill="none" stroke="rgba(0,0,0,0.6)" strokeWidth={3.2} strokeLinecap="round" />
+          <path d={needle} fill="none" stroke={color} strokeWidth={1.6} strokeLinecap="round" />
+        </g>
+      )}
       {probes.map(([x, y], i) => (
         <ProbeDot key={`probe${i}`} x={x} y={y} color={color} />
       ))}
