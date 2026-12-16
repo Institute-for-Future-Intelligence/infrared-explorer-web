@@ -40,6 +40,8 @@ import PalettePicker from '../scaleBar/palettePicker';
 import DiffView from '../diffView/diffView';
 import Spotmeter from '../spotmeter/spotmeter';
 import ProfileLineOverlay from '../profileLine/profileLine';
+import SensorLayer from '../sensors/sensorLayer';
+import { SENSOR_SPECS } from '../../../measure/core/virtualSensors';
 import { addRulerPoint, addShapedLine, deleteRulerPoint } from '../profileLine/addShapedLine';
 import ThermalSurface3D, { SURFACE3D_INLINE_SELECTOR } from '../surface3d/thermalSurface3D';
 import { useSurface3DState } from '../surface3d/useSurface3DState';
@@ -614,6 +616,15 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // .dat for its endpoint temperatures) whenever ANY transect exists — even with the chart off or the
   // Charts grid full. So the frame-data plumbing below keys off "a line exists", not the chart toggle.
   const hasProfileLines = !!experiment.profileLines?.length;
+  // The virtual sensors (sensors/sensorLayer.tsx) read the frame's grid as well, wherever one is on the
+  // frame. And the sampled run of frames is needed by the Sensor log, and by any sensor with a reading
+  // that one frame cannot give — a rate, a speed, an energy — for the label it shows on the frame. Not on
+  // a photo set, whose frames have no clock: there the log is the table of the photo on screen.
+  const hasSensors = !!experiment.sensors?.length;
+  const sensorsNeedRun =
+    !isPhotoSet &&
+    (!!graphsOptions?.includes(ExperimentGraphOption.sensorLog) ||
+      !!experiment.sensors?.some((s) => SENSOR_SPECS[s.kind]?.channels.some((c) => c.time)));
   // The N(T) histogram bins the current frame's decoded grid, so it needs the .dat fetched too, and its
   // bars must repaint when a seeked-to frame's buffer arrives (same as the isotherm overlay / profile plot).
   const showHistogram = graphsOptions?.includes(ExperimentGraphOption.histogram);
@@ -622,7 +633,13 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   const showDiff = graphsOptions?.includes(ExperimentGraphOption.diff);
   const [diffRefIndex, setDiffRefIndex] = useState(0);
   const needCurrFrameThermoData =
-    thermometersId.length > 0 || !!showIsotherms || showScaleBar || hasProfileLines || !!showHistogram || !!showDiff;
+    thermometersId.length > 0 ||
+    !!showIsotherms ||
+    showScaleBar ||
+    hasProfileLines ||
+    hasSensors ||
+    !!showHistogram ||
+    !!showDiff;
   // Latest-ref mirrors for the arrival bump: the load closures outlive renders (same pattern as
   // viewModeRef), and these overlays are the cache's only render-time readers — with both off
   // (thermometer-only sessions also fetch .dat), a bump would re-render the whole tree for nothing.
@@ -632,6 +649,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   showScaleBarRef.current = showScaleBar;
   const hasProfileLinesRef = useRef(hasProfileLines);
   hasProfileLinesRef.current = hasProfileLines;
+  const hasSensorsRef = useRef(hasSensors);
+  hasSensorsRef.current = hasSensors;
   const showHistogramRef = useRef(showHistogram);
   showHistogramRef.current = showHistogram;
   const showDiffRef = useRef(showDiff);
@@ -901,6 +920,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       (showIsothermsRef.current ||
         showScaleBarRef.current ||
         hasProfileLinesRef.current ||
+        hasSensorsRef.current ||
         showHistogramRef.current ||
         showDiffRef.current) &&
       index === imgFrameIdxRef.current
@@ -2105,10 +2125,10 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // profile and the N(T) histogram (both use it to keep their axes from rescaling every frame), so load it
   // when ANY is on — otherwise those charts leave their axes jumping frame-to-frame. Fetches are deduped/cached.
   useEffect(() => {
-    if (showLineplotThremoData || showProfile || showHistogram) {
+    if (showLineplotThremoData || showProfile || showHistogram || sensorsNeedRun) {
       loadThermoDataForPlot();
     }
-  }, [showLineplotThremoData, showProfile, showHistogram]);
+  }, [showLineplotThremoData, showProfile, showHistogram, sensorsNeedRun]);
 
   // A frame overlay (isotherms / scale bar) toggled on mid-session: init() only
   // fetched the current frame's .dat when a thermometer (or the saved option) already demanded it at
@@ -2116,10 +2136,10 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // pulls the frame. Already-cached hit is a no-op (the toggle itself re-rendered, and the render reads
   // the cache directly); on a miss the arrival bump in loadThermalDataOnFrame repaints the overlay.
   useEffect(() => {
-    if (showIsotherms || showScaleBar || hasProfileLines || showHistogram || showDiff)
+    if (showIsotherms || showScaleBar || hasProfileLines || hasSensors || showHistogram || showDiff)
       loadThermalDataOnFrame(currFrameIdxRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showIsotherms, showScaleBar, hasProfileLines, showHistogram, showDiff]);
+  }, [showIsotherms, showScaleBar, hasProfileLines, hasSensors, showHistogram, showDiff]);
 
   // Toggling the Δ overlay ON defaults its reference to the CURRENT frame (not frame 0) — you almost always
   // want "how has it changed from here on". A right-click can still repoint it; toggling off→on re-defaults
@@ -3109,6 +3129,15 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                     buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
                   />
                 )}
+                {/* The virtual sensors (sensors/sensorLayer.tsx), over the lines. Always mounted: it also
+                  holds the windows a sensor is picked and set up in. A photo set has no clock, so it is given
+                  no sampled frames: a rate or a speed has no reading there. */}
+                <SensorLayer
+                  expId={experiment.id}
+                  buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
+                  thermalData={isPhotoSet ? null : lineplotThermoData}
+                  currFrameIndex={currFrameIdxRef.current}
+                />
               </FrameTurn>
 
               {/* Charts sent to the player, over everything else on the frame. Starts under the scale bar

@@ -6,6 +6,7 @@ import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
 import ColorTempPlot from './colorTempPlot';
+import SensorLogPlot from '../sensors/sensorLogPlot';
 import { ChartPlaceholder } from './chartMenu';
 import type { ChartManagerProps } from './chartManager';
 
@@ -119,6 +120,18 @@ const PlayerChartOverlay = ({
             thermometersId={thermometersId}
             currFrameIndex={currFrameIndex}
             visibleFrame={visibleFrame}
+            frameLabel={frameLabel}
+          />
+        );
+      case ExperimentGraphOption.sensorLog:
+        return (
+          <SensorLogPlot
+            expId={expId}
+            thermalData={thermalData}
+            buffer={buffer}
+            currFrameIndex={currFrameIndex}
+            updateFrame={updateFrame}
+            hideTime={hideTime}
             frameLabel={frameLabel}
           />
         );

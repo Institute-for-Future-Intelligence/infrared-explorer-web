@@ -1,6 +1,7 @@
 import type { GeoPoint, Timestamp } from 'firebase/firestore';
 import type { PhotoPictureAdjustDoc, PictureAdjustDoc } from './pictureAdjust/doc';
 import type { ArcShape, FlowShape, PathShape } from './measure/core/probeShapes';
+import type { VirtualSensor } from './measure/core/virtualSensors';
 
 export interface User {
   displayName: string | null;
@@ -518,6 +519,11 @@ export interface ExperimentDoc {
   // The line-profile transects for the T(r) chart (fractional [0,1] endpoints). Absent/empty until the
   // owner adds one; carried forward on clone like the other spatial analysis fields. See ProfileLine.
   profileLines?: ProfileLine[];
+  // The virtual sensors on the frame — a differential thermometer, a gradient ruler, an isotherm area and
+  // the rest (measure/core/virtualSensors.ts, the app's own file): normalized positions, each with its
+  // kind and what it is set up with. Absent until the owner adds one; written on its own a moment after a
+  // change (sensors/sensorLayer.tsx), and carried forward on clone.
+  sensors?: VirtualSensor[];
   // Where the owner left the analyzer — the frame the player stopped on, whether the 3D surface was up,
   // the °C/°F unit — so everyone opens the experiment just as the owner last saw it. See SavedView.
   savedView?: SavedView;
@@ -863,6 +869,7 @@ export interface Experiment {
   graphsOptions?: ExperimentGraphOption[];
   chartSettings?: ChartSettings; // per-experiment chart display prefs; see ExperimentDoc.chartSettings
   profileLines?: ProfileLine[]; // T(r) transects (fractional endpoints); see ExperimentDoc.profileLines
+  sensors?: VirtualSensor[]; // the virtual sensors on the frame; see ExperimentDoc.sensors
   savedView?: SavedView; // where the owner left the analyzer; see ExperimentDoc.savedView
   presentation?: Presentation; // the opening view pinned for visitors; see ExperimentDoc.presentation
   thermometersId: string[];
@@ -1155,6 +1162,10 @@ export enum ExperimentGraphOption {
   // bar key adds and removes this. Read it through scaleBarShown (stores/common). Not a chart, and the app
   // ignores a value it does not know.
   scaleBarOff = 16,
+  // The Sensor log: what the virtual sensors on the frame read (Experiment.sensors), against time — each
+  // sensor a strip of its own under its name, its ticked readings the curves in it. A Charts-panel chip
+  // (pages/experimentAnalyzer/sensors/sensorLogPlot.tsx). The app ignores a value it does not know.
+  sensorLog = 17,
 }
 
 export interface ShowcasePreset {

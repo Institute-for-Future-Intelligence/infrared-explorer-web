@@ -10,6 +10,7 @@ import { forwardRef, useState } from 'react';
 import { Popover, Tooltip } from 'antd';
 import { DND_ADD_THERMOMETER } from './thermometers/thermometers';
 import { addShapedLine } from './profileLine/addShapedLine';
+import { useSensorUi } from './sensors/sensorStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import useCommonStore, { scaleBarShown } from '../../stores/common';
 import { readViewerPref, writeViewerPref } from '../../utils/viewerPrefs';
@@ -148,6 +149,20 @@ const HeatFlowSVG: IconSVG = (props) => (
     <circle cx="12" cy="12" r="9" fill="none" strokeWidth="1.5" strokeDasharray="2.6 2.4" />
     <path d="M7 17 L15.5 8.5" fill="none" strokeWidth="2" strokeLinecap="round" />
     <path d="M17.5 6.5 L16.6 11.6 L12.4 7.4 Z" strokeWidth="1" strokeLinejoin="round" />
+  </svg>
+);
+
+// The sensor library's glyph (sensors/sensorLibrary.tsx): three instruments of different kinds — two probes
+// on a lead, a ring with its hand, a region.
+const SensorLibrarySVG: IconSVG = (props) => (
+  <svg viewBox="0 0 24 24" {...props}>
+    <path d="M4.5 8.5 L11 4.5" fill="none" strokeWidth="1.5" strokeLinecap="round" />
+    <circle cx="4.5" cy="8.5" r="2.2" strokeWidth="1" />
+    <circle cx="11" cy="4.5" r="2.2" strokeWidth="1" />
+    <circle cx="17.5" cy="9" r="4.5" fill="none" strokeWidth="1.5" />
+    <path d="M17.5 9 L20.2 6.3" fill="none" strokeWidth="1.5" strokeLinecap="round" />
+    <rect x="3.5" y="14" width="10" height="7" rx="1" fill="none" strokeWidth="1.5" strokeDasharray="2.4 1.8" />
+    <path d="M17 15.5 v6 M14 18.5 h6" fill="none" strokeWidth="1.8" strokeLinecap="round" />
   </svg>
 );
 
@@ -324,6 +339,10 @@ const ToolBarIcon = ({ name, hint, flyout, ...key }: ToolBarIconProps) => {
     </Tooltip>
   );
 };
+
+// The row's last entry, which opens the sensor library. It is called "More", which says nothing standing
+// alone on the rail: picking it leaves the key what it was.
+const MORE_SENSORS = 'library';
 
 // One of the sensors behind the rail's sensor key (see ToolBar). `kind` is what the browser remembers the
 // key as (utils/viewerPrefs.ts).
@@ -540,11 +559,21 @@ const ToolBar = ({
       hint: 'Add a heat flow arrow: it points from hot to cold across its area, and reads the drop',
       add: () => addShapedLine(expId, 'flow'),
     },
+    // Every other instrument — differences, gradients, fronts, areas, heat loss — is picked from the
+    // library (sensors/sensorLibrary.tsx), which puts it on the frame; the Sensor log chart plots it.
+    // "More" only reads as "more sensors" in the row, so it never becomes the key (MORE_SENSORS below).
+    {
+      kind: MORE_SENSORS,
+      Img: SensorLibrarySVG,
+      name: 'More',
+      hint: 'More sensors: a temperature difference, a gradient, a front, an area, heat loss… each read on the image and logged over time',
+      add: () => useSensorUi.getState().openLibrary(true),
+    },
   ];
-  const sensorKey = sensors.find((s) => s.kind === lastSensor) ?? sensors[0];
+  const sensorKey = sensors.find((s) => s.kind === lastSensor && s.kind !== MORE_SENSORS) ?? sensors[0];
   const pickSensor = (sensor: Sensor) => () => {
     sensor.add();
-    rememberSensor(sensor.kind);
+    if (sensor.kind !== MORE_SENSORS) rememberSensor(sensor.kind);
     setSensorsOpen(false);
   };
   // A thermometer dragged off its key onto the image. The row lies over the picture it is being dragged

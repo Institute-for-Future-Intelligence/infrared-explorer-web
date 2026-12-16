@@ -37,6 +37,7 @@ import ScaleBar from '../scaleBar/scaleBar';
 import DiffView from '../diffView/diffView';
 import Spotmeter from '../spotmeter/spotmeter';
 import ProfileLineOverlay from '../profileLine/profileLine';
+import SensorLayer from '../sensors/sensorLayer';
 import { addRulerPoint, addShapedLine, deleteRulerPoint } from '../profileLine/addShapedLine';
 import ThermalSurface3D, { SURFACE3D_INLINE_SELECTOR } from '../surface3d/thermalSurface3D';
 import { useSurface3DState } from '../surface3d/useSurface3DState';
@@ -1016,6 +1017,14 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
             {(hasProfileLines || profileLineDrawMode) && (
               <ProfileLineOverlay expId={experiment.id} buffer={thermalData?.[currFrameIndex]} />
             )}
+            {/* The virtual sensors (sensors/sensorLayer.tsx), over the lines; always mounted, as in the
+                recording player. */}
+            <SensorLayer
+              expId={experiment.id}
+              buffer={thermalData?.[currFrameIndex]}
+              thermalData={lineplotData}
+              currFrameIndex={currFrameIndex}
+            />
 
             {/* Charts sent to the player, over everything else on the frame (it stops short of the native
                 control strip — App.css). Starts under the scale bar whenever that is drawn. */}

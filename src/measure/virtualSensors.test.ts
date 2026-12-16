@@ -1,0 +1,617 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MAX_PROBES,
+  SENSOR_KINDS,
+  SENSOR_SPECS,
+  addSensorProbe,
+  dragSensorProbe,
+  placedAs,
+  removeSensorProbe,
+  resizeSensorProbe,
+  sensorChannels,
+  sensorProbes,
+  shapeSensorProbe,
+  formatSensorValue,
+  shownValue,
+  SensorFrame,
+  VirtualSensor,
+  cleanSensor,
+  cleanSensors,
+  defaultThreshold,
+  dragSensorPoint,
+  loggedChannels,
+  moveSensor,
+  newSensorPoints,
+  readSensor,
+  scaleOf,
+  sensorSeries,
+} from './core/virtualSensors';
+
+// A frame of the recording's size whose temperature is a function of the pixel's centre.
+const W = 120;
+const H = 160;
+const frame = (at: (x: number, y: number) => number): SensorFrame => {
+  const temps = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) temps[y * W + x] = at(x + 0.5, y + 0.5);
+  return { temps, width: W, height: H };
+};
+const sensor = (kind: VirtualSensor['kind'], x1: number, y1: number, x2: number, y2: number, more = {}) =>
+  ({ id: kind, kind, x1, y1, x2, y2, ...more }) as VirtualSensor;
+const close = (actual: number, expected: number, tolerance: number, what = '') =>
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${what} ${actual} is not within ${tolerance} of ${expected}`);
+
+describe('the catalog', () => {
+  test('lists every kind once, each with a first channel to show — but the scale bar, which reads nothing', () => {
+    assert.deepEqual([...SENSOR_KINDS].sort(), Object.keys(SENSOR_SPECS).sort());
+    for (const kind of SENSOR_KINDS) {
+      const spec = SENSOR_SPECS[kind];
+      assert.equal(spec.kind, kind);
+      assert.equal(spec.channels.length > 0, kind !== 'scale', kind);
+      // What one frame cannot give must say so: nothing else may be missing from a frame's reading.
+      const read = readSensor(
+        sensor(kind, 0.3, 0.3, 0.6, 0.6, { threshold: 25 }),
+        frame((x) => 20 + x / 10),
+      );
+      for (const c of spec.channels) assert.equal(c.key in read.values, !c.time, `${kind}.${c.key}`);
+    }
+  });
+
+  test('logs its first channel unless others are picked', () => {
+    const s = sensor('area', 0.2, 0.2, 0.4, 0.4);
+    assert.deepEqual(
+      loggedChannels(s).map((c) => c.key),
+      ['mean'],
+    );
+    assert.deepEqual(
+      loggedChannels({ ...s, log: ['sd', 'max', 'nonsense'] }).map((c) => c.key),
+      ['sd', 'max'],
+    );
+  });
+});
+
+describe('a sensor as a document', () => {
+  test('keeps what it was given and nothing else', () => {
+    const raw = {
+      id: 'a',
+      kind: 'loss',
+      x1: 0.1,
+      y1: 0.2,
+      x2: 0.3,
+      y2: 0.4,
+      name: ' S2 ',
+      colorIndex: 3,
+      ellipse: true,
+      emissivity: 0.8,
+      h: undefined,
+      stray: 'x',
+      log: ['P', 'bogus'],
+    };
+    assert.deepEqual(cleanSensor(raw), {
+      id: 'a',
+      kind: 'loss',
+      x1: 0.1,
+      y1: 0.2,
+      x2: 0.3,
+      y2: 0.4,
+      name: 'S2',
+      colorIndex: 3,
+      ellipse: true,
+      emissivity: 0.8,
+      log: ['P'],
+    });
+  });
+
+  test('is not one without an id, a known kind and four numbers', () => {
+    assert.equal(cleanSensor(null), null);
+    assert.equal(cleanSensor({ id: 'a', kind: 'nope', x1: 0, y1: 0, x2: 1, y2: 1 }), null);
+    assert.equal(cleanSensor({ id: 'a', kind: 'delta', x1: 0, y1: 0, x2: 1 }), null);
+    assert.equal(cleanSensors('x').length, 0);
+    assert.equal(cleanSensors([sensor('delta', 0, 0, 1, 1), sensor('delta', 0, 0, 1, 1), {}]).length, 1);
+  });
+});
+
+describe('placing and dragging', () => {
+  test('a new ring is a circle and a new box a square on the picture, inside it', () => {
+    const ring = newSensorPoints('flux', 10, 10, 300, 400);
+    close((ring.x2 - ring.x1) * 300, 30, 1e-9, 'radius');
+    assert.ok(ring.x1 * 300 >= 30 && ring.y1 * 400 >= 30);
+    const box = newSensorPoints('area', 150, 200, 300, 400);
+    close((box.x2 - box.x1) * 300, (box.y2 - box.y1) * 400, 1e-9, 'side');
+  });
+
+  test('a move stops at the edge of the picture', () => {
+    const moved = moveSensor(sensor('delta', 0.2, 0.5, 0.8, 0.5), 0.5, -0.9);
+    close(moved.x2, 1, 1e-9);
+    close(moved.x1, 0.4, 1e-9);
+    close(moved.y1, 0, 1e-9);
+  });
+
+  test('a line cannot be dragged shorter than its minimum, nor a ring past the edge', () => {
+    const line = dragSensorPoint(sensor('gradient', 0.5, 0.5, 0.8, 0.5), 2, 0.51, 0.5, 300, 400, 30);
+    close((line.x2 - line.x1) * 300, 30, 1e-6, 'length');
+    const ring = dragSensorPoint(sensor('ring', 0.2, 0.5, 0.3, 0.5), 2, 0.9, 0.5, 300, 400, 12);
+    close((ring.x2 - ring.x1) * 300, 60, 1e-6, 'radius'); // the left edge is 60 px from the centre
+    const carried = dragSensorPoint(sensor('ring', 0.2, 0.5, 0.3, 0.5), 1, 0.5, 0.6, 300, 400, 12);
+    close(carried.x2 - carried.x1, 0.1, 1e-9, 'radius kept');
+  });
+});
+
+describe('reading one frame', () => {
+  // 0.5 K per pixel to the right, 0.25 K per pixel down.
+  const slope = frame((x, y) => 20 + 0.5 * x + 0.25 * y);
+
+  test('a differential thermometer reads B − A', () => {
+    close(readSensor(sensor('delta', 0.25, 0.5, 0.75, 0.5), slope).values.dT, 0.5 * 60, 0.01);
+  });
+
+  test('a gradient ruler reads the slope along itself, and the drop from A to B', () => {
+    const read = readSensor(sensor('gradient', 0.25, 0.5, 0.75, 0.5), slope);
+    close(read.values.grad, 0.5, 0.01, 'slope');
+    close(read.values.drop, 30, 0.6, 'drop');
+    assert.ok(Number.isNaN(read.values.q), 'no flux without a scale and a conductivity');
+    // 1 px = 1 mm and k = 200: 0.5 K/mm = 500 K/m → 100 kW/m².
+    close(
+      readSensor(sensor('gradient', 0.25, 0.5, 0.75, 0.5, { k: 200 }), slope, { cmPerPx: 0.1 }).values.q,
+      1e5,
+      2e3,
+      'q',
+    );
+  });
+
+  test('a heat flux sensor points from hot to cold', () => {
+    const read = readSensor(sensor('flux', 0.5, 0.5, 0.6, 0.5), slope);
+    close(read.values.mag, Math.hypot(0.5, 0.25), 0.005, 'size');
+    // Hot is to the right and below, so heat runs to the left and up: between 90° and 180°.
+    close(read.values.dir, 180 - (Math.atan2(0.25, 0.5) * 180) / Math.PI, 0.5, 'direction');
+    assert.equal(read.marks.angle, read.values.dir);
+    assert.ok(
+      Number.isNaN(
+        readSensor(
+          sensor('flux', 0.5, 0.5, 0.6, 0.5),
+          frame(() => 20),
+        ).values.dir,
+      ),
+    );
+  });
+
+  test('a front sensor finds where the line crosses its temperature', () => {
+    // Along y = 80: T = 40 + 0.5 x, so 55 °C is at x = 30, which is 18 px from an A at x = 12.
+    const read = readSensor(sensor('front', 0.1, 0.5, 0.9, 0.5, { threshold: 55 }), slope);
+    close(read.values.pos, 18, 0.6);
+    close(read.marks.point!.x * W, 30, 0.6);
+    assert.ok(Number.isNaN(readSensor(sensor('front', 0.1, 0.5, 0.9, 0.5, { threshold: 5 }), slope).values.pos));
+    assert.ok(Number.isNaN(readSensor(sensor('front', 0.1, 0.5, 0.9, 0.5), slope).values.pos), 'no temperature set');
+  });
+
+  test('a width sensor measures a spot at half its height', () => {
+    // A Gaussian spot of σ = 8 px: its full width at half height is 2.355 σ.
+    const spot = frame((x) => 20 + 10 * Math.exp(-((x - 60) ** 2) / (2 * 8 * 8)));
+    const read = readSensor(sensor('width', 0.05, 0.5, 0.95, 0.5), spot);
+    close(read.values.width, 2.355 * 8, 0.8, 'width');
+    close(read.values.height, 10, 0.3, 'height');
+    close((read.marks.span![0].x + read.marks.span![1].x) / 2, 0.5, 0.01, 'centered');
+    // A cold spot is one too; a flat line has none.
+    close(
+      readSensor(
+        sensor('width', 0.05, 0.5, 0.95, 0.5),
+        frame((x) => 20 - 10 * Math.exp(-((x - 60) ** 2) / 128)),
+      ).values.width,
+      2.355 * 8,
+      0.8,
+    );
+    assert.ok(
+      Number.isNaN(
+        readSensor(
+          sensor('width', 0.05, 0.5, 0.95, 0.5),
+          frame(() => 20),
+        ).values.width,
+      ),
+    );
+  });
+
+  test('an edge sensor finds a step and its size', () => {
+    const step = frame((x) => (x < 72 ? 20 : 26));
+    const read = readSensor(sensor('edge', 0.1, 0.5, 0.9, 0.5), step);
+    close(read.values.pos, 72 - 12, 1.5, 'position');
+    close(read.values.step, 6, 0.2, 'step');
+    assert.ok(
+      Number.isNaN(
+        readSensor(
+          sensor('edge', 0.1, 0.5, 0.9, 0.5),
+          frame(() => 20),
+        ).values.pos,
+      ),
+    );
+  });
+
+  test('a ring sensor finds the hottest direction', () => {
+    // Hotter towards the top of the picture: 90° on a protractor.
+    const top = frame((_, y) => 40 - 0.2 * y);
+    const read = readSensor(sensor('ring', 0.5, 0.5, 0.7, 0.5), top);
+    close(read.values.hot, 90, 3, 'direction');
+    close(read.values.range, 0.2 * 48, 0.4, 'range');
+    close(read.values.mean, 40 - 0.2 * 80, 0.1, 'mean');
+  });
+
+  test('an area sensor reads its region, as a rectangle or as the ellipse in it', () => {
+    const read = readSensor(sensor('area', 0.25, 0.25, 0.75, 0.75), slope);
+    close(read.values.mean, 20 + 0.5 * 60 + 0.25 * 80, 0.01, 'mean');
+    close(read.values.max - read.values.min, 0.5 * 59 + 0.25 * 79, 0.01, 'range');
+    const round = readSensor(sensor('area', 0.25, 0.25, 0.75, 0.75, { ellipse: true }), slope);
+    assert.ok(round.values.max < read.values.max, 'the corners are left out');
+  });
+
+  test('an isotherm area sensor counts what is past its temperature', () => {
+    const half = frame((x) => (x < 60 ? 10 : 30));
+    const box = sensor('isoArea', 0.25, 0.25, 0.75, 0.75, { threshold: 20 });
+    close(readSensor(box, half).values.frac, 50, 0.01);
+    close(readSensor(box, half).values.area, 30 * 80, 0.01);
+    close(readSensor({ ...box, below: true }, half).values.frac, 50, 0.01);
+    close(readSensor({ ...box, threshold: 40 }, half).values.frac, 0, 0.01);
+    assert.equal(defaultThreshold(box, half), 20);
+  });
+
+  test('a hot-spot tracker finds the spot and where it is from its center', () => {
+    const spot = frame((x, y) => 20 + 15 * Math.exp(-((x - 75) ** 2 + (y - 60) ** 2) / 50));
+    const read = readSensor(sensor('hotSpot', 0.25, 0.25, 0.75, 0.75), spot);
+    close(read.values.x, 15, 1, 'right of the center');
+    close(read.values.y, 20, 1, 'above the center');
+    assert.ok(read.values.T > 33);
+    const cold = readSensor(sensor('hotSpot', 0.25, 0.25, 0.75, 0.75, { below: true }), spot);
+    assert.ok(cold.values.T < 20.1);
+  });
+
+  test('a distribution sensor reads the median and the middle 90%', () => {
+    const read = readSensor(
+      sensor('spread', 0, 0, 1, 1),
+      frame((x) => 20 + x / 12),
+    );
+    close(read.values.median, 25, 0.1);
+    close(read.values.spread, 9, 0.2);
+    assert.equal(read.marks.bars!.length, 14);
+  });
+
+  test('a heat loss sensor adds radiation and convection', () => {
+    const warm = frame(() => 35);
+    const read = readSensor(sensor('loss', 0.25, 0.25, 0.75, 0.75, { emissivity: 1, ambient: 20, h: 0 }), warm);
+    close(read.values.q, 5.670374419e-8 * (308.15 ** 4 - 293.15 ** 4), 0.01, 'radiation');
+    const both = readSensor(sensor('loss', 0.25, 0.25, 0.75, 0.75, { emissivity: 1, ambient: 20, h: 10 }), warm);
+    close(both.values.q - read.values.q, 150, 0.01, 'convection');
+    assert.ok(Number.isNaN(read.values.P));
+    // 60 × 80 px at 1 mm a pixel is 48 cm².
+    const scaled = readSensor(sensor('loss', 0.25, 0.25, 0.75, 0.75, { emissivity: 1, ambient: 20, h: 0 }), warm, {
+      cmPerPx: 0.1,
+    });
+    close(scaled.values.P, read.values.q * 0.0048, 1e-6, 'power');
+  });
+
+  test('an emissivity sensor recovers the emissivity the picture was made with', () => {
+    // An object at 80 °C in a 20 °C room, seen by a camera set to 0.95: tape (0.95) on the left, a
+    // surface of 0.6 on the right. What the camera writes for each:
+    const room = 293.15 ** 4;
+    const real = 353.15 ** 4;
+    const shown = (eps: number) => ((eps * real + (1 - eps) * room - 0.05 * room) / 0.95) ** 0.25 - 273.15;
+    const scene = frame((x) => (x < 60 ? shown(0.95) : shown(0.6)));
+    const read = readSensor(sensor('emissivity', 0.25, 0.5, 0.75, 0.5, { ambient: 20 }), scene);
+    close(read.values.eps, 0.6, 0.005);
+    assert.ok(
+      Number.isNaN(
+        readSensor(
+          sensor('emissivity', 0.25, 0.5, 0.75, 0.5),
+          frame(() => 22.5),
+        ).values.eps,
+      ),
+    );
+  });
+
+  test('a frame with no reading under the sensor gives none', () => {
+    const empty = frame(() => -273.15);
+    for (const kind of SENSOR_KINDS) {
+      const read = readSensor(sensor(kind, 0.3, 0.3, 0.6, 0.6, { threshold: 25 }), empty);
+      for (const [key, value] of Object.entries(read.values)) assert.ok(Number.isNaN(value), `${kind}.${key}`);
+    }
+  });
+});
+
+describe('the scale bar', () => {
+  test('says how many centimeters a pixel is', () => {
+    close(scaleOf([sensor('scale', 0.25, 0.5, 0.75, 0.5, { lengthCm: 12 })], W, H).cmPerPx!, 0.2, 1e-9);
+    assert.equal(scaleOf([sensor('delta', 0, 0, 1, 1)], W, H).cmPerPx, null);
+  });
+});
+
+describe('over time', () => {
+  const times = [0, 2, 4, 6, 8, 10];
+
+  test('a rate sensor reads the slope of its temperature', () => {
+    const s = sensor('rate', 0.5, 0.5, 0.5, 0.5);
+    const readings = times.map((t) =>
+      readSensor(
+        s,
+        frame(() => 20 + 0.3 * t),
+      ),
+    );
+    const series = sensorSeries(s, times, readings);
+    series.rate.forEach((v) => close(v, 0.3, 1e-4));
+    close(series.T[5], 23, 1e-4);
+  });
+
+  test('a calorimeter sensor reads the heat since the first frame and the power', () => {
+    const s = sensor('calorimeter', 0.25, 0.25, 0.75, 0.75, { massG: 50, specificHeat: 4.18 });
+    const readings = times.map((t) =>
+      readSensor(
+        s,
+        frame(() => 20 + 0.1 * t),
+      ),
+    );
+    const series = sensorSeries(s, times, readings);
+    close(series.Q[0], 0, 1e-6);
+    close(series.Q[5], 50 * 4.18 * 1, 0.01, 'heat');
+    close(series.P[2], 50 * 4.18 * 0.1, 0.01, 'power');
+  });
+
+  test('a front sensor reads how fast its front travels', () => {
+    // The 30 °C point of a ramp that slides to the right at 1.5 px/s.
+    const s = sensor('front', 0.1, 0.5, 0.9, 0.5, { threshold: 30 });
+    const readings = times.map((t) =>
+      readSensor(
+        s,
+        frame((x) => 30 - (x - 40 - 1.5 * t)),
+      ),
+    );
+    const series = sensorSeries(s, times, readings);
+    close(series.speed[2], 1.5, 0.15);
+  });
+
+  test('a gap in the readings is a gap in the rate, not a number', () => {
+    const s = sensor('rate', 0.5, 0.5, 0.5, 0.5);
+    const readings = times.map((t) =>
+      readSensor(
+        s,
+        frame(() => (t < 8 ? -273.15 : 20)),
+      ),
+    );
+    const series = sensorSeries(s, times, readings);
+    assert.ok(Number.isNaN(series.rate[0]));
+    assert.ok(Number.isNaN(series.rate[5]), 'two readings are not enough for a slope');
+  });
+});
+
+describe('as shown', () => {
+  test('lengths are pixels until the picture has a scale, then centimeters', () => {
+    assert.deepEqual(shownValue('len', 20, { cmPerPx: null }), { value: 20, unit: 'px' });
+    assert.deepEqual(shownValue('len', 20, { cmPerPx: 0.5 }), { value: 10, unit: 'cm' });
+    assert.deepEqual(shownValue('area', 100, { cmPerPx: 0.5 }), { value: 25, unit: 'cm²' });
+    assert.deepEqual(shownValue('grad', 1, { cmPerPx: 0.5 }), { value: 2, unit: '°C/cm' });
+  });
+
+  test('Fahrenheit moves a temperature and only scales a difference', () => {
+    assert.deepEqual(shownValue('temp', 100, { cmPerPx: null }, true), { value: 212, unit: '°F' });
+    assert.deepEqual(shownValue('dtemp', 10, { cmPerPx: null }, true), { value: 18, unit: '°F' });
+  });
+
+  test('a reading is written with its sign and unit, and a dash where there is none', () => {
+    const cal = { cmPerPx: null };
+    assert.equal(formatSensorValue({ quantity: 'dtemp', signed: true }, 3.24, cal), '+3.2 °C');
+    assert.equal(formatSensorValue({ quantity: 'dtemp', signed: true }, -3.24, cal), '-3.2 °C');
+    assert.equal(formatSensorValue({ quantity: 'dtemp', signed: true }, 0.01, cal), '0.0 °C');
+    assert.equal(formatSensorValue({ quantity: 'angle' }, 271.6, cal), '272°');
+    assert.equal(formatSensorValue({ quantity: 'percent' }, 37.25, cal), '37.3 %');
+    assert.equal(formatSensorValue({ quantity: 'grad' }, 0.0421, cal), '0.042 °C/px');
+    assert.equal(formatSensorValue({ quantity: 'temp' }, NaN, cal), '—');
+    assert.equal(formatSensorValue({ quantity: 'temp' }, 25, cal, false, false), '25.0');
+  });
+
+  test('an isotherm area says which pixels it counted', () => {
+    // Hot on the right half: every row of the box is one run, from the middle to the box's right edge.
+    const f = frame((x) => (x >= 60 ? 40 : 20));
+    const r = readSensor(sensor('isoArea', 0.25, 0.25, 0.75, 0.75, { threshold: 30 }), f);
+    const runs = r.marks.runs ?? [];
+    assert.equal(runs.length % 3, 0);
+    assert.equal(runs.length / 3, 80);
+    assert.deepEqual(runs.slice(0, 3), [40, 60, 30]);
+    let counted = 0;
+    for (let i = 2; i < runs.length; i += 3) counted += runs[i];
+    assert.equal(counted, r.values.area);
+  });
+});
+
+describe('a differential thermometer of several probes', () => {
+  // 0.5 K per pixel to the right, 0.25 K per pixel down.
+  const slope = frame((x, y) => 20 + 0.5 * x + 0.25 * y);
+  const two = sensor('delta', 0.25, 0.5, 0.75, 0.5);
+  const three = sensor('delta', 0.25, 0.5, 0.75, 0.5, { more: [{ x: 0.25, y: 0.75 }] });
+
+  test('with two probes it is what it was: one difference, ΔT', () => {
+    assert.deepEqual(
+      sensorChannels(two).map((c) => c.key),
+      ['dT', 'T'],
+    );
+    assert.equal(sensorChannels(two)[0].label, 'ΔT');
+    assert.equal(sensorProbes(two).length, 2);
+    assert.equal(sensorProbes(sensor('gradient', 0, 0, 1, 1)).length, 0);
+  });
+
+  test('every probe is read against A, each on a channel named by its letters', () => {
+    const channels = sensorChannels(three);
+    assert.deepEqual(
+      channels.map((c) => [c.key, c.label]),
+      [
+        ['dT', 'B−A'],
+        ['dT3', 'C−A'],
+        ['T', 'T(A)'],
+      ],
+    );
+    const read = readSensor(three, slope).values;
+    close(read.dT, 0.5 * 60, 0.01, 'B − A');
+    close(read.dT3, 0.25 * 40, 0.01, 'C − A');
+    // …and all of them are logged unless some are picked.
+    assert.equal(loggedChannels(three).length, 2);
+    assert.deepEqual(
+      loggedChannels({ ...three, log: ['dT3'] }).map((c) => c.key),
+      ['dT3'],
+    );
+    const series = sensorSeries(three, [0, 1], [readSensor(three, slope), readSensor(three, slope)]);
+    assert.equal(series.dT3.length, 2);
+  });
+
+  test('a probe with a measuring area reads the mean of what is in it', () => {
+    // Left half 20 °C, right half 30 °C: an area astride the step reads between, a point does not.
+    const step = frame((x) => (x < 60 ? 20 : 30));
+    const point = sensor('delta', 0.1, 0.5, 0.5 + 0.02, 0.5);
+    close(readSensor(point, step).values.dT, 10, 1e-6, 'point');
+    const wide = shapeSensorProbe(sensor('delta', 0.1, 0.5, 0.5, 0.5), 1, 'rect');
+    assert.deepEqual(wide.areaB, { shape: 'rect', w: 0.15, h: 0.15 });
+    close(readSensor(wide, step).values.dT, 5, 1e-6, 'rectangle astride the step');
+    // An ellipse the same size takes its corners off, evenly on both sides.
+    close(readSensor(shapeSensorProbe(wide, 1, 'ellipse'), step).values.dT, 5, 1e-6, 'ellipse');
+    // Back to a point: the area is gone.
+    assert.equal(shapeSensorProbe(wide, 1, 'point').areaB, undefined);
+    // An area on the reference changes every reading.
+    const ref = shapeSensorProbe(sensor('delta', 0.5, 0.5, 0.9, 0.5), 0, 'rect');
+    close(readSensor(ref, step).values.dT, 5, 1e-6, 'reference astride the step');
+  });
+
+  test('a probe is added clear of the others, up to the most a sensor carries', () => {
+    let s = sensor('delta', 0.3, 0.5, 0.7, 0.5);
+    for (let i = 2; i < MAX_PROBES; i++) {
+      s = addSensorProbe(s, 300, 400);
+      const probes = sensorProbes(s);
+      assert.equal(probes.length, i + 1);
+      const added = probes[i];
+      assert.ok(added.x >= 0 && added.x <= 1 && added.y >= 0 && added.y <= 1);
+      for (const other of probes.slice(0, i))
+        assert.ok(Math.hypot((other.x - added.x) * 300, (other.y - added.y) * 400) >= 29, 'clear of the others');
+    }
+    assert.equal(addSensorProbe(s, 300, 400), s);
+    // A kind without probes takes none.
+    const ruler = sensor('gradient', 0.3, 0.5, 0.7, 0.5);
+    assert.equal(addSensorProbe(ruler, 300, 400), ruler);
+    // A sensor that logs a chosen few logs the new probe too.
+    assert.deepEqual(addSensorProbe({ ...three, log: ['dT'] }, 300, 400).log, ['dT', 'dT4']);
+  });
+
+  test('a probe taken off moves the later ones up, and what was logged goes with them', () => {
+    const four = {
+      ...sensor('delta', 0.1, 0.1, 0.5, 0.5),
+      areaB: { shape: 'rect' as const, w: 0.2, h: 0.2 },
+      more: [
+        { x: 0.2, y: 0.8 },
+        { x: 0.9, y: 0.9, area: { shape: 'ellipse' as const, w: 0.1, h: 0.1 } },
+      ],
+      log: ['dT', 'dT4'],
+    };
+    // C goes: D is the new C, and its tick with it.
+    const noC = removeSensorProbe(four, 2);
+    assert.deepEqual(sensorProbes(noC), [
+      { x: 0.1, y: 0.1 },
+      { x: 0.5, y: 0.5, area: { shape: 'rect', w: 0.2, h: 0.2 } },
+      { x: 0.9, y: 0.9, area: { shape: 'ellipse', w: 0.1, h: 0.1 } },
+    ]);
+    assert.deepEqual(noC.log, ['dT', 'dT3']);
+    // B goes: C is the new B and D the new C; the reference stays where it is.
+    const noB = removeSensorProbe(four, 1);
+    assert.deepEqual(sensorProbes(noB), [
+      { x: 0.1, y: 0.1 },
+      { x: 0.2, y: 0.8 },
+      { x: 0.9, y: 0.9, area: { shape: 'ellipse', w: 0.1, h: 0.1 } },
+    ]);
+    assert.deepEqual(noB.log, ['dT3']);
+    // The reference cannot be taken off, nor one of the last two.
+    assert.equal(removeSensorProbe(four, 0), four);
+    assert.equal(removeSensorProbe(two, 1), two);
+  });
+
+  test('the reference is A, and reads its own temperature beside the differences', () => {
+    // A stands on the pixel whose center is (30.5, 80.5) of the slope: 20 + 15.25 + 20.125.
+    close(readSensor(two, slope).values.T, 55.375, 0.01, 'T(A), two probes');
+    const read = readSensor(three, slope).values;
+    close(read.T, 55.375, 0.01, 'T(A), three probes');
+    // With it every probe's own temperature is in the table: B's is T(A) + (B − A).
+    close(read.T + read.dT, 85.375, 0.01, 'T(B)');
+    const own = sensorChannels(three).find((c) => c.key === 'T')!;
+    assert.equal(own.quantity, 'temp');
+    assert.equal(formatSensorValue(own, read.T, { cmPerPx: null }), '55.4 °C');
+    // The reference's area changes its temperature and, with it, every difference.
+    const step = frame((x) => (x < 60 ? 20 : 30));
+    const astride = shapeSensorProbe(sensor('delta', 0.5, 0.5, 0.9, 0.5), 0, 'rect');
+    close(readSensor(astride, step).values.T, 25, 1e-6, 'T(A) over its area');
+    // It is logged when it is picked, and a probe taken off leaves the pick alone.
+    const picked = { ...three, log: ['T', 'dT3'] };
+    assert.deepEqual(
+      loggedChannels(picked).map((c) => c.key),
+      ['dT3', 'T'],
+    );
+    assert.deepEqual(removeSensorProbe(picked, 1).log, ['T', 'dT']);
+    assert.equal(sensorSeries(three, [0, 1], [readSensor(three, slope), readSensor(three, slope)]).T.length, 2);
+  });
+
+  test('a move carries every probe, a drag one, and neither leaves the picture', () => {
+    const moved = moveSensor(three, 0.5, 0.5);
+    close(moved.x2, 1, 1e-9);
+    close(moved.more![0].y, 1, 1e-9);
+    close(moved.more![0].x, 0.5, 1e-9);
+    close(moved.y1, 0.75, 1e-9);
+    const dragged = dragSensorProbe(three, 2, 1.4, -0.2, 300, 400, 16);
+    assert.deepEqual(dragged.more, [{ x: 1, y: 0 }]);
+    assert.equal(dragged.x1, three.x1);
+    // A and B keep the gap any sensor's two points keep.
+    const near = dragSensorProbe(three, 0, 0.74, 0.5, 300, 400, 30);
+    close((near.x2 - near.x1) * 300, 30, 1e-6, 'gap');
+    // What a drag gives back is laid on the sensor as it is by then.
+    const laid = placedAs({ ...three, name: 'now', more: undefined }, dragged);
+    assert.equal(laid.name, 'now');
+    assert.deepEqual(laid.more, [{ x: 1, y: 0 }]);
+  });
+
+  test('an area grows both ways about its probe, and inward along the edge of the picture', () => {
+    const s = shapeSensorProbe(sensor('delta', 0.5, 0.5, 0.1, 0.1), 0, 'rect');
+    // The right-hand handle dragged to 0.7: as far again to the left.
+    const wider = resizeSensorProbe(s, 0, 1, 0, 0.7, 0.9, 300, 400, 24);
+    close(wider.areaA!.w, 0.4, 1e-9, 'width');
+    close(wider.areaA!.h, 0.15, 1e-9, 'height untouched');
+    close(wider.x1, 0.5, 1e-9, 'probe stays');
+    // Never smaller than the least.
+    close(resizeSensorProbe(s, 0, 1, 1, 0.5, 0.5, 300, 400, 24).areaA!.w * 300, 24, 1e-6, 'least');
+    // A probe near the left edge: the mirrored side stops there, the probe moves in.
+    const edge = shapeSensorProbe(sensor('delta', 0.1, 0.5, 0.9, 0.9), 0, 'ellipse');
+    const grown = resizeSensorProbe(edge, 0, 1, 0, 0.5, 0.5, 300, 400, 24);
+    close(grown.areaA!.w, 0.5, 1e-9, 'from the edge to the handle');
+    close(grown.x1, 0.25, 1e-9, 'probe at its centre');
+    // A point has nothing to resize.
+    assert.equal(resizeSensorProbe(two, 0, 1, 1, 0.9, 0.9, 300, 400, 24), two);
+  });
+
+  test('a document keeps the areas and the further probes, and drops what is broken', () => {
+    const kept = cleanSensor({
+      id: 'a',
+      kind: 'delta',
+      x1: 0.1,
+      y1: 0.1,
+      x2: 0.5,
+      y2: 0.5,
+      areaA: { shape: 'ellipse', w: 0.2, h: 3 },
+      areaB: { shape: 'blob', w: 0.2, h: 0.2 },
+      more: [{ x: 0.3, y: 2 }, { x: 'no' }, null, { x: 0.4, y: 0.4, area: { shape: 'rect', w: 0.1, h: 0 } }],
+      log: ['dT3', 'dT4', 'dT5'],
+    })!;
+    assert.deepEqual(kept.areaA, { shape: 'ellipse', w: 0.2, h: 1 });
+    assert.equal('areaB' in kept, false);
+    assert.deepEqual(kept.more, [
+      { x: 0.3, y: 1 },
+      { x: 0.4, y: 0.4 },
+    ]);
+    assert.deepEqual(kept.log, ['dT3', 'dT4']);
+    const many = cleanSensor({ ...two, more: Array.from({ length: 9 }, (_, i) => ({ x: i / 10, y: 0.5 })) })!;
+    assert.equal(sensorProbes(many).length, MAX_PROBES);
+    // Another kind carries none of it.
+    const ruler = cleanSensor({
+      ...sensor('gradient', 0, 0, 1, 1),
+      more: [{ x: 0.5, y: 0.5 }],
+      areaA: { shape: 'rect', w: 0.1, h: 0.1 },
+    })!;
+    assert.equal('more' in ruler, false);
+    assert.equal('areaA' in ruler, false);
+  });
+});

@@ -1,0 +1,2144 @@
+/*
+ * Virtual sensors: instruments put on a thermal picture that turn its pixels
+ * into one logged quantity each.
+ *
+ * A thermal camera is a temperature at every pixel. A thermometer reads one
+ * of them (or a patch), a thermoruler a line of them, a thermoprotractor an
+ * arc. Everything here is the next step: a RULE that makes a physical
+ * quantity out of several pixels — a difference between two points, the slope
+ * along a line, the direction heat runs in, where a front stands, how large
+ * the warm patch is, what a surface radiates — so the picture is read with
+ * instruments that have no counterpart on a lab bench.
+ *
+ * A sensor is a place on the picture (two normalized points, read as its
+ * geometry says: a point, a pair, a line, a ring or a box) and a kind — a
+ * differential thermometer may carry more probes than its two, each a point
+ * or an area like a thermometer's (sensorProbes). What a
+ * kind reads is in SENSOR_SPECS: its channels, the first of which is the one
+ * its label shows. A channel is read from ONE frame (readSensor) — so every
+ * sensor works on a still photo — unless it is marked `time`: a rate, a
+ * speed, an energy, which need the frames before and after (sensorSeries).
+ *
+ * Pure, and it imports nothing: no theme, no React, no native — the website
+ * runs the same file (its scripts/sync-lab-core.mjs copies it to
+ * src/measure/core/; edit it here, never there). Positions are normalized
+ * (0..1 of the picture). Lengths are in pixels of the THERMAL frame until a
+ * scale bar (the 'scale' kind) says how many centimetres a pixel is; angles
+ * are degrees as a protractor reads them on screen, 0 to the right and
+ * counter-clockwise positive, as in probeShapes.ts.
+ */
+
+// ---- What a sensor is ---------------------------------------------------------------------------------
+
+export type SensorKind =
+  | 'delta'
+  | 'rate'
+  | 'gradient'
+  | 'flux'
+  | 'front'
+  | 'width'
+  | 'edge'
+  | 'ring'
+  | 'loss'
+  | 'area'
+  | 'isoArea'
+  | 'hotSpot'
+  | 'calorimeter'
+  | 'spread'
+  | 'emissivity'
+  | 'scale';
+
+/**
+ * How a sensor's two points are read. `point`: only the first. `pair`: two
+ * probes, A and B. `line`: the segment A→B. `ring`: the first is the centre,
+ * the second a point of the rim. `box`: two opposite corners of a rectangle
+ * (or of the box an ellipse fills — VirtualSensor.ellipse).
+ */
+export type SensorGeometry = 'point' | 'pair' | 'line' | 'ring' | 'box';
+
+/**
+ * A probe's measuring area, as a thermometer's: a rectangle or an ellipse about its point, read as the
+ * mean of the pixels in it. Without one a probe reads the point it stands on.
+ */
+export interface ProbeArea {
+  shape: 'rect' | 'ellipse';
+  /** Its width and height, as parts of the picture's. */
+  w: number;
+  h: number;
+}
+
+/** One probe of a sensor that reads several places (SensorSpec.probes): where it is, and over what. */
+export interface SensorProbe {
+  x: number;
+  y: number;
+  area?: ProbeArea;
+}
+
+/** What a channel measures, which decides its unit and which channels can share an axis. */
+export type Quantity =
+  | 'temp' // a temperature, °C
+  | 'dtemp' // a temperature difference, K
+  | 'rate' // K per second
+  | 'grad' // K per pixel (per cm with a scale)
+  | 'len' // pixels (cm with a scale)
+  | 'speed' // pixels per second (cm/s with a scale)
+  | 'angle' // degrees
+  | 'percent'
+  | 'area' // pixels² (cm² with a scale)
+  | 'flux' // W/m²
+  | 'power' // W
+  | 'energy' // J
+  | 'ratio'; // dimensionless
+
+export interface VirtualSensor {
+  id: string;
+  kind: SensorKind;
+  /** Its label ("S3"); kept on it, like a thermometer's, so a delete renumbers nothing. */
+  name?: string;
+  /** Which of the series colours it draws in. */
+  colorIndex?: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** A box read as the ellipse that fills it. */
+  ellipse?: boolean;
+  /** delta: the measuring areas of A (x1, y1) and of B (x2, y2); absent = a point. */
+  areaA?: ProbeArea;
+  areaB?: ProbeArea;
+  /** delta: the probes after A and B — C, D, … — each read against A, as B is (sensorProbes). */
+  more?: SensorProbe[];
+  /** front / isoArea: the temperature that counts, °C. */
+  threshold?: number;
+  /** isoArea: count what is BELOW the threshold. hotSpot: follow the COLDEST point. */
+  below?: boolean;
+  /** loss: the surface's emissivity. */
+  emissivity?: number;
+  /** loss / emissivity: the surroundings' temperature, °C. */
+  ambient?: number;
+  /** loss: convection coefficient, W/(m²·K). */
+  h?: number;
+  /** gradient / flux: thermal conductivity, W/(m·K) — with a scale bar, turns a gradient into a heat flux. */
+  k?: number;
+  /** calorimeter: the mass under the region, grams, and its specific heat, J/(g·K). */
+  massG?: number;
+  specificHeat?: number;
+  /** scale: the real length of the bar, cm. */
+  lengthCm?: number;
+  /** emissivity: the reference patch's emissivity, and the one the camera was set to. */
+  refEmissivity?: number;
+  cameraEmissivity?: number;
+  /** The channels logged on the chart, by key; absent = the first one alone. */
+  log?: string[];
+}
+
+export interface SensorChannel {
+  key: string;
+  /** Its symbol, as the label and the chart write it ("ΔT"). */
+  label: string;
+  /** What it is, in words ("Temperature difference, B − A"). */
+  name: string;
+  quantity: Quantity;
+  /** Written with its sign ("+3.2"). */
+  signed?: boolean;
+  /** Needs the frames around this one: there is no reading on a single photo. */
+  time?: boolean;
+  /** Needs a scale bar (and, for a heat flux, a conductivity) before it has a reading at all. */
+  scale?: boolean;
+}
+
+export type SensorGroup =
+  | 'difference'
+  | 'gradient'
+  | 'line'
+  | 'region'
+  | 'time'
+  | 'radiation'
+  | 'calibration';
+
+/** One of the numbers a sensor is set up with (VirtualSensor's own optional fields). */
+export interface SensorParam {
+  key:
+    | 'threshold'
+    | 'emissivity'
+    | 'ambient'
+    | 'h'
+    | 'k'
+    | 'massG'
+    | 'specificHeat'
+    | 'lengthCm'
+    | 'refEmissivity'
+    | 'cameraEmissivity';
+  label: string;
+  /** 'temp' is entered in the page's temperature unit; anything else is printed after the box. */
+  unit: string;
+  /** What it is when the sensor carries none; null = none (the reading that needs it waits). */
+  def: number | null;
+  min: number;
+  max: number;
+  step: number;
+  help?: string;
+}
+
+export interface SensorSpec {
+  kind: SensorKind;
+  name: string;
+  geometry: SensorGeometry;
+  group: SensorGroup;
+  /** One line: what it measures. */
+  what: string;
+  /** One line: what it is for. */
+  use: string;
+  /** Its channels; the first is the one its label shows and the chart logs by default. */
+  channels: SensorChannel[];
+  params: SensorParam[];
+  /** Has a "below" switch, and what the switch is called. */
+  belowLabel?: string;
+  /**
+   * Its two points are probes, A the reference — always: more can be added (VirtualSensor.more), each
+   * with a measuring area of its own, and each read against A on a channel of its own (sensorChannels).
+   * The kind's last channel is the reference's own temperature.
+   */
+  probes?: boolean;
+}
+
+const P = {
+  threshold: (label: string): SensorParam => ({
+    key: 'threshold',
+    label,
+    unit: 'temp',
+    def: null,
+    min: -50,
+    max: 600,
+    step: 0.5,
+  }),
+  ambient: (label: string): SensorParam => ({
+    key: 'ambient',
+    label,
+    unit: 'temp',
+    def: 22,
+    min: -50,
+    max: 100,
+    step: 0.5,
+  }),
+  k: {
+    key: 'k',
+    label: 'Thermal conductivity k',
+    unit: 'W/(m·K)',
+    def: null,
+    min: 0.01,
+    max: 500,
+    step: 0.1,
+    help: 'With a scale bar on the picture, the gradient is also read as a heat flux, q = k·|∇T|. Aluminum is about 237, glass 1, wood 0.15, water 0.6.',
+  } as SensorParam,
+};
+
+export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
+  delta: {
+    kind: 'delta',
+    name: 'Differential thermometer',
+    geometry: 'pair',
+    group: 'difference',
+    what: 'How much warmer one place is than another, B − A. More can be added, each a point or an area, and each read against A, the reference.',
+    use: 'What drives heat from one place to another. The camera’s own drift is the same at every probe and cancels.',
+    channels: [
+      {
+        key: 'dT',
+        label: 'ΔT',
+        name: 'Temperature difference, B − A',
+        quantity: 'dtemp',
+        signed: true,
+      },
+      // What the differences are differences from: with it, every probe's own temperature is in the log.
+      {
+        key: 'T',
+        label: 'T(A)',
+        name: 'Temperature at A, the reference',
+        quantity: 'temp',
+      },
+    ],
+    params: [],
+    probes: true,
+  },
+  rate: {
+    kind: 'rate',
+    name: 'Rate sensor',
+    geometry: 'point',
+    group: 'time',
+    what: 'How fast a point is heating or cooling, dT/dt.',
+    use: 'Plotted against a temperature difference, Newton’s law of cooling is a straight line.',
+    channels: [
+      {
+        key: 'rate',
+        label: 'dT/dt',
+        name: 'Rate of temperature change',
+        quantity: 'rate',
+        signed: true,
+        time: true,
+      },
+      { key: 'T', label: 'T', name: 'Temperature', quantity: 'temp' },
+    ],
+    params: [],
+  },
+  gradient: {
+    kind: 'gradient',
+    name: 'Gradient ruler',
+    geometry: 'line',
+    group: 'gradient',
+    what: 'The slope of the temperature along a line, dT/dx, from A to B.',
+    use: 'Fourier’s law: the heat conducted is proportional to it. A slope that stops changing is a steady state.',
+    channels: [
+      {
+        key: 'grad',
+        label: 'dT/dx',
+        name: 'Temperature gradient along the line',
+        quantity: 'grad',
+        signed: true,
+      },
+      {
+        key: 'drop',
+        label: 'ΔT',
+        name: 'Change from A to B along the fitted line',
+        quantity: 'dtemp',
+        signed: true,
+      },
+      {
+        key: 'q',
+        label: 'q',
+        name: 'Conducted heat flux, k·|dT/dx|',
+        quantity: 'flux',
+        scale: true,
+      },
+    ],
+    params: [P.k],
+  },
+  flux: {
+    kind: 'flux',
+    name: 'Heat flux sensor',
+    geometry: 'ring',
+    group: 'gradient',
+    what: 'Which way heat runs across a small disc, and how steeply the temperature falls there.',
+    use: 'A compass for heat: its needle points from hot to cold, and both its size and its direction are logged.',
+    channels: [
+      {
+        key: 'mag',
+        label: '|∇T|',
+        name: 'Size of the temperature gradient',
+        quantity: 'grad',
+      },
+      {
+        key: 'dir',
+        label: 'θ',
+        name: 'Direction heat flows in',
+        quantity: 'angle',
+      },
+      {
+        key: 'q',
+        label: 'q',
+        name: 'Conducted heat flux, k·|∇T|',
+        quantity: 'flux',
+        scale: true,
+      },
+    ],
+    params: [P.k],
+  },
+  front: {
+    kind: 'front',
+    name: 'Front sensor',
+    geometry: 'line',
+    group: 'line',
+    what: 'Where along a line the temperature crosses a set value, measured from A.',
+    use: 'Follows a front as it travels: heat spreading down a rod (x grows as √t), water soaking into paper, a liquid level.',
+    channels: [
+      {
+        key: 'pos',
+        label: 'x',
+        name: 'Position of the front from A',
+        quantity: 'len',
+      },
+      {
+        key: 'speed',
+        label: 'v',
+        name: 'Speed of the front',
+        quantity: 'speed',
+        signed: true,
+        time: true,
+      },
+    ],
+    params: [P.threshold('Front temperature')],
+  },
+  width: {
+    kind: 'width',
+    name: 'Width sensor',
+    geometry: 'line',
+    group: 'line',
+    what: 'The width of a warm or cold spot across a line, at half its height.',
+    use: 'A spot of heat widens as it diffuses: its width squared grows in proportion to time, and the slope is the diffusivity.',
+    channels: [
+      {
+        key: 'width',
+        label: 'w',
+        name: 'Width at half height',
+        quantity: 'len',
+      },
+      {
+        key: 'height',
+        label: 'ΔT',
+        name: 'Height of the spot over its surroundings',
+        quantity: 'dtemp',
+        signed: true,
+      },
+      {
+        key: 'peak',
+        label: 'T',
+        name: 'Temperature at the peak',
+        quantity: 'temp',
+      },
+    ],
+    params: [],
+  },
+  edge: {
+    kind: 'edge',
+    name: 'Edge sensor',
+    geometry: 'line',
+    group: 'line',
+    what: 'Where along a line the temperature changes most sharply, and by how much.',
+    use: 'Finds a boundary with no value to set: the level of a liquid in a cup, the rim of an object, the edge of a wet patch.',
+    channels: [
+      {
+        key: 'pos',
+        label: 'x',
+        name: 'Position of the edge from A',
+        quantity: 'len',
+      },
+      {
+        key: 'step',
+        label: 'ΔT',
+        name: 'Temperature step across the edge',
+        quantity: 'dtemp',
+        signed: true,
+      },
+      {
+        key: 'speed',
+        label: 'v',
+        name: 'Speed of the edge',
+        quantity: 'speed',
+        signed: true,
+        time: true,
+      },
+    ],
+    params: [],
+  },
+  ring: {
+    kind: 'ring',
+    name: 'Ring sensor',
+    geometry: 'ring',
+    group: 'difference',
+    what: 'Round a circle: the direction of the hottest point, and the spread between hottest and coldest.',
+    use: 'Whether something round is heated evenly — a pan on a burner, a cup, a wheel — as one curve against time.',
+    channels: [
+      {
+        key: 'range',
+        label: 'ΔT',
+        name: 'Hottest − coldest round the ring',
+        quantity: 'dtemp',
+      },
+      {
+        key: 'hot',
+        label: 'θ',
+        name: 'Direction of the hottest point',
+        quantity: 'angle',
+      },
+      {
+        key: 'mean',
+        label: 'T̄',
+        name: 'Mean round the ring',
+        quantity: 'temp',
+      },
+    ],
+    params: [],
+  },
+  loss: {
+    kind: 'loss',
+    name: 'Heat loss sensor',
+    geometry: 'box',
+    group: 'radiation',
+    what: 'What a surface gives off to its surroundings, by radiation and by convection, per square meter.',
+    use: 'The Stefan–Boltzmann law on a real surface: a window, a mug, a hand. With a scale bar it is also a power in watts.',
+    channels: [
+      {
+        key: 'q',
+        label: 'q',
+        name: 'Heat given off, εσ(T⁴ − T₀⁴) + h(T − T₀)',
+        quantity: 'flux',
+        signed: true,
+      },
+      {
+        key: 'P',
+        label: 'P',
+        name: 'Power given off by the region',
+        quantity: 'power',
+        signed: true,
+        scale: true,
+      },
+      {
+        key: 'T',
+        label: 'T̄',
+        name: 'Mean temperature of the region',
+        quantity: 'temp',
+      },
+    ],
+    params: [
+      {
+        key: 'emissivity',
+        label: 'Emissivity ε',
+        unit: '',
+        def: 0.95,
+        min: 0.01,
+        max: 1,
+        step: 0.01,
+      },
+      P.ambient('Surroundings T₀'),
+      {
+        key: 'h',
+        label: 'Convection h',
+        unit: 'W/(m²·K)',
+        def: 10,
+        min: 0,
+        max: 500,
+        step: 1,
+        help: 'About 5–10 in still air, 25 or more in a draft. Set 0 to read radiation alone.',
+      },
+    ],
+  },
+  area: {
+    kind: 'area',
+    name: 'Area sensor',
+    geometry: 'box',
+    group: 'region',
+    what: 'A region’s mean, hottest and coldest temperatures, and how uneven it is (σ).',
+    use: 'How uniform a surface is, and how that changes: a plate warming up, a wall, a patch of skin.',
+    channels: [
+      { key: 'mean', label: 'T̄', name: 'Mean temperature', quantity: 'temp' },
+      {
+        key: 'sd',
+        label: 'σ',
+        name: 'Standard deviation (unevenness)',
+        quantity: 'dtemp',
+      },
+      {
+        key: 'max',
+        label: 'Tmax',
+        name: 'Hottest temperature',
+        quantity: 'temp',
+      },
+      {
+        key: 'min',
+        label: 'Tmin',
+        name: 'Coldest temperature',
+        quantity: 'temp',
+      },
+    ],
+    params: [],
+  },
+  isoArea: {
+    kind: 'isoArea',
+    name: 'Isotherm area sensor',
+    geometry: 'box',
+    group: 'region',
+    what: 'How much of a region is hotter (or colder) than a set temperature.',
+    use: 'An ice cube shrinking, a wet patch drying, a heated zone growing: an area against time.',
+    channels: [
+      {
+        key: 'frac',
+        label: 'A',
+        name: 'Share of the region past the temperature',
+        quantity: 'percent',
+      },
+      {
+        key: 'area',
+        label: 'A',
+        name: 'Area past the temperature',
+        quantity: 'area',
+        scale: true,
+      },
+    ],
+    params: [P.threshold('Temperature')],
+    belowLabel: 'Count what is colder',
+  },
+  hotSpot: {
+    kind: 'hotSpot',
+    name: 'Hot-spot tracker',
+    geometry: 'box',
+    group: 'region',
+    what: 'The hottest (or coldest) point of a region: its temperature, and where it is.',
+    use: 'Follows something that moves — a plume, a droplet, a front — and logs its path and its speed.',
+    channels: [
+      {
+        key: 'T',
+        label: 'T',
+        name: 'Temperature of the spot',
+        quantity: 'temp',
+      },
+      {
+        key: 'x',
+        label: 'x',
+        name: 'Position, to the right of the center',
+        quantity: 'len',
+        signed: true,
+      },
+      {
+        key: 'y',
+        label: 'y',
+        name: 'Position, above the center',
+        quantity: 'len',
+        signed: true,
+      },
+      {
+        key: 'speed',
+        label: 'v',
+        name: 'Speed of the spot',
+        quantity: 'speed',
+        time: true,
+      },
+    ],
+    params: [],
+    belowLabel: 'Follow the coldest point',
+  },
+  calorimeter: {
+    kind: 'calorimeter',
+    name: 'Calorimeter sensor',
+    geometry: 'box',
+    group: 'time',
+    what: 'The heat a known mass has taken in since the start, Q = m·c·ΔT, and the power, m·c·dT/dt.',
+    use: 'Energy from a temperature curve: the power of a heater, the heat a reaction gives off, the heat of melting.',
+    channels: [
+      {
+        key: 'Q',
+        label: 'Q',
+        name: 'Heat taken in since the first frame',
+        quantity: 'energy',
+        signed: true,
+        time: true,
+      },
+      {
+        key: 'P',
+        label: 'P',
+        name: 'Power, m·c·dT/dt',
+        quantity: 'power',
+        signed: true,
+        time: true,
+      },
+      {
+        key: 'T',
+        label: 'T̄',
+        name: 'Mean temperature of the region',
+        quantity: 'temp',
+      },
+    ],
+    params: [
+      {
+        key: 'massG',
+        label: 'Mass',
+        unit: 'g',
+        def: 100,
+        min: 0.01,
+        max: 100000,
+        step: 1,
+      },
+      {
+        key: 'specificHeat',
+        label: 'Specific heat c',
+        unit: 'J/(g·K)',
+        def: 4.18,
+        min: 0.01,
+        max: 20,
+        step: 0.01,
+        help: 'Water 4.18, ice 2.1, aluminum 0.90, copper 0.39, glass 0.84.',
+      },
+    ],
+  },
+  spread: {
+    kind: 'spread',
+    name: 'Distribution sensor',
+    geometry: 'box',
+    group: 'region',
+    what: 'How a region’s temperatures are spread: their median, and the range the middle 90% span.',
+    use: 'Draws the region’s histogram on the picture. Two peaks are two materials, or a phase change under way.',
+    channels: [
+      {
+        key: 'spread',
+        label: 'ΔT',
+        name: 'Range of the middle 90%',
+        quantity: 'dtemp',
+      },
+      {
+        key: 'median',
+        label: 'T₅₀',
+        name: 'Median temperature',
+        quantity: 'temp',
+      },
+    ],
+    params: [],
+  },
+  emissivity: {
+    kind: 'emissivity',
+    name: 'Emissivity sensor',
+    geometry: 'pair',
+    group: 'radiation',
+    what: 'The emissivity of a surface (B), from a patch of known emissivity beside it (A) at the same temperature.',
+    use: 'Put tape or paint on the object, A on it and B on the bare surface. An estimate: it needs the object well above or below the room.',
+    channels: [
+      { key: 'eps', label: 'ε', name: 'Emissivity at B', quantity: 'ratio' },
+    ],
+    params: [
+      {
+        key: 'refEmissivity',
+        label: 'Emissivity of the reference (A)',
+        unit: '',
+        def: 0.95,
+        min: 0.05,
+        max: 1,
+        step: 0.01,
+      },
+      {
+        key: 'cameraEmissivity',
+        label: 'Emissivity the camera was set to',
+        unit: '',
+        def: 0.95,
+        min: 0.05,
+        max: 1,
+        step: 0.01,
+      },
+      P.ambient('Reflected temperature'),
+    ],
+  },
+  scale: {
+    kind: 'scale',
+    name: 'Length scale',
+    geometry: 'line',
+    group: 'calibration',
+    what: 'A known length on the picture: lay it along something you have measured, and say how long that is.',
+    use: 'With it, every sensor reads in centimeters: a gradient in °C/cm, an area in cm², a speed in cm/s, a flux in W/m².',
+    channels: [],
+    params: [
+      {
+        key: 'lengthCm',
+        label: 'Its real length',
+        unit: 'cm',
+        def: 10,
+        min: 0.01,
+        max: 100000,
+        step: 0.1,
+      },
+    ],
+  },
+};
+
+/** The kinds, in the order the library lists them. */
+export const SENSOR_KINDS: SensorKind[] = [
+  'delta',
+  'ring',
+  'gradient',
+  'flux',
+  'front',
+  'edge',
+  'width',
+  'area',
+  'spread',
+  'isoArea',
+  'hotSpot',
+  'rate',
+  'calorimeter',
+  'loss',
+  'emissivity',
+  'scale',
+];
+
+export const SENSOR_GROUPS: { group: SensorGroup; title: string }[] = [
+  { group: 'difference', title: 'Differences' },
+  { group: 'gradient', title: 'Gradients and heat flow' },
+  { group: 'line', title: 'Along a line' },
+  { group: 'region', title: 'Over a region' },
+  { group: 'time', title: 'Over time' },
+  { group: 'radiation', title: 'Radiation' },
+  { group: 'calibration', title: 'Calibration' },
+];
+
+export const isSensorKind = (v: unknown): v is SensorKind =>
+  typeof v === 'string' && v in SENSOR_SPECS;
+
+/** A sensor's parameter: the one it carries, else the kind's default (null where there is none). */
+export function sensorParam(
+  sensor: VirtualSensor,
+  key: SensorParam['key'],
+): number | null {
+  const own = sensor[key];
+  if (typeof own === 'number' && Number.isFinite(own)) return own;
+  return SENSOR_SPECS[sensor.kind].params.find(p => p.key === key)?.def ?? null;
+}
+
+/** The most probes one sensor carries, A and B among them. */
+export const MAX_PROBES = 6;
+/** Which of a sensor's probes the others are read against, by its place among them: A, always. */
+export const REFERENCE_PROBE = 0;
+/** A probe's letter, by its place among the sensor's probes: A, B, C, … */
+export const probeLetter = (index: number) => 'ABCDEFGH'[index] ?? '?';
+
+/**
+ * The channel a probe's difference from the reference is on, by the probe's place among the sensor's
+ * probes: B's is the one a sensor of two probes has.
+ */
+const probeChannelKey = (index: number) =>
+  index === 1 ? 'dT' : `dT${index + 1}`;
+
+/**
+ * A sensor's probes, A — the reference — first and B second: its two points with their areas, then the
+ * ones added after. Empty for a kind that has none.
+ */
+export function sensorProbes(
+  sensor: Pick<
+    VirtualSensor,
+    'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'areaA' | 'areaB' | 'more'
+  >,
+): SensorProbe[] {
+  if (!SENSOR_SPECS[sensor.kind].probes) return [];
+  const probe = (x: number, y: number, area?: ProbeArea): SensorProbe =>
+    area ? { x, y, area } : { x, y };
+  return [
+    probe(sensor.x1, sensor.y1, sensor.areaA),
+    probe(sensor.x2, sensor.y2, sensor.areaB),
+    ...(sensor.more ?? []).slice(0, MAX_PROBES - 2),
+  ];
+}
+
+/** The sensor with these probes in place of its own (at least A and B; what is past MAX_PROBES is dropped). */
+export function withSensorProbes<T extends VirtualSensor>(
+  sensor: T,
+  probes: SensorProbe[],
+): T {
+  if (probes.length < 2) return sensor;
+  const [a, b, ...rest] = probes;
+  const out: T = { ...sensor, x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+  if (a.area) out.areaA = a.area;
+  else delete out.areaA;
+  if (b.area) out.areaB = b.area;
+  else delete out.areaB;
+  if (rest.length) out.more = rest.slice(0, MAX_PROBES - 2);
+  else delete out.more;
+  return out;
+}
+
+/**
+ * A sensor's channels: its kind's — or, for one that carries more probes than two, a difference for each
+ * probe but the reference, named by the letters ("B−A", "C−A"), and then the reference's own temperature.
+ */
+export function sensorChannels(
+  sensor: Pick<VirtualSensor, 'kind' | 'more'>,
+): SensorChannel[] {
+  const spec = SENSOR_SPECS[sensor.kind];
+  const extra = spec.probes
+    ? Math.min(MAX_PROBES - 2, sensor.more?.length ?? 0)
+    : 0;
+  if (!extra) return spec.channels;
+  const ref = probeLetter(REFERENCE_PROBE);
+  const out: SensorChannel[] = [];
+  for (let index = 0; index < extra + 2; index++) {
+    if (index === REFERENCE_PROBE) continue;
+    const letter = probeLetter(index);
+    out.push({
+      key: probeChannelKey(index),
+      label: `${letter}−${ref}`,
+      name: `Temperature difference, ${letter} − ${ref}`,
+      quantity: 'dtemp',
+      signed: true,
+    });
+  }
+  return [...out, ...spec.channels.filter(c => c.quantity !== 'dtemp')];
+}
+
+/**
+ * The channels a sensor logs on the chart: the ones picked (VirtualSensor.log), else its first — or, for
+ * a sensor of probes, every probe's difference (the reference's own temperature is in the table, not on
+ * the chart, unless it is picked).
+ */
+export function loggedChannels(sensor: VirtualSensor): SensorChannel[] {
+  const all = sensorChannels(sensor);
+  if (!all.length) return [];
+  const picked = Array.isArray(sensor.log)
+    ? all.filter(c => sensor.log!.includes(c.key))
+    : [];
+  if (picked.length) return picked;
+  return SENSOR_SPECS[sensor.kind].probes
+    ? all.filter(c => c.quantity === 'dtemp')
+    : [all[0]];
+}
+
+// ---- Documents ----------------------------------------------------------------------------------------
+
+const num = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v);
+const OPTIONAL_NUMBERS: SensorParam['key'][] = [
+  'threshold',
+  'emissivity',
+  'ambient',
+  'h',
+  'k',
+  'massG',
+  'specificHeat',
+  'lengthCm',
+  'refEmissivity',
+  'cameraEmissivity',
+];
+
+function cleanArea(raw: unknown): ProbeArea | null {
+  const a = raw as Partial<ProbeArea> | null | undefined;
+  if (!a || (a.shape !== 'rect' && a.shape !== 'ellipse')) return null;
+  if (!num(a.w) || !num(a.h) || a.w <= 0 || a.h <= 0) return null;
+  return { shape: a.shape, w: Math.min(1, a.w), h: Math.min(1, a.h) };
+}
+
+/**
+ * A sensor as a document keeps it, rebuilt field by field: nothing rides along, nothing is undefined
+ * (Firestore refuses that), and what says only the default is left off. Null for anything that is not
+ * a whole sensor — a document is not validated on the way in.
+ */
+export function cleanSensor(raw: unknown): VirtualSensor | null {
+  const s = raw as Partial<VirtualSensor> | null | undefined;
+  if (!s || typeof s.id !== 'string' || !s.id || !isSensorKind(s.kind))
+    return null;
+  if (!num(s.x1) || !num(s.y1) || !num(s.x2) || !num(s.y2)) return null;
+  const out: VirtualSensor = {
+    id: s.id,
+    kind: s.kind,
+    x1: s.x1,
+    y1: s.y1,
+    x2: s.x2,
+    y2: s.y2,
+  };
+  if (typeof s.name === 'string' && s.name.trim()) out.name = s.name.trim();
+  if (num(s.colorIndex) && Number.isInteger(s.colorIndex) && s.colorIndex >= 0)
+    out.colorIndex = s.colorIndex;
+  if (s.ellipse === true) out.ellipse = true;
+  if (s.below === true) out.below = true;
+  if (SENSOR_SPECS[s.kind].probes) {
+    const areaA = cleanArea(s.areaA);
+    if (areaA) out.areaA = areaA;
+    const areaB = cleanArea(s.areaB);
+    if (areaB) out.areaB = areaB;
+    const more: SensorProbe[] = [];
+    for (const item of Array.isArray(s.more) ? s.more : []) {
+      const p = item as Partial<SensorProbe> | null | undefined;
+      if (!p || !num(p.x) || !num(p.y)) continue;
+      const probe: SensorProbe = {
+        x: Math.min(1, Math.max(0, p.x)),
+        y: Math.min(1, Math.max(0, p.y)),
+      };
+      const area = cleanArea(p.area);
+      if (area) probe.area = area;
+      more.push(probe);
+      if (more.length >= MAX_PROBES - 2) break;
+    }
+    if (more.length) out.more = more;
+  }
+  for (const key of OPTIONAL_NUMBERS) {
+    const v = s[key];
+    if (num(v)) out[key] = v;
+  }
+  if (Array.isArray(s.log)) {
+    const keys = sensorChannels(out).map(c => c.key);
+    const log = s.log.filter(
+      (k): k is string => typeof k === 'string' && keys.includes(k),
+    );
+    if (log.length) out.log = log;
+  }
+  return out;
+}
+
+/** The sensors of a document's list, the broken ones left out. */
+export function cleanSensors(raw: unknown): VirtualSensor[] {
+  if (!Array.isArray(raw)) return [];
+  const out: VirtualSensor[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const s = cleanSensor(item);
+    if (s && !seen.has(s.id)) {
+      seen.add(s.id);
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+// ---- Geometry -----------------------------------------------------------------------------------------
+
+const clamp = (v: number, lo: number, hi: number) =>
+  Math.min(hi, Math.max(lo, v));
+const clamp01 = (v: number) => clamp(v, 0, 1);
+
+/**
+ * A new sensor's two points, at (cx, cy) px of a view `w` × `h` px: sized from the view's shorter side so
+ * a ring is a circle and a box a square on the picture, and nudged inside it.
+ */
+export function newSensorPoints(
+  kind: SensorKind,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+): { x1: number; y1: number; x2: number; y2: number } {
+  const short = Math.min(w, h);
+  const geometry = SENSOR_SPECS[kind].geometry;
+  const half =
+    geometry === 'ring'
+      ? 0.1 * short
+      : geometry === 'box'
+      ? 0.12 * short
+      : 0.2 * short;
+  const x = clamp(cx, half, Math.max(half, w - half));
+  const y = clamp(cy, half, Math.max(half, h - half));
+  const fx = (v: number) => clamp01(v / w);
+  const fy = (v: number) => clamp01(v / h);
+  switch (geometry) {
+    case 'point':
+      return { x1: fx(x), y1: fy(y), x2: fx(x), y2: fy(y) };
+    case 'ring':
+      return { x1: fx(x), y1: fy(y), x2: fx(x + half), y2: fy(y) };
+    case 'box':
+      return {
+        x1: fx(x - half),
+        y1: fy(y - half),
+        x2: fx(x + half),
+        y2: fy(y + half),
+      };
+    default:
+      // A pair and a line lie across.
+      return { x1: fx(x - half), y1: fy(y), x2: fx(x + half), y2: fy(y) };
+  }
+}
+
+/** The sensor moved by (dx, dy) of the picture, stopped where any of its points would leave it. */
+export function moveSensor<
+  T extends {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    more?: SensorProbe[];
+  },
+>(s: T, dx: number, dy: number): T {
+  const xs = [s.x1, s.x2, ...(s.more ?? []).map(p => p.x)];
+  const ys = [s.y1, s.y2, ...(s.more ?? []).map(p => p.y)];
+  const mx = clamp(dx, -Math.min(...xs), 1 - Math.max(...xs));
+  const my = clamp(dy, -Math.min(...ys), 1 - Math.max(...ys));
+  const out = {
+    ...s,
+    x1: s.x1 + mx,
+    y1: s.y1 + my,
+    x2: s.x2 + mx,
+    y2: s.y2 + my,
+  };
+  if (s.more?.length)
+    out.more = s.more.map(p => ({ ...p, x: p.x + mx, y: p.y + my }));
+  return out;
+}
+
+/**
+ * One of the sensor's two points dragged to (fx, fy) of the picture, in a view `w` × `h` px: kept on the
+ * picture, and at least `minPx` of the view from the other point, so a line stays a line and a box a box
+ * (a box is kept that far apart both ways). A point sensor's two points move as one. A ring's rim is also
+ * kept short of the nearest edge of the picture, so all of the circle is read.
+ */
+export function dragSensorPoint<
+  T extends {
+    kind: SensorKind;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  },
+>(
+  s: T,
+  which: 1 | 2,
+  fx: number,
+  fy: number,
+  w: number,
+  h: number,
+  minPx: number,
+): T {
+  const geometry = SENSOR_SPECS[s.kind].geometry;
+  const x = clamp01(fx);
+  const y = clamp01(fy);
+  if (geometry === 'point') return { ...s, x1: x, y1: y, x2: x, y2: y };
+  // A ring's centre dragged: the ring goes with it, its radius kept.
+  if (geometry === 'ring' && which === 1)
+    return moveSensor(s, x - s.x1, y - s.y1);
+  const ox = which === 1 ? s.x2 : s.x1;
+  const oy = which === 1 ? s.y2 : s.y1;
+  let nx = x;
+  let ny = y;
+  if (geometry === 'box') {
+    // Kept apart both ways; where the picture's edge is in the way, on the other side of the fixed corner.
+    const apart = (v: number, o: number, gap: number) => {
+      if (Math.abs(v - o) >= gap) return v;
+      const out = v >= o ? o + gap : o - gap;
+      return out >= 0 && out <= 1 ? out : v >= o ? o - gap : o + gap;
+    };
+    nx = clamp01(apart(nx, ox, minPx / w));
+    ny = clamp01(apart(ny, oy, minPx / h));
+  } else {
+    let dx = (nx - ox) * w;
+    let dy = (ny - oy) * h;
+    let len = Math.hypot(dx, dy);
+    if (len < 1e-6) {
+      dx = 1;
+      dy = 0;
+      len = 1;
+    }
+    if (geometry === 'ring') {
+      // The rim: no further out than the nearest edge of the picture is from the centre.
+      const room = Math.min(ox * w, (1 - ox) * w, oy * h, (1 - oy) * h);
+      const want = Math.max(Math.min(minPx, room), Math.min(len, room));
+      nx = ox + ((dx / len) * want) / w;
+      ny = oy + ((dy / len) * want) / h;
+    } else if (len < minPx) {
+      nx = clamp01(ox + ((dx / len) * minPx) / w);
+      ny = clamp01(oy + ((dy / len) * minPx) / h);
+      // Pushed against the picture's edge: take the room on the other side.
+      if (Math.hypot((nx - ox) * w, (ny - oy) * h) < minPx - 0.5) {
+        nx = clamp01(ox - ((dx / len) * minPx) / w);
+        ny = clamp01(oy - ((dy / len) * minPx) / h);
+      }
+    }
+  }
+  return which === 1 ? { ...s, x1: nx, y1: ny } : { ...s, x2: nx, y2: ny };
+}
+
+// ---- Probes -------------------------------------------------------------------------------------------
+
+/** The size a measuring area starts at, as a part of the picture each way (a thermometer's own). */
+const DEFAULT_PROBE_AREA = 0.15;
+
+/**
+ * `to` put where `from` is — its points, its further probes and their areas — and nothing else of it
+ * changed: what a drag hands back, laid on the sensor as it is by then.
+ */
+export function placedAs<T extends VirtualSensor>(
+  to: T,
+  from: VirtualSensor,
+): T {
+  const out: T = { ...to, x1: from.x1, y1: from.y1, x2: from.x2, y2: from.y2 };
+  if (from.areaA) out.areaA = from.areaA;
+  else delete out.areaA;
+  if (from.areaB) out.areaB = from.areaB;
+  else delete out.areaB;
+  if (from.more?.length) out.more = from.more;
+  else delete out.more;
+  return out;
+}
+
+/**
+ * One more probe on a sensor that takes them, in a view `w` × `h` px: about as far from the reference as
+ * the first of the others is, in the first direction round it that is on the picture and clear of the probes already there. The
+ * sensor itself where it is full (MAX_PROBES) or has no probes. A sensor that logs a chosen few of its
+ * readings logs the new one too.
+ */
+export function addSensorProbe<T extends VirtualSensor>(
+  sensor: T,
+  w: number,
+  h: number,
+): T {
+  const probes = sensorProbes(sensor);
+  if (probes.length < 2 || probes.length >= MAX_PROBES) return sensor;
+  const short = Math.min(w, h);
+  const a = probes[1];
+  const ref = probes[REFERENCE_PROBE];
+  const ax = (a.x - ref.x) * w;
+  const ay = (a.y - ref.y) * h;
+  const reach = clamp(Math.hypot(ax, ay), 0.15 * short, 0.35 * short);
+  const from = Math.atan2(ay, ax);
+  const clear = 0.1 * short;
+  let best: SensorProbe | null = null;
+  for (const turn of [60, -60, 120, -120, 180, 30, -30, 90, -90, 150, -150]) {
+    const t = from + (turn * Math.PI) / 180;
+    const x = ref.x + (Math.cos(t) * reach) / w;
+    const y = ref.y + (Math.sin(t) * reach) / h;
+    const at = { x: clamp01(x), y: clamp01(y) };
+    best ??= at;
+    if (x < 0.03 || x > 0.97 || y < 0.03 || y > 0.97) continue;
+    if (probes.some(p => Math.hypot((p.x - x) * w, (p.y - y) * h) < clear))
+      continue;
+    best = at;
+    break;
+  }
+  const out = withSensorProbes(sensor, [...probes, best!]);
+  if (Array.isArray(sensor.log) && sensor.log.length)
+    out.log = [...sensor.log, probeChannelKey(probes.length)];
+  return out;
+}
+
+/**
+ * The sensor without one of its probes. The reference stays, and so do two probes at least: asked for
+ * either, it is the sensor itself. The probes after the one taken off move up a letter, and what was
+ * logged of each goes with it.
+ */
+export function removeSensorProbe<T extends VirtualSensor>(
+  sensor: T,
+  index: number,
+): T {
+  const probes = sensorProbes(sensor);
+  if (probes.length <= 2 || index === REFERENCE_PROBE || !probes[index])
+    return sensor;
+  const out = withSensorProbes(
+    sensor,
+    probes.filter((_, i) => i !== index),
+  );
+  if (Array.isArray(sensor.log)) {
+    // What is not a probe's difference (the reference's temperature) is kept as it is.
+    const diffs = probes.map((_, i) => probeChannelKey(i));
+    const log = sensor.log.filter(key => !diffs.includes(key));
+    probes.forEach((_, i) => {
+      if (i !== index && sensor.log!.includes(probeChannelKey(i)))
+        log.push(probeChannelKey(i > index ? i - 1 : i));
+    });
+    if (log.length) out.log = log;
+    else delete out.log;
+  }
+  return out;
+}
+
+/** The sensor with one probe read over a rectangle or an ellipse — or, 'point', over none. */
+export function shapeSensorProbe<T extends VirtualSensor>(
+  sensor: T,
+  index: number,
+  shape: 'point' | ProbeArea['shape'],
+): T {
+  const probes = sensorProbes(sensor);
+  const probe = probes[index];
+  if (!probe) return sensor;
+  const next = probes.slice();
+  if (shape === 'point') next[index] = { x: probe.x, y: probe.y };
+  else
+    next[index] = {
+      x: probe.x,
+      y: probe.y,
+      area: {
+        shape,
+        w: probe.area?.w ?? DEFAULT_PROBE_AREA,
+        h: probe.area?.h ?? DEFAULT_PROBE_AREA,
+      },
+    };
+  return withSensorProbes(sensor, next);
+}
+
+/**
+ * One probe dragged to (fx, fy) of the picture, in a view `w` × `h` px: kept on the picture, and A and B
+ * at least `minPx` of the view apart, as dragSensorPoint keeps any sensor's two points.
+ */
+export function dragSensorProbe<T extends VirtualSensor>(
+  sensor: T,
+  index: number,
+  fx: number,
+  fy: number,
+  w: number,
+  h: number,
+  minPx: number,
+): T {
+  if (index === 0 || index === 1)
+    return dragSensorPoint(sensor, index === 0 ? 1 : 2, fx, fy, w, h, minPx);
+  const at = index - 2;
+  if (!sensor.more?.[at]) return sensor;
+  const more = sensor.more.slice();
+  more[at] = { ...more[at], x: clamp01(fx), y: clamp01(fy) };
+  return { ...sensor, more };
+}
+
+/**
+ * One axis of a measuring area's resize, in px of the view (0…size): the area from the pointer `at`, on
+ * the dragged handle's `side` of the probe, to its mirror image about `c0` — the probe as the gesture
+ * found it — so the area grows both ways about the probe. It never leaves the picture: where the mirrored
+ * side would pass the edge it stops there and the dragged side goes on alone, so the area (and the probe
+ * at its centre) moves inward along the edge. A thermometer's own rule.
+ */
+function resizedSpan(
+  c0: number,
+  at: number,
+  size: number,
+  side: number,
+  minPx: number,
+): { lo: number; hi: number } {
+  const a = clamp(at, 0, size);
+  const near =
+    side > 0 ? Math.max(a, c0 + minPx / 2) : Math.min(a, c0 - minPx / 2);
+  const far = 2 * c0 - near;
+  let lo = Math.max(0, Math.min(near, far));
+  let hi = Math.min(size, Math.max(near, far));
+  if (hi - lo < minPx) {
+    if (lo <= 0) hi = Math.min(size, lo + minPx);
+    else lo = Math.max(0, hi - minPx);
+  }
+  return { lo, hi };
+}
+
+/**
+ * A probe's measuring area resized by one of the handles on its box: `sideX` and `sideY` say which side
+ * of the probe the handle is on each way (0 = that way is not the handle's), (fx, fy) where it is dragged
+ * to. `sensor` is the sensor as the drag found it; the area is never smaller than `minPx` of the view.
+ */
+export function resizeSensorProbe<T extends VirtualSensor>(
+  sensor: T,
+  index: number,
+  sideX: number,
+  sideY: number,
+  fx: number,
+  fy: number,
+  w: number,
+  h: number,
+  minPx: number,
+): T {
+  const probes = sensorProbes(sensor);
+  const probe = probes[index];
+  if (!probe?.area || w <= 0 || h <= 0) return sensor;
+  const area = { ...probe.area };
+  let { x, y } = probe;
+  if (sideX) {
+    const span = resizedSpan(probe.x * w, fx * w, w, sideX, minPx);
+    area.w = (span.hi - span.lo) / w;
+    x = (span.lo + span.hi) / 2 / w;
+  }
+  if (sideY) {
+    const span = resizedSpan(probe.y * h, fy * h, h, sideY, minPx);
+    area.h = (span.hi - span.lo) / h;
+    y = (span.lo + span.hi) / 2 / h;
+  }
+  const next = probes.slice();
+  next[index] = { x, y, area };
+  return withSensorProbes(sensor, next);
+}
+
+// ---- Reading a frame ----------------------------------------------------------------------------------
+
+/** A decoded thermal frame: °C, row-major (index = y × width + x). */
+export interface SensorFrame {
+  temps: ArrayLike<number>;
+  width: number;
+  height: number;
+}
+
+/** What turns pixels into centimetres: null until the picture carries a scale bar. */
+export interface SensorCalibration {
+  cmPerPx: number | null;
+}
+
+/** Where a reading is, for the marker to show: all in fractions of the picture, angles in degrees. */
+export interface SensorMarks {
+  /** A point the sensor found: a front, an edge, a hot spot, the hottest point of a ring. */
+  point?: { x: number; y: number };
+  /** Two points it found: the two sides of a spot's width. */
+  span?: [{ x: number; y: number }, { x: number; y: number }];
+  /** A direction: the way heat flows, the way to the hottest point. */
+  angle?: number;
+  /** A histogram's bars, each 0..1 of the tallest, from coldest to hottest. */
+  bars?: number[];
+  /**
+   * The pixels an isotherm area counted, as runs along the frame's rows: y, first x and length, one after
+   * another, in frame pixels — what the marker shades, so what is counted is what is seen.
+   */
+  runs?: number[];
+}
+
+export interface SensorReading {
+  /** By channel key; NaN where there is no reading. A `time` channel is not in it (sensorSeries). */
+  values: Record<string, number>;
+  marks: SensorMarks;
+}
+
+const SIGMA = 5.670374419e-8; // Stefan–Boltzmann, W/(m²·K⁴)
+const KELVIN = 273.15;
+
+// (The recording format writes −273.15 where it has no reading.)
+const valid = (t: number) => Number.isFinite(t) && t > -273;
+
+function pixel(f: SensorFrame, X: number, Y: number): number {
+  const px = Math.min(f.width - 1, Math.max(0, Math.floor(X)));
+  const py = Math.min(f.height - 1, Math.max(0, Math.floor(Y)));
+  const t = f.temps[py * f.width + px];
+  return valid(t) ? t : NaN;
+}
+
+/**
+ * The temperature AT a point of the frame, between the four pixels whose centres are about it — for
+ * what is found to a part of a pixel (a front, an edge, a width, a direction round a ring), where the
+ * nearest pixel's reading would put every position half a pixel out. Where one of the four has no
+ * reading, the nearest pixel's.
+ */
+function between(f: SensorFrame, X: number, Y: number): number {
+  const u = Math.min(f.width - 1, Math.max(0, X - 0.5));
+  const v = Math.min(f.height - 1, Math.max(0, Y - 0.5));
+  const x0 = Math.floor(u);
+  const y0 = Math.floor(v);
+  const x1 = Math.min(f.width - 1, x0 + 1);
+  const y1 = Math.min(f.height - 1, y0 + 1);
+  const a = f.temps[y0 * f.width + x0];
+  const b = f.temps[y0 * f.width + x1];
+  const c = f.temps[y1 * f.width + x0];
+  const d = f.temps[y1 * f.width + x1];
+  if (!valid(a) || !valid(b) || !valid(c) || !valid(d)) return pixel(f, X, Y);
+  const fx = u - x0;
+  const fy = v - y0;
+  return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+}
+
+/** A probe's reading: the mean of the 3 × 3 pixels about a point — one pixel's noise is a tenth of a degree. */
+function probe(f: SensorFrame, X: number, Y: number): number {
+  const cx = Math.min(f.width - 1, Math.max(0, Math.floor(X)));
+  const cy = Math.min(f.height - 1, Math.max(0, Math.floor(Y)));
+  let sum = 0;
+  let n = 0;
+  for (let y = Math.max(0, cy - 1); y <= Math.min(f.height - 1, cy + 1); y++) {
+    for (let x = Math.max(0, cx - 1); x <= Math.min(f.width - 1, cx + 1); x++) {
+      const t = f.temps[y * f.width + x];
+      if (valid(t)) {
+        sum += t;
+        n++;
+      }
+    }
+  }
+  return n ? sum / n : NaN;
+}
+
+/** The sensor's length in frame pixels: a line's, a pair's gap, a ring's radius. */
+export function sensorLengthPx(
+  s: { x1: number; y1: number; x2: number; y2: number },
+  width: number,
+  height: number,
+): number {
+  return Math.hypot((s.x2 - s.x1) * width, (s.y2 - s.y1) * height);
+}
+
+interface LineSamples {
+  /** Readings at evenly spaced points from A to B (NaN where there is none). */
+  t: number[];
+  /** Pixels between two of them, and from A to B. */
+  ds: number;
+  length: number;
+}
+
+function lineSamples(f: SensorFrame, s: VirtualSensor): LineSamples {
+  const X1 = s.x1 * f.width;
+  const Y1 = s.y1 * f.height;
+  const X2 = s.x2 * f.width;
+  const Y2 = s.y2 * f.height;
+  const length = Math.hypot(X2 - X1, Y2 - Y1);
+  const n = Math.round(clamp(length, 8, 400)) + 1;
+  const t: number[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1);
+    t[i] = between(f, X1 + (X2 - X1) * u, Y1 + (Y2 - Y1) * u);
+  }
+  return { t, ds: length / (n - 1), length };
+}
+
+/** A 1-2-1 smoothing, over the neighbours that have a reading. */
+function smooth(t: number[]): number[] {
+  return t.map((v, i) => {
+    if (!Number.isFinite(v)) return NaN;
+    let sum = 2 * v;
+    let w = 2;
+    for (const j of [i - 1, i + 1]) {
+      if (j >= 0 && j < t.length && Number.isFinite(t[j])) {
+        sum += t[j];
+        w++;
+      }
+    }
+    return sum / w;
+  });
+}
+
+const mean = (values: number[]): number => {
+  let sum = 0;
+  let n = 0;
+  for (const v of values) {
+    if (Number.isFinite(v)) {
+      sum += v;
+      n++;
+    }
+  }
+  return n ? sum / n : NaN;
+};
+
+/** Where on the line a sample index is, as a point of the picture. */
+const alongLine = (s: VirtualSensor, index: number, count: number) => {
+  const u = count > 1 ? index / (count - 1) : 0;
+  return { x: s.x1 + (s.x2 - s.x1) * u, y: s.y1 + (s.y2 - s.y1) * u };
+};
+
+/** Least squares slope of v against x, over the finite pairs; NaN with fewer than `min` or no spread. */
+function slopeOf(
+  x: number[],
+  v: number[],
+  from: number,
+  to: number,
+  min: number,
+): { slope: number; intercept: number } {
+  let n = 0;
+  let sx = 0;
+  let sv = 0;
+  let sxx = 0;
+  let sxv = 0;
+  for (let i = Math.max(0, from); i <= Math.min(x.length - 1, to); i++) {
+    if (!Number.isFinite(x[i]) || !Number.isFinite(v[i])) continue;
+    n++;
+    sx += x[i];
+    sv += v[i];
+    sxx += x[i] * x[i];
+    sxv += x[i] * v[i];
+  }
+  const den = n * sxx - sx * sx;
+  if (n < min || Math.abs(den) < 1e-12) return { slope: NaN, intercept: NaN };
+  const slope = (n * sxv - sx * sv) / den;
+  return { slope, intercept: (sv - slope * sx) / n };
+}
+
+/** The pixels of a box sensor's region (its rectangle, or the ellipse that fills it), each once. */
+function eachRegionPixel(
+  f: SensorFrame,
+  s: Pick<VirtualSensor, 'x1' | 'y1' | 'x2' | 'y2' | 'ellipse'>,
+  visit: (x: number, y: number, t: number) => void,
+): void {
+  const xa = Math.min(s.x1, s.x2) * f.width;
+  const xb = Math.max(s.x1, s.x2) * f.width;
+  const ya = Math.min(s.y1, s.y2) * f.height;
+  const yb = Math.max(s.y1, s.y2) * f.height;
+  const cx = (xa + xb) / 2;
+  const cy = (ya + yb) / 2;
+  const rx = Math.max(0.5, (xb - xa) / 2);
+  const ry = Math.max(0.5, (yb - ya) / 2);
+  // A pixel is in when its centre is; a region thinner than a pixel still holds the one under its centre.
+  const x0 = clamp(Math.round(xa), 0, f.width - 1);
+  const x1 = clamp(Math.max(x0, Math.round(xb) - 1), 0, f.width - 1);
+  const y0 = clamp(Math.round(ya), 0, f.height - 1);
+  const y1 = clamp(Math.max(y0, Math.round(yb) - 1), 0, f.height - 1);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (s.ellipse) {
+        const u = (x + 0.5 - cx) / rx;
+        const v = (y + 0.5 - cy) / ry;
+        if (u * u + v * v > 1 && !(x0 === x1 && y0 === y1)) continue;
+      }
+      visit(x, y, f.temps[y * f.width + x]);
+    }
+  }
+}
+
+/** What one probe reads: the point it stands on (probe) — or the mean of the pixels in its measuring area. */
+function readProbe(f: SensorFrame, p: SensorProbe): number {
+  if (!p.area) return probe(f, p.x * f.width, p.y * f.height);
+  let sum = 0;
+  let n = 0;
+  eachRegionPixel(
+    f,
+    {
+      x1: p.x - p.area.w / 2,
+      y1: p.y - p.area.h / 2,
+      x2: p.x + p.area.w / 2,
+      y2: p.y + p.area.h / 2,
+      ellipse: p.area.shape === 'ellipse',
+    },
+    (_x, _y, t) => {
+      if (!valid(t)) return;
+      sum += t;
+      n++;
+    },
+  );
+  return n ? sum / n : NaN;
+}
+
+interface RegionStats {
+  count: number;
+  mean: number;
+  min: number;
+  max: number;
+  sd: number;
+}
+
+function regionStats(f: SensorFrame, s: VirtualSensor): RegionStats {
+  let n = 0;
+  let sum = 0;
+  let sq = 0;
+  let mn = Infinity;
+  let mx = -Infinity;
+  eachRegionPixel(f, s, (_x, _y, t) => {
+    if (!valid(t)) return;
+    n++;
+    sum += t;
+    sq += t * t;
+    if (t < mn) mn = t;
+    if (t > mx) mx = t;
+  });
+  if (!n) return { count: 0, mean: NaN, min: NaN, max: NaN, sd: NaN };
+  const m = sum / n;
+  return {
+    count: n,
+    mean: m,
+    min: mn,
+    max: mx,
+    sd: Math.sqrt(Math.max(0, sq / n - m * m)),
+  };
+}
+
+/** K per pixel → K per metre, with a scale. */
+const perMetre = (perPx: number, cal: SensorCalibration) =>
+  cal.cmPerPx ? perPx / (cal.cmPerPx / 100) : NaN;
+
+const NO_SCALE: SensorCalibration = { cmPerPx: null };
+
+/**
+ * The temperature a front or an isotherm sensor starts at: halfway between the coldest and the hottest
+ * the sensor has under it in this frame, so it has something to find the moment it is put down.
+ */
+export function defaultThreshold(
+  sensor: VirtualSensor,
+  f: SensorFrame,
+): number | null {
+  let mn = Infinity;
+  let mx = -Infinity;
+  const take = (t: number) => {
+    if (!Number.isFinite(t)) return;
+    if (t < mn) mn = t;
+    if (t > mx) mx = t;
+  };
+  if (SENSOR_SPECS[sensor.kind].geometry === 'box')
+    eachRegionPixel(f, sensor, (_x, _y, t) => valid(t) && take(t));
+  else lineSamples(f, sensor).t.forEach(take);
+  return mx > mn
+    ? Math.round(((mn + mx) / 2) * 10) / 10
+    : Number.isFinite(mn)
+    ? mn
+    : null;
+}
+
+/**
+ * What a sensor reads in one frame: every channel that one frame can give, and where on the picture the
+ * reading was found. A channel with nothing to read is NaN, never a guess.
+ */
+export function readSensor(
+  sensor: VirtualSensor,
+  f: SensorFrame,
+  cal: SensorCalibration = NO_SCALE,
+): SensorReading {
+  const W = f.width;
+  const H = f.height;
+  const values: Record<string, number> = {};
+  const marks: SensorMarks = {};
+  switch (sensor.kind) {
+    case 'delta': {
+      // Each probe against the reference, on the probe's own channel — and the reference's own reading.
+      const probes = sensorProbes(sensor);
+      const ref = readProbe(f, probes[REFERENCE_PROBE]);
+      values.T = ref;
+      probes.forEach((p, i) => {
+        if (i !== REFERENCE_PROBE)
+          values[probeChannelKey(i)] = readProbe(f, p) - ref;
+      });
+      break;
+    }
+    case 'rate': {
+      values.T = probe(f, sensor.x1 * W, sensor.y1 * H);
+      break;
+    }
+    case 'gradient': {
+      const { t, ds, length } = lineSamples(f, sensor);
+      const { slope } = slopeOf(
+        t.map((_, i) => i * ds),
+        t,
+        0,
+        t.length - 1,
+        3,
+      );
+      values.grad = slope;
+      values.drop = slope * length;
+      const k = sensorParam(sensor, 'k');
+      values.q = k != null ? k * Math.abs(perMetre(slope, cal)) : NaN;
+      break;
+    }
+    case 'flux': {
+      // The plane through the disc's pixels, about its centre: its two slopes are the gradient.
+      const cx = sensor.x1 * W;
+      const cy = sensor.y1 * H;
+      const r = Math.max(1.5, sensorLengthPx(sensor, W, H));
+      let n = 0;
+      let su = 0;
+      let sv = 0;
+      let st = 0;
+      let suu = 0;
+      let suv = 0;
+      let svv = 0;
+      let sut = 0;
+      let svt = 0;
+      for (
+        let y = Math.max(0, Math.floor(cy - r));
+        y <= Math.min(H - 1, Math.ceil(cy + r));
+        y++
+      ) {
+        for (
+          let x = Math.max(0, Math.floor(cx - r));
+          x <= Math.min(W - 1, Math.ceil(cx + r));
+          x++
+        ) {
+          const u = x + 0.5 - cx;
+          const v = y + 0.5 - cy;
+          if (u * u + v * v > r * r) continue;
+          const t = f.temps[y * W + x];
+          if (!valid(t)) continue;
+          n++;
+          su += u;
+          sv += v;
+          st += t;
+          suu += u * u;
+          suv += u * v;
+          svv += v * v;
+          sut += u * t;
+          svt += v * t;
+        }
+      }
+      values.mag = NaN;
+      values.dir = NaN;
+      values.q = NaN;
+      if (n >= 5) {
+        const a = suu - (su * su) / n;
+        const b = suv - (su * sv) / n;
+        const c = svv - (sv * sv) / n;
+        const p = sut - (su * st) / n;
+        const q = svt - (sv * st) / n;
+        const det = a * c - b * b;
+        if (Math.abs(det) > 1e-9) {
+          const gx = (p * c - q * b) / det;
+          const gy = (q * a - p * b) / det;
+          const mag = Math.hypot(gx, gy);
+          values.mag = mag;
+          // Heat runs DOWN the gradient: (−gx, −gy) on a picture whose y runs down, read as a protractor does.
+          if (mag > 1e-6) {
+            values.dir = ((Math.atan2(gy, -gx) * 180) / Math.PI + 360) % 360;
+            marks.angle = values.dir;
+          }
+          const k = sensorParam(sensor, 'k');
+          values.q = k != null ? k * perMetre(mag, cal) : NaN;
+        }
+      }
+      break;
+    }
+    case 'front': {
+      const { t, ds } = lineSamples(f, sensor);
+      const s = smooth(t);
+      const thr = sensorParam(sensor, 'threshold');
+      values.pos = NaN;
+      if (thr != null) {
+        for (let i = 0; i < s.length - 1; i++) {
+          const a = s[i] - thr;
+          const b = s[i + 1] - thr;
+          if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+          if (a === 0 || a * b < 0) {
+            const at = i + (a === b ? 0 : a / (a - b));
+            values.pos = at * ds;
+            marks.point = alongLine(sensor, at, s.length);
+            break;
+          }
+        }
+      }
+      break;
+    }
+    case 'width': {
+      const { t, ds } = lineSamples(f, sensor);
+      const s = smooth(t);
+      const n = s.length;
+      const base = mean([s[0], s[1], s[2], s[n - 3], s[n - 2], s[n - 1]]);
+      let at = -1;
+      let dev = 0;
+      for (let i = 0; i < n; i++) {
+        const d = Math.abs(s[i] - base);
+        if (Number.isFinite(d) && d > dev) {
+          dev = d;
+          at = i;
+        }
+      }
+      values.width = NaN;
+      values.height = NaN;
+      values.peak = NaN;
+      if (at >= 0 && Number.isFinite(base)) {
+        const height = s[at] - base;
+        values.peak = s[at];
+        values.height = height;
+        // Out from the peak each way, to where the curve is back at half its height.
+        const half = base + height / 2;
+        const crossing = (step: 1 | -1): number => {
+          for (let i = at; i + step >= 0 && i + step < n; i += step) {
+            const a = s[i] - half;
+            const b = s[i + step] - half;
+            if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+            if (a * b <= 0 && a !== b) return i + step * (a / (a - b));
+          }
+          return NaN;
+        };
+        const left = crossing(-1);
+        const right = crossing(1);
+        // A spot the line does not span — no half height on one side — has no width to read.
+        if (
+          Number.isFinite(left) &&
+          Number.isFinite(right) &&
+          Math.abs(height) >= 0.2
+        ) {
+          values.width = (right - left) * ds;
+          marks.span = [
+            alongLine(sensor, left, n),
+            alongLine(sensor, right, n),
+          ];
+        }
+      }
+      break;
+    }
+    case 'edge': {
+      const { t, ds } = lineSamples(f, sensor);
+      const s = smooth(smooth(t));
+      const n = s.length;
+      let at = -1;
+      let steepest = 0;
+      for (let i = 1; i < n - 1; i++) {
+        const d = (s[i + 1] - s[i - 1]) / (2 * ds);
+        if (Number.isFinite(d) && Math.abs(d) > Math.abs(steepest)) {
+          steepest = d;
+          at = i;
+        }
+      }
+      values.pos = NaN;
+      values.step = NaN;
+      if (at > 0) {
+        // The step is the level after the edge less the level before it, each taken clear of the slope.
+        const before = mean(s.slice(0, Math.max(1, at - 2)));
+        const after = mean(s.slice(Math.min(n - 1, at + 3)));
+        const step = after - before;
+        if (Number.isFinite(step) && Math.abs(step) >= 0.2) {
+          values.pos = at * ds;
+          values.step = step;
+          marks.point = alongLine(sensor, at, n);
+        }
+      }
+      break;
+    }
+    case 'ring': {
+      const cx = sensor.x1 * W;
+      const cy = sensor.y1 * H;
+      const r = sensorLengthPx(sensor, W, H);
+      const n = Math.round(clamp(2 * Math.PI * r, 24, 720));
+      const raw: number[] = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const a = (2 * Math.PI * i) / n;
+        raw[i] = between(f, cx + r * Math.cos(a), cy - r * Math.sin(a));
+      }
+      // Smoothed round the circle, so the hottest direction is a stretch of the ring and not one pixel.
+      const s = raw.map((v, i) =>
+        mean([raw[(i + n - 1) % n], v, v, raw[(i + 1) % n]]),
+      );
+      let hot = -1;
+      let mx = -Infinity;
+      let mn = Infinity;
+      s.forEach((v, i) => {
+        if (!Number.isFinite(v)) return;
+        if (v > mx) {
+          mx = v;
+          hot = i;
+        }
+        if (v < mn) mn = v;
+      });
+      values.range = hot >= 0 ? mx - mn : NaN;
+      values.hot = hot >= 0 ? (360 * hot) / n : NaN;
+      values.mean = mean(raw);
+      if (hot >= 0) {
+        const a = (2 * Math.PI * hot) / n;
+        marks.angle = values.hot;
+        marks.point = {
+          x: (cx + r * Math.cos(a)) / W,
+          y: (cy - r * Math.sin(a)) / H,
+        };
+      }
+      break;
+    }
+    case 'loss': {
+      const stats = regionStats(f, sensor);
+      const eps = sensorParam(sensor, 'emissivity') ?? 0.95;
+      const t0 = sensorParam(sensor, 'ambient') ?? 22;
+      const h = sensorParam(sensor, 'h') ?? 10;
+      const q =
+        eps * SIGMA * ((stats.mean + KELVIN) ** 4 - (t0 + KELVIN) ** 4) +
+        h * (stats.mean - t0);
+      values.T = stats.mean;
+      values.q = q;
+      values.P = cal.cmPerPx ? q * stats.count * (cal.cmPerPx / 100) ** 2 : NaN;
+      break;
+    }
+    case 'area': {
+      const stats = regionStats(f, sensor);
+      values.mean = stats.mean;
+      values.sd = stats.sd;
+      values.max = stats.max;
+      values.min = stats.min;
+      break;
+    }
+    case 'isoArea': {
+      const thr = sensorParam(sensor, 'threshold');
+      let total = 0;
+      let past = 0;
+      const runs: number[] = [];
+      if (thr != null) {
+        // (eachRegionPixel goes row by row, left to right: a counted pixel next to the last one on its row
+        // lengthens that run.)
+        let runY = -1;
+        let runEnd = -1;
+        eachRegionPixel(f, sensor, (x, y, t) => {
+          if (!valid(t)) return;
+          total++;
+          if (!(sensor.below ? t < thr : t > thr)) return;
+          past++;
+          if (y === runY && x === runEnd) runs[runs.length - 1]++;
+          else runs.push(y, x, 1);
+          runY = y;
+          runEnd = x + 1;
+        });
+      }
+      values.frac = total ? (100 * past) / total : NaN;
+      values.area = total ? past : NaN;
+      if (runs.length) marks.runs = runs;
+      break;
+    }
+    case 'hotSpot': {
+      let best = sensor.below ? Infinity : -Infinity;
+      let bx = -1;
+      let by = -1;
+      eachRegionPixel(f, sensor, (x, y) => {
+        // Each pixel as the mean about it, so the spot is a patch and not the frame's noisiest pixel.
+        const t = probe(f, x, y);
+        if (!Number.isFinite(t)) return;
+        if (sensor.below ? t < best : t > best) {
+          best = t;
+          bx = x;
+          by = y;
+        }
+      });
+      values.T = bx >= 0 ? best : NaN;
+      values.x = NaN;
+      values.y = NaN;
+      if (bx >= 0) {
+        const cx = ((sensor.x1 + sensor.x2) / 2) * W;
+        const cy = ((sensor.y1 + sensor.y2) / 2) * H;
+        values.x = bx + 0.5 - cx;
+        values.y = cy - (by + 0.5);
+        marks.point = { x: (bx + 0.5) / W, y: (by + 0.5) / H };
+      }
+      break;
+    }
+    case 'calorimeter': {
+      values.T = regionStats(f, sensor).mean;
+      break;
+    }
+    case 'spread': {
+      const all: number[] = [];
+      eachRegionPixel(f, sensor, (_x, _y, t) => {
+        if (valid(t)) all.push(t);
+      });
+      all.sort((a, b) => a - b);
+      const at = (p: number) =>
+        all.length
+          ? all[Math.min(all.length - 1, Math.floor(p * all.length))]
+          : NaN;
+      values.median = at(0.5);
+      values.spread = at(0.95) - at(0.05);
+      if (all.length >= 4) {
+        // Binned over the middle 98%: a few stray pixels at either end would otherwise stretch the axis and
+        // leave every other pixel in one bar. Those few are counted in the end bars.
+        const BARS = 14;
+        const lo = at(0.01);
+        const span = at(0.99) - lo || 1;
+        const counts: number[] = new Array(BARS).fill(0);
+        for (const t of all)
+          counts[clamp(Math.floor(((t - lo) / span) * BARS), 0, BARS - 1)]++;
+        const top = Math.max(...counts);
+        marks.bars = counts.map(c => c / top);
+      }
+      break;
+    }
+    case 'emissivity': {
+      // Broadband: what the camera takes in from a surface is ε·T⁴ of its own and (1 − ε)·T⁴ of the room's.
+      // The camera wrote each reading as if the surface had the emissivity it was set to; undo that, find
+      // the real temperature from the reference, and ask what emissivity makes B that warm too.
+      const ta = probe(f, sensor.x1 * W, sensor.y1 * H) + KELVIN;
+      const tb = probe(f, sensor.x2 * W, sensor.y2 * H) + KELVIN;
+      const cam = sensorParam(sensor, 'cameraEmissivity') ?? 0.95;
+      const ref = sensorParam(sensor, 'refEmissivity') ?? 0.95;
+      const room = ((sensorParam(sensor, 'ambient') ?? 22) + KELVIN) ** 4;
+      const seenA = cam * ta ** 4 + (1 - cam) * room;
+      const seenB = cam * tb ** 4 + (1 - cam) * room;
+      const real = (seenA - (1 - ref) * room) / ref;
+      // With the object within a few degrees of the room there is nothing to tell emission from reflection.
+      const contrast = Math.abs(
+        Math.sqrt(Math.sqrt(Math.max(0, real))) - Math.sqrt(Math.sqrt(room)),
+      );
+      values.eps =
+        contrast >= 3 ? clamp((seenB - room) / (real - room), 0, 1.5) : NaN;
+      break;
+    }
+    case 'scale':
+      break;
+  }
+  return { values, marks };
+}
+
+/** Centimetres per frame pixel, from the picture's first scale bar; null without one. */
+export function scaleOf(
+  sensors: readonly VirtualSensor[],
+  width: number,
+  height: number,
+): SensorCalibration {
+  const bar = sensors.find(s => s.kind === 'scale');
+  if (!bar) return { cmPerPx: null };
+  const px = sensorLengthPx(bar, width, height);
+  const cm = sensorParam(bar, 'lengthCm');
+  return { cmPerPx: px > 0 && cm != null && cm > 0 ? cm / px : null };
+}
+
+// ---- Over time ----------------------------------------------------------------------------------------
+
+/** The slope of v against t at index i: least squares over the samples within `half` of it. */
+function rateAt(t: number[], v: number[], i: number, half = 2): number {
+  return slopeOf(t, v, i - half, i + half, 3).slope;
+}
+
+/**
+ * Every channel of a sensor over a run of frames: `times` in seconds, `readings` what readSensor gave at
+ * each. The channels one frame gives are copied out; the `time` ones — a rate, a speed, an energy — are
+ * worked out from them here. Each array is as long as `times`, NaN where there is no reading.
+ */
+export function sensorSeries(
+  sensor: VirtualSensor,
+  times: number[],
+  readings: SensorReading[],
+): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  const column = (key: string) =>
+    readings.map(r => (Number.isFinite(r.values[key]) ? r.values[key] : NaN));
+  for (const c of sensorChannels(sensor))
+    if (!c.time) out[c.key] = column(c.key);
+  const rateOf = (v: number[]) => v.map((_, i) => rateAt(times, v, i));
+  switch (sensor.kind) {
+    case 'rate':
+      out.rate = rateOf(out.T);
+      break;
+    case 'front':
+    case 'edge':
+      out.speed = rateOf(out.pos);
+      break;
+    case 'hotSpot': {
+      const vx = rateOf(out.x);
+      const vy = rateOf(out.y);
+      out.speed = vx.map((v, i) => Math.hypot(v, vy[i]));
+      break;
+    }
+    case 'calorimeter': {
+      const mc =
+        (sensorParam(sensor, 'massG') ?? 100) *
+        (sensorParam(sensor, 'specificHeat') ?? 4.18);
+      const first = out.T.find(v => Number.isFinite(v));
+      out.Q = out.T.map(v => (first == null ? NaN : mc * (v - first)));
+      out.P = rateOf(out.T).map(v => mc * v);
+      break;
+    }
+  }
+  return out;
+}
+
+// ---- As shown -----------------------------------------------------------------------------------------
+
+/** A reading as it is written: the number, and the unit after it. */
+export interface ShownValue {
+  value: number;
+  unit: string;
+}
+
+/**
+ * A channel's reading in the units it is shown in: centimetres where the picture has a scale and pixels
+ * where it has none, Fahrenheit where the page is set to it (a difference, a rate and a gradient are then
+ * in Fahrenheit degrees too). What comes in is as readSensor and sensorSeries give it.
+ */
+export function shownValue(
+  quantity: Quantity,
+  value: number,
+  cal: SensorCalibration,
+  fahrenheit = false,
+): ShownValue {
+  const deg = fahrenheit ? '°F' : '°C';
+  const k = fahrenheit ? 1.8 : 1;
+  const cm = cal.cmPerPx;
+  switch (quantity) {
+    case 'temp':
+      return { value: fahrenheit ? value * 1.8 + 32 : value, unit: deg };
+    case 'dtemp':
+      return { value: value * k, unit: deg };
+    case 'rate':
+      return { value: value * k, unit: `${deg}/s` };
+    case 'grad':
+      return cm
+        ? { value: (value * k) / cm, unit: `${deg}/cm` }
+        : { value: value * k, unit: `${deg}/px` };
+    case 'len':
+      return cm ? { value: value * cm, unit: 'cm' } : { value, unit: 'px' };
+    case 'speed':
+      return cm ? { value: value * cm, unit: 'cm/s' } : { value, unit: 'px/s' };
+    case 'area':
+      return cm
+        ? { value: value * cm * cm, unit: 'cm²' }
+        : { value, unit: 'px²' };
+    case 'angle':
+      return { value, unit: '°' };
+    case 'percent':
+      return { value, unit: '%' };
+    case 'flux':
+      return { value, unit: 'W/m²' };
+    case 'power':
+      return { value, unit: 'W' };
+    case 'energy':
+      return { value, unit: 'J' };
+    default:
+      return { value, unit: '' };
+  }
+}
+
+/** How many decimals a quantity is written with: a temperature to a tenth, the rest to about three figures. */
+export function sensorDecimals(quantity: Quantity, value: number): number {
+  if (quantity === 'temp' || quantity === 'dtemp') return 1;
+  if (quantity === 'angle') return 0;
+  if (quantity === 'ratio') return 2;
+  const a = Math.abs(value);
+  return a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : 3;
+}
+
+/**
+ * A channel's reading written out — "+3.2 °C", "0.84 °C/cm", "37 %" — or "—" where there is none. `unit:
+ * false` leaves the unit off (a table's cell under a heading that has it).
+ */
+export function formatSensorValue(
+  channel: Pick<SensorChannel, 'quantity' | 'signed'>,
+  value: number,
+  cal: SensorCalibration,
+  fahrenheit = false,
+  unit = true,
+): string {
+  if (!Number.isFinite(value)) return '—';
+  const shown = shownValue(channel.quantity, value, cal, fahrenheit);
+  const text = shown.value.toFixed(
+    sensorDecimals(channel.quantity, shown.value),
+  );
+  const sign =
+    channel.signed && shown.value > 0 && Number(text) !== 0 ? '+' : '';
+  // A degree sign and a percent sit against the number; every other unit after a space.
+  const gap = shown.unit === '°' || !shown.unit ? '' : ' ';
+  return unit ? `${sign}${text}${gap}${shown.unit}` : `${sign}${text}`;
+}

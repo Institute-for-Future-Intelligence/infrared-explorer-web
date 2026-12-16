@@ -82,9 +82,12 @@ const PICTURE_FILES = ['pictureAdjustParams.ts', 'pictureEffectParams.ts', 'adju
  * The measuring geometry (src/measure/core/), copied as it is from the app's
  * src/lib/: the shaped line probes (probeShapes.ts imports nothing), and the
  * colour-against-temperature arithmetic with the region mean it averages a
- * patch by (colorTemp.ts imports regionSample.ts, which imports nothing).
+ * patch by (colorTemp.ts imports regionSample.ts, which imports nothing);
+ * and the virtual sensors — their kinds, what each reads from a frame and
+ * over a run of frames, and how a reading is written (virtualSensors.ts
+ * imports nothing).
  */
-const MEASURE_FILES = ['probeShapes.ts', 'regionSample.ts', 'colorTemp.ts', 'pictureRotation.ts'];
+const MEASURE_FILES = ['probeShapes.ts', 'regionSample.ts', 'colorTemp.ts', 'pictureRotation.ts', 'virtualSensors.ts'];
 
 /**
  * The synthesized Blended view's recipe (src/utils/msxCore/), copied as it is
@@ -368,7 +371,8 @@ writeFileSync(
 The TypeScript files in this folder are **verbatim copies** of files in the app repository,
 \`infrared-explorer-app/src/lib/\`: where the measure points of a thermoprotractor and a heat flow arrow
 are and what the arrow makes of their temperatures (\`probeShapes.ts\`), and the colour-against-temperature
-chart's arithmetic (\`colorTemp.ts\`, over the region mean in \`regionSample.ts\`). Edit them there, then
+chart's arithmetic (\`colorTemp.ts\`, over the region mean in \`regionSample.ts\`), and the virtual sensors
+(\`virtualSensors.ts\`: what each kind is and reads). Edit them there, then
 run \`npm run sync:lab-core\` here. A change made here is lost on the next sync.
 
 - Source commit: \`${commit}\`
@@ -381,7 +385,9 @@ ${MEASURE_FILES.map((f) => `- \`${f}\``).join('\n')}
 
 Website-side files that use them (not synced): \`src/utils/lineProfile.ts\` (a profile line's kind, label
 and samples), \`src/pages/experimentAnalyzer/profileLine/\` (the markers on the frame) and
-\`src/pages/experimentAnalyzer/charts/colorTempPlot.tsx\`.
+\`src/pages/experimentAnalyzer/charts/colorTempPlot.tsx\`; for the virtual sensors,
+\`src/pages/experimentAnalyzer/sensors/\` (the markers on the frame, the library, the Sensor log chart).
+Tests of the copies: \`src/measure/virtualSensors.test.ts\`.
 `,
 );
 console.log(`wrote measure/core/SOURCE.md (${commit.slice(0, 7)})`);

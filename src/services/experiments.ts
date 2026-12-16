@@ -37,6 +37,7 @@ import {
   Visibility,
 } from '../types';
 import useCommonStore from '../stores/common';
+import { cleanSensors } from '../measure/core/virtualSensors';
 import { listedDurationSec } from '../utils/frameTime';
 import { cleanArc, cleanFlow, cleanPath } from '../measure/core/probeShapes';
 import { AdjustedExperiment, PhotoPictureAdjustDoc, PictureAdjustDoc, adjustFieldsOf } from '../pictureAdjust/doc';
@@ -700,6 +701,7 @@ export async function cloneExperimentById(
   // else the pinned view's, else the source doc's. Serialized on write (name → null) below.
   const clonedProfileLines = live?.profileLines ?? pinned?.profileLines ?? src.profileLines;
   const clonedChartSettings = pinned ? pinned.chartSettings : src.chartSettings;
+  const clonedSensors = cleanSensors(useCommonStore.getState().experimentMap.get(sourceExpId)?.sensors ?? src.sensors);
   // A video clone keeps its thermometers in the subcollection — and is flagged so load reads them
   // instead of re-deriving the defaults from the .wrk preset — whenever the analyzer hands over its
   // live placements (snapshotting the viewer's edits, even an empty set if they deleted them all), the
@@ -743,6 +745,10 @@ export async function cloneExperimentById(
     // Carry the T(r) transects — the viewer's live edits when the analyzer provided them (an empty array
     // means they deleted all), else the source doc's. Fractional coords → trim-safe, like thermometers.
     ...(clonedProfileLines ? { profileLines: serializeProfileLines(clonedProfileLines) } : {}),
+    // And the virtual sensors (positions are fractions of the frame, so a copy keeps them as they are):
+    // the ones on the frame now where the analyzer has this recording open — a visitor's own — else the
+    // source document's.
+    ...(clonedSensors.length ? { sensors: clonedSensors } : {}),
     trash: false,
     isRaw: !segments,
     segments,
@@ -880,6 +886,7 @@ export async function cloneExperiment(
     ...(source.phoneOs ? { phoneOs: source.phoneOs } : {}),
     // Carry the T(r) transects forward (fractional coords → trim-safe, like thermometer positions).
     ...(source.profileLines?.length ? { profileLines: serializeProfileLines(source.profileLines) } : {}),
+    ...(cleanSensors(source.sensors).length ? { sensors: cleanSensors(source.sensors) } : {}),
     trash: false,
     isRaw: !segments,
     segments,

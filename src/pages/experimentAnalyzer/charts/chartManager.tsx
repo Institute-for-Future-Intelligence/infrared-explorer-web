@@ -6,6 +6,7 @@ import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
 import ColorTempPlot from './colorTempPlot';
+import SensorLogPlot from '../sensors/sensorLogPlot';
 import type { VisibleFrameFetcher } from './useVisibleGrid';
 import ChartToggles from './chartToggles';
 import ChartColorKey from './chartColorKey';
@@ -90,7 +91,19 @@ const ChartManager = ({
   const wantsRadial = options.includes(ExperimentGraphOption.radialProfile);
   const wantsColor = options.includes(ExperimentGraphOption.colorTemp);
   const wantsHue = options.includes(ExperimentGraphOption.hueTemp);
-  const wanted = [wantsTime, hasX, hasY, wantsProfile, wantsAngle, wantsRadial, wantsHistogram, wantsColor, wantsHue];
+  const wantsSensors = options.includes(ExperimentGraphOption.sensorLog);
+  const wanted = [
+    wantsTime,
+    hasX,
+    hasY,
+    wantsProfile,
+    wantsAngle,
+    wantsRadial,
+    wantsHistogram,
+    wantsColor,
+    wantsHue,
+    wantsSensors,
+  ];
   const anyChart = wanted.some(Boolean);
   // Alone in the grid, a chart has the panel to itself: the fit / gradient tools show their readouts there,
   // and there's nothing to maximize it over, so it drops the maximize button.
@@ -193,6 +206,21 @@ const ChartManager = ({
       frameLabel={frameLabel}
     />
   ) : null;
+  // The Sensor log: what the virtual sensors read, against time. It renders its own empty state (no
+  // sensor yet), and on a photo set — no clock — the table of the photo on screen's readings.
+  const sensorChart = wantsSensors ? (
+    <SensorLogPlot
+      key="sensors"
+      expId={expId}
+      thermalData={thermalData}
+      buffer={buffer}
+      currFrameIndex={currFrameIndex}
+      updateFrame={updateFrame}
+      alone={alone}
+      hideTime={hideTime}
+      frameLabel={frameLabel}
+    />
+  ) : null;
   // Mounted whenever N(T) is on; TempHistogram renders its own loading state (undefined buffer) so the slot
   // stays put and the manager row above it is reachable even before the frame's thermal data lands.
   const histogramChart = wantsHistogram ? (
@@ -218,6 +246,7 @@ const ChartManager = ({
     (maximizedChart === ExperimentGraphOption.radialProfile && radialChart) ||
     (maximizedChart === ExperimentGraphOption.colorTemp && colorChart) ||
     (maximizedChart === ExperimentGraphOption.hueTemp && hueChart) ||
+    (maximizedChart === ExperimentGraphOption.sensorLog && sensorChart) ||
     null;
 
   // Ordered chart slots. Product rule: when both spatial scatters are on, T(x) and T(y) must share a row —
@@ -234,8 +263,30 @@ const ChartManager = ({
   const timeSlot = wantsTime ? (timeChart ?? loadingPlot()) : null;
   const orderedSlots = (
     hasX && hasY
-      ? [timeSlot, profileChart, angleChart, radialChart, histogramChart, colorChart, hueChart, xChart, yChart]
-      : [timeSlot, xChart, yChart, profileChart, angleChart, radialChart, histogramChart, colorChart, hueChart]
+      ? [
+          timeSlot,
+          sensorChart,
+          profileChart,
+          angleChart,
+          radialChart,
+          histogramChart,
+          colorChart,
+          hueChart,
+          xChart,
+          yChart,
+        ]
+      : [
+          timeSlot,
+          sensorChart,
+          xChart,
+          yChart,
+          profileChart,
+          angleChart,
+          radialChart,
+          histogramChart,
+          colorChart,
+          hueChart,
+        ]
   ).filter(Boolean);
   const slotCount = orderedSlots.length;
 

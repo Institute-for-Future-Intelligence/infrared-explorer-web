@@ -1,0 +1,164 @@
+// The virtual sensors of the open recording: where they are kept, and what is done to them.
+//
+// What a sensor IS — its kinds, its geometry, what it reads from a frame — is the app's
+// (measure/core/virtualSensors.ts, a verbatim copy; edit it in the app repo). Here is the website's side:
+// the list lives ON the experiment (experimentMap[id].sensors, the document's `sensors` field), like its
+// profile lines, so a recording opens with the sensors its owner put on it; which one is selected, hovered
+// or being set up is page state, in the small store below. The thermometers, lines and notes have their
+// own selection (stores/common frameSelection); a sensor is selected on its own, and a press on any of
+// those lets go of it (SensorLayer).
+
+import { create } from 'zustand';
+import useCommonStore from '../../../stores/common';
+import {
+  SENSOR_SPECS,
+  SensorFrame,
+  SensorKind,
+  VirtualSensor,
+  cleanSensors,
+  defaultThreshold,
+  newSensorPoints,
+} from '../../../measure/core/virtualSensors';
+import { freeColorIndex, freeNumber } from '../../../utils/sensorIdentity';
+
+/** How many sensors one recording carries: past this the picture is all instruments. */
+export const MAX_SENSORS = 12;
+
+const NO_SENSORS: VirtualSensor[] = [];
+const SENSOR_LABEL = /^S(\d+)$/i;
+
+interface SensorUiState {
+  selectedId: string | null;
+  hoveredId: string | null;
+  /** The library — the gallery a sensor is picked from — is open. */
+  libraryOpen: boolean;
+  /** The sensor whose settings are open. */
+  settingsId: string | null;
+  select: (id: string | null) => void;
+  hover: (id: string | null) => void;
+  openLibrary: (open?: boolean) => void;
+  openSettings: (id: string | null) => void;
+}
+
+export const useSensorUi = create<SensorUiState>((set) => ({
+  selectedId: null,
+  hoveredId: null,
+  libraryOpen: false,
+  settingsId: null,
+  select: (id) => set((s) => (s.selectedId === id ? s : { selectedId: id })),
+  hover: (id) => set((s) => (s.hoveredId === id ? s : { hoveredId: id })),
+  openLibrary: (open = true) => set({ libraryOpen: open }),
+  openSettings: (id) => set({ settingsId: id }),
+}));
+
+// What the document carries is read through cleanSensors — it is not validated on the way in, and one
+// written by a later version of the app may hold a kind this page does not know — once per list: the
+// cleaned list is kept against the list it was made from, so it is the same array until that changes.
+const cleaned = new WeakMap<object, VirtualSensor[]>();
+const tidy = (raw: unknown): VirtualSensor[] => {
+  if (!Array.isArray(raw) || raw.length === 0) return NO_SENSORS;
+  let list = cleaned.get(raw);
+  if (!list) {
+    list = cleanSensors(raw);
+    cleaned.set(raw, list);
+  }
+  return list;
+};
+
+/** The recording's sensors (the same array until one changes). */
+export const useSensors = (expId: string): VirtualSensor[] =>
+  tidy(useCommonStore((s) => s.experimentMap.get(expId)?.sensors));
+
+export const sensorsOf = (expId: string): VirtualSensor[] =>
+  tidy(useCommonStore.getState().experimentMap.get(expId)?.sensors);
+
+const write = (expId: string, sensors: VirtualSensor[]) => {
+  const state = useCommonStore.getState();
+  const exp = state.experimentMap.get(expId);
+  if (!exp) return;
+  state.setExperiment(expId, { ...exp, sensors });
+};
+
+const newId = () =>
+  typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** A series colour made light enough to read on the label's dark plate (the darkest are olive and slate). */
+export const onDark = (hex: string) => {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const mix = (c: number) => Math.round(c + (255 - c) * 0.45);
+  return `rgb(${mix((n >> 16) & 255)},${mix((n >> 8) & 255)},${mix(n & 255)})`;
+};
+
+/**
+ * The colour of the probe the others are read against, on a sensor of several probes: none of the series
+ * colours, nor the selection's, so it is told from the rest whichever sensor it is on.
+ */
+export const REFERENCE_COLOR = '#ff4fd8';
+
+/** A sensor's label: its own name, else its place ("S2") — what one saved without a name shows. */
+export const sensorLabel = (sensor: VirtualSensor, place: number) => sensor.name?.trim() || `S${place + 1}`;
+
+/**
+ * Put a new sensor of `kind` on the picture, at the middle of a view `width` × `height` px (the frame box
+ * as it is on screen, so a ring is a circle and a box a square there). `frame`, when the shown frame's
+ * temperatures are at hand, gives a front or an isotherm sensor a temperature to start from: halfway
+ * between the coldest and hottest it has under it. The new one is selected. Null when the picture is full.
+ */
+export function addSensor(
+  expId: string,
+  kind: SensorKind,
+  view: { width: number; height: number },
+  frame?: SensorFrame | null,
+): VirtualSensor | null {
+  const list = sensorsOf(expId);
+  if (list.length >= MAX_SENSORS) return null;
+  // The picture carries one length scale: a second would leave it unclear which one the others read by.
+  if (kind === 'scale') {
+    const bar = list.find((s) => s.kind === 'scale');
+    if (bar) {
+      useSensorUi.getState().select(bar.id);
+      return bar;
+    }
+  }
+  // Staggered a little, so a second sensor of a kind does not land exactly on the first.
+  const same = list.filter((s) => s.kind === kind).length;
+  const shift = (same % 4) * 0.06 * Math.min(view.width, view.height);
+  const points = newSensorPoints(kind, view.width / 2 + shift, view.height / 2 + shift, view.width, view.height);
+  const sensor: VirtualSensor = {
+    id: newId(),
+    kind,
+    name: `S${freeNumber(list, SENSOR_LABEL)}`,
+    colorIndex: freeColorIndex(list),
+    ...points,
+  };
+  if (frame && SENSOR_SPECS[kind].params.some((p) => p.key === 'threshold')) {
+    const threshold = defaultThreshold(sensor, frame);
+    if (threshold != null) sensor.threshold = threshold;
+  }
+  write(expId, [...list, sensor]);
+  useSensorUi.getState().select(sensor.id);
+  return sensor;
+}
+
+/** Replace the sensor of the same id. */
+export function updateSensor(expId: string, sensor: VirtualSensor): void {
+  write(
+    expId,
+    sensorsOf(expId).map((s) => (s.id === sensor.id ? sensor : s)),
+  );
+}
+
+export function removeSensor(expId: string, id: string): void {
+  write(
+    expId,
+    sensorsOf(expId).filter((s) => s.id !== id),
+  );
+  const ui = useSensorUi.getState();
+  if (ui.selectedId === id) ui.select(null);
+  if (ui.hoveredId === id) ui.hover(null);
+  if (ui.settingsId === id) ui.openSettings(null);
+}

@@ -1,0 +1,508 @@
+/* The virtual sensors: their layer over the frame, the library they are picked from, a sensor's settings
+   and the Sensor log chart. (The markers' own colours are inline in sensorMarker.tsx — a screenshot's
+   html2canvas reads no stylesheet.) */
+
+/* (The layer has no z-index of its own: a later sibling of the lines' layer, it lies over the lines and
+   the notes and under the thermometers, whose probes are raised — App.css .draggable-div — and under the
+   charts laid over the player.) */
+/* A label drawn by its marker turns itself (sensorMarker.tsx): the frame box's own rule for standing a
+   text upright must not turn it a second time. */
+.image-wrapper .frame-turn .vsensor-layer text.frame-turn-own {
+  transform: none;
+}
+
+/* ---- The library ---- */
+.vsensor-library .ant-modal-body {
+  max-height: min(76vh, 720px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.vsensor-library-lead {
+  margin: 0 0 12px;
+  color: #475569;
+  line-height: 1.5;
+}
+.vsensor-library-foot {
+  margin: 14px 0 0;
+  color: #64748b;
+  font-size: 12.5px;
+}
+.vsensor-library-group h4 {
+  margin: 14px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+.vsensor-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 8px;
+}
+.vsensor-card {
+  display: flex;
+  align-items: flex-start;
+  padding: 10px;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s,
+    transform 0.08s;
+}
+.vsensor-card:hover {
+  border-color: #137c7c;
+  box-shadow: 0 2px 10px rgba(19, 124, 124, 0.14);
+}
+.vsensor-card:active {
+  transform: scale(0.99);
+}
+.vsensor-card:focus-visible {
+  outline: 2px solid #137c7c;
+  outline-offset: 2px;
+}
+.vsensor-card[aria-disabled='true'] {
+  opacity: 0.55;
+}
+.vsensor-glyph {
+  flex: none;
+  display: block;
+  border-radius: 6px;
+}
+/* The small picture has no room for the letters at a sensor's ends. */
+.vsensor-glyph text {
+  display: none;
+}
+.vsensor-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-left: 12px;
+  line-height: 1.4;
+}
+.vsensor-card-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  font-weight: 600;
+  color: #0f172a;
+}
+.vsensor-card-reads {
+  font-weight: 500;
+  font-size: 12px;
+  color: #137c7c;
+  white-space: nowrap;
+}
+.vsensor-card-what {
+  font-size: 13px;
+  color: #334155;
+}
+.vsensor-card-use {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+/* ---- A sensor's settings ---- */
+.vsensor-settings-what {
+  margin: 0 0 14px;
+  color: #475569;
+  line-height: 1.5;
+}
+.vsensor-settings-head {
+  margin: 16px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+.vsensor-settings-note {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #64748b;
+}
+.vsensor-settings-foot {
+  display: flex;
+  justify-content: space-between;
+}
+.vsensor-field {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  margin-bottom: 10px;
+}
+.vsensor-field > label {
+  color: #334155;
+  font-size: 13.5px;
+}
+.vsensor-field-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.vsensor-field-input {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.vsensor-field-input .ant-input-number {
+  width: 110px;
+}
+.vsensor-field-unit {
+  margin-left: 8px;
+  color: #64748b;
+  font-size: 13px;
+}
+.vsensor-field-help {
+  grid-column: 2;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #64748b;
+}
+/* A differential thermometer's points: a row each — its letter, what it reads over, and what is done to it. */
+.vsensor-field-wide {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 6px;
+}
+.vsensor-field-wide .vsensor-field-help {
+  grid-column: 1;
+  margin-top: 0;
+}
+.vsensor-probes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.vsensor-probe {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 6px;
+}
+.vsensor-probe-letter {
+  width: 22px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.vsensor-probe-shape {
+  width: 124px;
+  margin-right: 6px;
+}
+.vsensor-probe-value {
+  min-width: 76px;
+  margin-left: 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+  white-space: nowrap;
+}
+/* The row's end: that it is the reference, or the key that takes the point off. */
+.vsensor-probe-end {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+.vsensor-probe-end .ant-btn {
+  color: #94a3b8;
+}
+.vsensor-probe-ref {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  color: #475569;
+}
+/* The colour the reference is drawn in on the picture. */
+.vsensor-probe-ref > i {
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+.vsensor-channels {
+  display: flex;
+  flex-direction: column;
+}
+.vsensor-channels .ant-checkbox-wrapper {
+  margin: 0 0 6px;
+  align-items: flex-start;
+}
+.vsensor-channels .ant-checkbox-wrapper > span:last-child {
+  flex: 1;
+  min-width: 0;
+}
+.vsensor-channel {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: baseline;
+}
+.vsensor-channel-label {
+  font-weight: 600;
+  color: #0f172a;
+}
+.vsensor-channel-name {
+  color: #475569;
+  font-size: 13px;
+}
+.vsensor-channel-value {
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+  white-space: nowrap;
+}
+
+/* ---- The Sensor log ---- */
+.chart-container.vsensor-log {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* One strip per sensor: its heading, then its chart. The strips share the log's height; where there are
+   more than it can hold at a readable size they keep that size and the column scrolls. */
+.vsensor-log-strips {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.vsensor-log-strip {
+  flex: 1 0 96px;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+}
+.vsensor-log-strip + .vsensor-log-strip {
+  border-top: 1px solid #eef2f6;
+}
+/* Whose chart it is: "S1 Differential thermometer  ΔT +3.2 °C". On a narrow panel the instrument's name
+   is what gives way. */
+.vsensor-log-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding: 2px 8px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: opacity 0.12s;
+}
+/* (Clear of the chart's corner buttons.) */
+.vsensor-log-head.is-first {
+  padding-right: 132px;
+}
+.vsensor-log-head.is-dim {
+  opacity: 0.4;
+}
+.vsensor-log-name {
+  flex: none;
+  font-weight: 600;
+}
+.vsensor-log-kind {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #64748b;
+}
+.vsensor-log-entry {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 14px;
+}
+.vsensor-log-entry > svg {
+  margin-right: 5px;
+}
+.vsensor-log-symbol {
+  font-weight: 600;
+  color: #334155;
+}
+.vsensor-log-now {
+  margin-left: 5px;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+.vsensor-log-head > .vsensor-log-add-small {
+  flex: none;
+  margin-left: 12px;
+}
+.vsensor-log-plot {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  /* (A chart a fraction of a pixel taller than its strip must not make the column scroll.) */
+  overflow: hidden;
+}
+.vsensor-log-plot > .recharts-responsive-container {
+  position: absolute;
+  inset: 0;
+}
+.vsensor-log-none {
+  margin: 28px 12px 0;
+}
+.vsensor-log-axis {
+  flex: none;
+  padding: 0 20px 4px 0;
+  text-align: center;
+  font-size: 12px;
+  color: #808080;
+}
+.vsensor-log-tip {
+  padding: 2px 8px;
+  border: 1px solid #ccc;
+  white-space: nowrap;
+  line-height: 1.5;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.vsensor-log-tip-time {
+  font-weight: 600;
+  color: #334155;
+}
+.vsensor-log-tip-entry {
+  margin-left: 10px;
+}
+.vsensor-log-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.vsensor-log-empty > div {
+  margin-bottom: 10px;
+}
+.vsensor-log-add {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border: 1px solid #137c7c;
+  border-radius: 999px;
+  background: #fff;
+  color: #137c7c;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.vsensor-log-add > .anticon {
+  margin-right: 6px;
+}
+.vsensor-log-add:hover {
+  background: #e6f4f4;
+}
+.vsensor-log-add-small {
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  justify-content: center;
+  font-size: 11px;
+  vertical-align: middle;
+}
+.vsensor-log-add-small > .anticon {
+  margin-right: 0;
+}
+.vsensor-log-table-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 28px 12px 8px;
+}
+.vsensor-log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.vsensor-log-table th {
+  padding: 4px 8px;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #64748b;
+  border-bottom: 1px solid #e2e8f0;
+}
+.vsensor-log-table td {
+  padding: 4px 8px;
+  color: #334155;
+  vertical-align: baseline;
+}
+.vsensor-log-table tr.vsensor-log-first > td {
+  border-top: 1px solid #eef2f6;
+}
+.vsensor-log-table tbody tr {
+  cursor: pointer;
+}
+.vsensor-log-table tbody tr.is-emphasized > td {
+  background: rgba(19, 124, 124, 0.07);
+}
+.vsensor-log-table .vsensor-log-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #0f172a;
+}
+.vsensor-log-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+/* Laid over the player the log has half the frame at most: shorter strips, and no scrollbar's white
+   track across the picture (the column still scrolls). */
+.player-chart-slot .vsensor-log-strip {
+  flex-basis: 70px;
+  min-height: 70px;
+}
+.player-chart-slot .vsensor-log-strip + .vsensor-log-strip {
+  border-top-color: rgba(255, 255, 255, 0.2);
+}
+.player-chart-slot .vsensor-log-strips {
+  scrollbar-width: none;
+}
+.player-chart-slot .vsensor-log-strips::-webkit-scrollbar {
+  display: none;
+}
+/* Laid over the player there is no panel behind the log: its words go white, as every chart's do there. */
+.player-chart-slot .vsensor-log-kind,
+.player-chart-slot .vsensor-log-symbol,
+.player-chart-slot .vsensor-log-now,
+.player-chart-slot .vsensor-log-table td,
+.player-chart-slot .vsensor-log-table th,
+.player-chart-slot .vsensor-log-table .vsensor-log-num,
+.player-chart-slot .vsensor-log-note {
+  color: rgba(255, 255, 255, 0.9);
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+}
+.player-chart-slot .vsensor-log-name {
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
+}
+.player-chart-slot .vsensor-log-table th,
+.player-chart-slot .vsensor-log-table tr.vsensor-log-first > td {
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+@media (max-width: 600px) {
+  .vsensor-library-grid {
+    grid-template-columns: 1fr;
+  }
+  .vsensor-field {
+    grid-template-columns: 1fr;
+    row-gap: 4px;
+  }
+  .vsensor-field-help {
+    grid-column: 1;
+  }
+}

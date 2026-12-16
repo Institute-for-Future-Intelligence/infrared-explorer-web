@@ -1,0 +1,204 @@
+// What the sensors read: from the frame on screen (the marker's label), and from the run of sampled
+// frames every chart shares (the log). The arithmetic is the app's (measure/core/virtualSensors.ts); this
+// is where the website's frames go into it.
+
+import { LineplotData, TemperatureUnit } from '../../../types';
+import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from '../../../utils/constants';
+import { getDecodedFrame } from '../../../utils/thermalFrame';
+import {
+  REFERENCE_PROBE,
+  SENSOR_SPECS,
+  SensorCalibration,
+  SensorChannel,
+  SensorFrame,
+  SensorReading,
+  VirtualSensor,
+  formatSensorValue,
+  loggedChannels,
+  probeLetter,
+  readSensor,
+  scaleOf,
+  sensorChannels,
+  sensorParam,
+  sensorProbes,
+  sensorSeries,
+} from '../../../measure/core/virtualSensors';
+
+/** A frame's temperatures, or null while it is not there (still loading, cut short, not a frame). */
+export function frameOf(buffer: ArrayBufferLike | undefined | null): SensorFrame | null {
+  if (!buffer) return null;
+  try {
+    const frame = getDecodedFrame(buffer);
+    return frame.complete ? frame : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Centimetres per pixel of the thermal frame, from the picture's length scale (null without one). */
+export const calibrationOf = (sensors: readonly VirtualSensor[]): SensorCalibration =>
+  scaleOf(sensors, IR_ARRAY_WIDTH, IR_ARRAY_HEIGHT);
+
+export const isFahrenheit = (unit: TemperatureUnit) => unit === TemperatureUnit.fahrenheit;
+
+// ---- Over the sampled frames --------------------------------------------------------------------------
+
+export interface SensorLog {
+  /** Seconds into the recording of each sampled frame — or, where there is no clock, its number from 1. */
+  times: number[];
+  /** By channel key, as long as `times`; NaN where there is no reading. */
+  series: Record<string, number[]>;
+}
+
+/** When each sampled frame was taken, in the recording's seconds (LinePlot's own arithmetic). */
+export function sampleTimes(data: LineplotData): number[] {
+  return data.arrayBuffer.map((_, i) =>
+    data.timeOf ? data.timeOf(i * data.step) : i * data.step * data.secondPerFrame,
+  );
+}
+
+// Everything that decides what a sensor reads — its place, its kind, what it is set up with and the scale
+// it reads by — and nothing that does not (its name, its colour, which channels it logs).
+const readingKey = (s: VirtualSensor, cal: SensorCalibration) =>
+  JSON.stringify([
+    s.kind,
+    s.x1,
+    s.y1,
+    s.x2,
+    s.y2,
+    !!s.ellipse,
+    !!s.below,
+    s.areaA ?? null,
+    s.areaB ?? null,
+    s.more ?? null,
+    ...SENSOR_SPECS[s.kind].params.map((p) => sensorParam(s, p.key)),
+    cal.cmPerPx,
+  ]);
+
+// One sensor's readings over one set of sampled frames are worked out once: the chart is redrawn at every
+// frame of playback, and its numbers only change when the sensor does. A drag makes a new key at every
+// move, so each set keeps only the last few.
+const LOG_KEEP = 48;
+const logs = new WeakMap<LineplotData, Map<string, SensorLog>>();
+
+/** A sensor's every channel over the sampled frames. */
+export function sensorLog(sensor: VirtualSensor, data: LineplotData, cal: SensorCalibration): SensorLog {
+  let kept = logs.get(data);
+  if (!kept) {
+    kept = new Map();
+    logs.set(data, kept);
+  }
+  const key = readingKey(sensor, cal);
+  const hit = kept.get(key);
+  if (hit) return hit;
+  const times = sampleTimes(data);
+  const none: SensorReading = { values: {}, marks: {} };
+  const readings = data.arrayBuffer.map((buffer) => {
+    const frame = frameOf(buffer);
+    return frame ? readSensor(sensor, frame, cal) : none;
+  });
+  const log: SensorLog = { times, series: sensorSeries(sensor, times, readings) };
+  kept.set(key, log);
+  if (kept.size > LOG_KEEP) {
+    const oldest = kept.keys().next().value;
+    if (oldest !== undefined) kept.delete(oldest);
+  }
+  return log;
+}
+
+/** A series at a place between two samples (a player index ÷ the sampling step), read straight across. */
+export function valueAt(series: number[] | undefined, at: number): number {
+  if (!series?.length || !Number.isFinite(at)) return NaN;
+  const i = Math.min(series.length - 1, Math.max(0, at));
+  const lo = Math.floor(i);
+  const hi = Math.min(series.length - 1, lo + 1);
+  const a = series[lo];
+  const b = series[hi];
+  if (!Number.isFinite(a)) return Number.isFinite(b) && i - lo > 0.5 ? b : NaN;
+  if (!Number.isFinite(b)) return a;
+  return a + (b - a) * (i - lo);
+}
+
+// ---- The frame on screen ------------------------------------------------------------------------------
+
+export interface LiveReading {
+  /** Every channel at the frame on screen: one frame's own, and — where there is a clock — the ones that
+   *  need the frames around it, read off the log. NaN where there is no reading. */
+  values: Record<string, number>;
+  marks: SensorReading['marks'];
+}
+
+/**
+ * What a sensor reads at the frame on screen. `frame` is that frame; `data` and `playerIndex` place it in
+ * the sampled run, for the channels one frame cannot give (a rate, a speed, an energy) — absent on a set
+ * of photos, which has no clock, and those channels then have no reading.
+ */
+export function liveReading(
+  sensor: VirtualSensor,
+  frame: SensorFrame | null,
+  cal: SensorCalibration,
+  data?: LineplotData | null,
+  playerIndex?: number,
+): LiveReading {
+  const reading = frame ? readSensor(sensor, frame, cal) : { values: {}, marks: {} };
+  const values: Record<string, number> = { ...reading.values };
+  const timed = SENSOR_SPECS[sensor.kind].channels.filter((c) => c.time);
+  if (timed.length) {
+    const log = data && data.arrayBuffer.length >= 3 && playerIndex != null ? sensorLog(sensor, data, cal) : null;
+    for (const c of timed) values[c.key] = log ? valueAt(log.series[c.key], playerIndex! / (data!.step || 1)) : NaN;
+  }
+  return { values, marks: reading.marks };
+}
+
+/**
+ * The channel a sensor's label shows: the first of those it logs — or, where that one has no reading on
+ * this frame (a rate on a still photo), the first of its channels that has.
+ */
+export function labelChannel(sensor: VirtualSensor, values: Record<string, number>): SensorChannel | null {
+  const logged = loggedChannels(sensor);
+  if (!logged.length) return null;
+  if (Number.isFinite(values[logged[0].key])) return logged[0];
+  return sensorChannels(sensor).find((c) => Number.isFinite(values[c.key])) ?? logged[0];
+}
+
+/**
+ * What each probe of a sensor of probes reads, written out, in the probes' order: the reference its own
+ * temperature ("24.1 °C"), every other its difference from the reference ("+3.2 °C"). Null for a sensor
+ * that has no probes.
+ */
+export function probeReadouts(
+  sensor: VirtualSensor,
+  values: Record<string, number>,
+  cal: SensorCalibration,
+  unit: TemperatureUnit,
+): string[] | null {
+  const probes = sensorProbes(sensor);
+  if (!probes.length) return null;
+  // The differences run in the probes' order, the reference left out; its temperature comes after them.
+  const channels = sensorChannels(sensor);
+  const differences = channels.filter((c) => c.quantity === 'dtemp');
+  const own = channels.find((c) => c.quantity === 'temp');
+  let next = 0;
+  return probes.map((_, i) => {
+    const channel = i === REFERENCE_PROBE ? own : differences[next++];
+    return channel ? formatSensorValue(channel, values[channel.key], cal, isFahrenheit(unit)) : '';
+  });
+}
+
+/** "ΔT +3.2 °C": what the marker's label says after the sensor's name. A length scale says its length. */
+export function labelReading(
+  sensor: VirtualSensor,
+  values: Record<string, number>,
+  cal: SensorCalibration,
+  unit: TemperatureUnit,
+): string {
+  if (sensor.kind === 'scale') {
+    const cm = sensorParam(sensor, 'lengthCm');
+    return cm != null ? `${Number(cm.toFixed(2))} cm` : '';
+  }
+  // Several probes: each carries its own reading on the picture, and the label says what they all are.
+  if (sensorProbes(sensor).length > 2) return `ΔT vs ${probeLetter(REFERENCE_PROBE)}`;
+  const channel = labelChannel(sensor, values);
+  if (!channel) return '';
+  return `${channel.label} ${formatSensorValue(channel, values[channel.key], cal, isFahrenheit(unit))}`;
+}

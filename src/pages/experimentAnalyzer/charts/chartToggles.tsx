@@ -8,6 +8,7 @@ import AGraphSVG from '../../../assets/a_graph.svg?react';
 import RhoGraphSVG from '../../../assets/rho_graph.svg?react';
 import ColorGraphSVG from '../../../assets/color_graph.svg?react';
 import HueGraphSVG from '../../../assets/hue_graph.svg?react';
+import LogGraphSVG from '../../../assets/log_graph.svg?react';
 import useCommonStore, { MAX_VISIBLE_CHARTS, chartsOnPlayer } from '../../../stores/common';
 import { ExperimentGraphOption } from '../../../types';
 
@@ -32,6 +33,9 @@ const CHIPS = [
   { option: ExperimentGraphOption.histogram, Img: HistGraphSVG, label: 'N(T)', sub: 'distribution' },
   { option: ExperimentGraphOption.colorTemp, Img: ColorGraphSVG, label: 'Color', sub: 'vs temperature' },
   { option: ExperimentGraphOption.hueTemp, Img: HueGraphSVG, label: 'Hue', sub: 'vs temperature' },
+  // What the virtual sensors read (sensors/sensorLogPlot.tsx). Kept on a photo set too: there it is the
+  // table of the photo on screen's readings.
+  { option: ExperimentGraphOption.sensorLog, Img: LogGraphSVG, label: 'Sensors', sub: 'log' },
 ] as const;
 
 // How many steps of detail the chips can shed to stay on one line (App.css .chart-toggles[data-fit]):
