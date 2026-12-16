@@ -61,6 +61,7 @@ const layerStyle: CSSProperties = {
 const MIN_SPAN = 16;
 // A ring sized to within this of a circle, in px of the frame on screen, is one.
 const RING_SNAP = 5;
+// (A ring that is a rectangle is no smaller than this across either way: it is for what is narrow.)
 const MIN_AREA = 24;
 
 // A press on any of these leaves the selected sensor selected: a sensor, and the windows that act on one.
@@ -110,7 +111,8 @@ function useSensorPersistence(expId: string): void {
 /**
  * The virtual sensors over the frame (measure/core/virtualSensors.ts says what each is): drawn as the
  * instruments they are, each with a label that carries its live reading. A press selects one; selected, it
- * is dragged by its body or by its points — a ring is sized by the corners of the box about it. A
+ * is dragged by its body or by its points — a ring is sized by the corners of the box about it (a heat flux
+ * sensor made a rectangle, by its sides as well). A
  * right-click on it is its menu (sensorMenu.tsx) — settings, delete, and on a differential thermometer one more probe and each probe's measuring area; a
  * double-click is its settings, and Delete takes the selected one off. A differential thermometer's
  * probes each have their own handle — eight more on one that reads an area. Always mounted by both players — it also
@@ -254,6 +256,9 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
     if (e.button === 2) return; // a right-click opens its menu (onContextMenu)
     e.preventDefault();
     select(start.id);
+    // Its menu, left open by a pick in it (a shape shows on the frame at once), is in the way of the drag
+    // that follows — and hears nothing of this press, which is kept from the page.
+    setMenuAt(null);
     const svg = svgRef.current;
     if (!svg) return;
     const from = framePointAt(svg, e.clientX, e.clientY);
@@ -270,8 +275,10 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
       let next: VirtualSensor;
       if (grip === 'body') next = moveSensor(start, at.fx - from.fx, at.fy - from.fy);
       else if (typeof grip === 'object' && 'frame' in grip) {
-        // A corner of the box about a ring: it sizes the ring about its centre, each way on its own.
-        next = resizeSensorRing(start, grip.sx, grip.sy, fx, fy, at.width, at.height, MIN_SPAN, RING_SNAP);
+        // A handle on the box about a ring: it sizes a ring sensor about its centre, each way on its own —
+        // and a heat flux sensor, which is a region, from the corner (or side) opposite, which stays.
+        const least = start.rect ? MIN_AREA / 2 : MIN_SPAN;
+        next = resizeSensorRing(start, grip.sx, grip.sy, fx, fy, at.width, at.height, least, RING_SNAP);
       } else if (typeof grip === 'object') {
         // One probe of several: the probe itself, or a handle on its measuring area.
         next =
@@ -339,6 +346,7 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
                 h={size.h}
                 frameW={frame?.width ?? 120}
                 frameH={frame?.height ?? 160}
+                frame={frame}
                 turn={turn}
                 selected={sensor.id === selectedId}
                 hovered={sensor.id === hoveredId}

@@ -11,6 +11,7 @@ import {
   resizeSensorProbe,
   resizeSensorRing,
   ringRadii,
+  shapeSensorRing,
   sensorChannels,
   sensorProbes,
   shapeSensorProbe,
@@ -188,18 +189,89 @@ describe('placing and dragging', () => {
     assert.equal(placedAs(region, sensor('area', 0.3, 0.3, 0.7, 0.7)).ellipse, true);
   });
 
-  test('a heat flux disc stays a circle under the same handles', () => {
+  test('a heat flux disc stays a circle under the same handles, sized from the far corner of its box', () => {
+    // Centre (150, 200) of a 300 × 400 view, radius 30: its box runs from (120, 170) to (180, 230).
     const disc = sensor('flux', 0.5, 0.5, 0.5, 0.5 - 30 / 400);
     const radius = (s: VirtualSensor) => Math.hypot((s.x2 - s.x1) * 300, (s.y2 - s.y1) * 400);
-    // Off the corner's own diagonal: the pointer's part along it.
+    // The upper left corner taken to (90, 180) — off the corner's own diagonal: the pointer's part along it.
+    // The lower right corner stays, so the square is 70 across and the centre has moved up and left.
     const out = resizeSensorRing(disc, -1, -1, 90 / 300, 180 / 400, 300, 400, 16, 5);
-    close(radius(out), 40, 1e-9, 'radius');
+    close(radius(out), 35, 1e-9, 'radius');
+    close(out.x1 * 300 + radius(out), 180, 1e-9, 'the far corner stays, across');
+    close(out.y1 * 400 + radius(out), 230, 1e-9, 'and down');
     assert.equal(out.ellipse, undefined);
-    close(out.x2, 0.5, 1e-12, 'the rim point keeps its direction');
-    assert.ok(out.y2 < 0.5);
+    close(out.x2, out.x1, 1e-12, 'the rim point keeps its direction');
+    assert.ok(out.y2 < out.y1);
     assert.deepEqual(ringRadii(out, 300, 400), { rx: radius(out), ry: radius(out) });
-    close(radius(resizeSensorRing(disc, 1, 1, 0.2, 0.2, 300, 400, 16)), 16, 1e-9, 'least');
-    close(radius(resizeSensorRing(disc, 1, 1, 1, 1, 300, 400, 16)), 150, 1e-9, 'edge');
+    // Past the far corner it stops at its least; and it stops where its box meets the picture's edge.
+    const least = resizeSensorRing(disc, 1, 1, 0.2, 0.2, 300, 400, 16);
+    close(radius(least), 16, 1e-9, 'least');
+    close(least.x1 * 300 - 16, 120, 1e-9, 'still from the far corner');
+    const most = resizeSensorRing(disc, 1, 1, 1, 1, 300, 400, 16);
+    close(radius(most), 90, 1e-9, 'edge'); // from x = 120 to the right edge, 180 across
+    close(most.x1 * 300 + 90, 300, 1e-9, 'against the right edge');
+  });
+
+  test('a heat flux sensor may be a rectangle, sized each way on its own', () => {
+    // Centre (150, 200) of a 300 × 400 view, a disc of radius 30, its rim point straight up.
+    const disc = sensor('flux', 0.5, 0.5, 0.5, 0.5 - 30 / 400);
+    const radii = (s: VirtualSensor) => ringRadii(s, 300, 400);
+    // Made a rectangle: the square about the disc, its centre where it was.
+    const square = shapeSensorRing(disc, 'rect', 300, 400);
+    assert.equal(square.rect, true);
+    assert.deepEqual([square.x1, square.y1], [0.5, 0.5]);
+    close(radii(square).rx, 30, 1e-9, 'half its width');
+    close(radii(square).ry, 30, 1e-9, 'half its height');
+    assert.equal(shapeSensorRing(square, 'rect', 300, 400), square, 'already one');
+    // A corner sizes it both ways, from the corner opposite, which stays — here the upper left one, at
+    // (120, 170) — and it never snaps to a square, nor becomes an ellipse. Its height stops at its least.
+    const wide = resizeSensorRing(square, 1, 1, 250 / 300, 180 / 400, 300, 400, 12, 5);
+    assert.equal(wide.rect, true);
+    assert.equal(wide.ellipse, undefined);
+    close(radii(wide).rx, 65, 1e-9, 'rx');
+    close(radii(wide).ry, 12, 1e-9, 'ry');
+    close(wide.x1 * 300 - 65, 120, 1e-9, 'the far corner stays, across');
+    close(wide.y1 * 400 - 12, 170, 1e-9, 'and down');
+    // A side sizes it one way, from the side opposite: the upper side taken up to y = 150, the lower stays.
+    const taller = resizeSensorRing(wide, 0, -1, 0.9, 150 / 400, 300, 400, 12);
+    close(radii(taller).rx, 65, 1e-9, 'a side leaves the other way alone');
+    close(taller.x1, wide.x1, 1e-12, 'and the centre that way');
+    close(radii(taller).ry, 22, 1e-9, 'ry by its upper side');
+    close(taller.y1 * 400 + 22, 194, 1e-9, 'the lower side stays');
+    // Dragged out of the picture, it stops at the edges — from the corner that stays, (250, 170).
+    const most = resizeSensorRing(wide, -1, 1, -1, 2, 300, 400, 12);
+    close(radii(most).rx, 125, 1e-9, 'to the left edge');
+    close(radii(most).ry, 115, 1e-9, 'to the lower edge');
+    close(most.x1 * 300 + 125, 250, 1e-9, 'the far corner stays');
+    // A drag hands the shape on with the place, and a document keeps it — on a kind that may be one.
+    assert.equal(placedAs(disc, wide).rect, true);
+    assert.equal(placedAs(wide, disc).rect, undefined);
+    assert.equal(cleanSensor(wide)?.rect, true);
+    assert.equal(cleanSensor({ ...sensor('ring', 0.5, 0.5, 0.6, 0.6), rect: true })?.rect, undefined);
+    // Its small arrows are drawn unless it says not: only that is kept, and only on the kind that has them.
+    assert.equal(cleanSensor({ ...disc, field: false })?.field, false);
+    assert.equal('field' in cleanSensor({ ...disc, field: true })!, false);
+    assert.equal('field' in cleanSensor({ ...sensor('ring', 0.5, 0.5, 0.6, 0.6), field: false })!, false);
+    // And so is its large one — which reads the same whether it is drawn or not.
+    assert.equal(cleanSensor({ ...disc, needle: false })?.needle, false);
+    assert.equal('needle' in cleanSensor({ ...disc, needle: true })!, false);
+    assert.equal('needle' in cleanSensor({ ...sensor('ring', 0.5, 0.5, 0.6, 0.6), needle: false })!, false);
+    const slanted = frame((x, y) => 20 + 0.5 * x + 0.25 * y);
+    assert.deepEqual(readSensor({ ...disc, needle: false, field: false }, slanted), readSensor(disc, slanted));
+    // Never both off: a document that says so keeps its needle.
+    const neither = cleanSensor({ ...disc, needle: false, field: false })!;
+    assert.equal('needle' in neither, false);
+    assert.equal(neither.field, false);
+    assert.equal(shapeSensorRing(sensor('ring', 0.5, 0.5, 0.6, 0.5), 'rect', 300, 400).rect, undefined);
+    // A circle again: the largest the rectangle holds.
+    const round = shapeSensorRing(wide, 'circle', 300, 400);
+    assert.equal(round.rect, undefined);
+    close(radii(round).rx, 12, 1e-9, 'its radius');
+    assert.equal(radii(round).rx, radii(round).ry);
+    // Against the picture's right edge the corner goes to the side that has the room.
+    const edge = shapeSensorRing(sensor('flux', 0.95, 0.5, 0.85, 0.5), 'rect', 300, 400);
+    assert.ok(edge.x2 >= 0 && edge.x2 <= 1 && edge.y2 >= 0 && edge.y2 <= 1);
+    close(radii(edge).rx, 30, 1e-9, 'its width kept');
   });
 });
 
@@ -244,6 +316,24 @@ describe('reading one frame', () => {
         ).values.dir,
       ),
     );
+  });
+
+  test('a heat flux sensor reads the same slope over a rectangle, and only what is in it', () => {
+    // A long thin one, 80 px by 6: the plane it finds is the picture's own.
+    const strip = sensor('flux', 0.5, 0.5, 0.5 + 40 / W, 0.5 + 3 / H, { rect: true });
+    const read = readSensor(strip, slope);
+    close(read.values.mag, Math.hypot(0.5, 0.25), 1e-4, 'size');
+    close(read.values.dir, 180 - (Math.atan2(0.25, 0.5) * 180) / Math.PI, 0.01, 'direction');
+    // A strip of metal across a cold picture, warmer to the right, 6 px high: a rectangle on it reads the
+    // strip alone — heat running to the left — where the disc of the same width takes the cold beside it in.
+    const bar = frame((x, y) => (Math.abs(y - H / 2) <= 3 ? 30 + 0.5 * x : 15 + 0.2 * (y - H / 2)));
+    const onBar = readSensor(strip, bar);
+    close(onBar.values.mag, 0.5, 1e-4, "the strip's own slope");
+    close(onBar.values.dir, 180, 0.01, 'along the strip');
+    const disc = readSensor(sensor('flux', 0.5, 0.5, 0.5 + 40 / W, 0.5), bar);
+    assert.ok(Math.abs(disc.values.dir - 180) > 5, `a disc is turned by what is beside the strip: ${disc.values.dir}`);
+    // 1 px = 1 mm and k = 200: 0.5 K/mm = 500 K/m → 100 kW/m².
+    close(readSensor({ ...strip, k: 200 }, bar, { cmPerPx: 0.1 }).values.q, 1e5, 50, 'q');
   });
 
   test('a front sensor finds where the line crosses its temperature', () => {

@@ -52,9 +52,10 @@ export type SensorKind =
  * How a sensor's two points are read. `point`: only the first. `pair`: two
  * probes, A and B. `line`: the segment A→B. `ring`: the first is the centre,
  * the second a point of the rim — or, on a ring that is an ellipse
- * (VirtualSensor.ellipse, SensorSpec.oval), a corner of the box about it
- * (ringRadii). `box`: two opposite corners of a rectangle (or of the box an
- * ellipse fills — VirtualSensor.ellipse).
+ * (VirtualSensor.ellipse, SensorSpec.oval) or a rectangle (VirtualSensor.rect,
+ * SensorSpec.rectangle), a corner of the box about it (ringRadii). `box`: two
+ * opposite corners of a rectangle (or of the box an ellipse fills —
+ * VirtualSensor.ellipse).
  */
 export type SensorGeometry = 'point' | 'pair' | 'line' | 'ring' | 'box';
 
@@ -108,6 +109,22 @@ export interface VirtualSensor {
    * its axes along the picture's, (x2, y2) a corner of the box about it — absent = a circle.
    */
   ellipse?: boolean;
+  /**
+   * A ring read over a rectangle about its centre instead of a disc (SensorSpec.rectangle): its sides
+   * along the picture's, (x2, y2) a corner of it — absent = a circle.
+   */
+  rect?: boolean;
+  /**
+   * flux: the small arrows of the flow at each place inside it (SensorSpec.flowField), drawn under its
+   * needle — false = left off; absent = drawn. Only what is shown: the readings are the needle's.
+   */
+  field?: boolean;
+  /**
+   * flux: its needle — the large arrow of the flow across the whole of it — false = not drawn; absent =
+   * drawn. Only what is shown, as `field` is: it reads and logs the same with or without. Never both
+   * off: one of the two stays on the picture.
+   */
+  needle?: boolean;
   /** delta: the measuring areas of A (x1, y1) and of B (x2, y2); absent = a point. */
   areaA?: ProbeArea;
   areaB?: ProbeArea;
@@ -244,6 +261,18 @@ export interface SensorSpec {
    * seen from the side is one in the picture.
    */
   oval?: boolean;
+  /**
+   * A ring that reads what is INSIDE it, and may be a rectangle instead of a disc (VirtualSensor.rect),
+   * sized each way on its own: a strip too narrow for a disc of any size is read along its length.
+   */
+  rectangle?: boolean;
+  /**
+   * Shown with the flow at each place inside it too — a field of small arrows under the one that is
+   * read — unless the sensor says not (VirtualSensor.field). They say whether the one reading stands for
+   * the whole: about a hot spot they run out every way, and the needle across it means little. Either of
+   * the two can be left off the picture (VirtualSensor.needle is the large one).
+   */
+  flowField?: boolean;
 }
 
 const P = {
@@ -355,8 +384,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     name: 'Heat flux sensor',
     geometry: 'ring',
     group: 'gradient',
-    what: 'Which way heat runs across a small disc, and how steeply the temperature falls there.',
-    use: 'A compass for heat: its needle points from hot to cold, and both its size and its direction are logged.',
+    what: 'Which way heat runs across a small disc or rectangle, and how steeply the temperature falls there.',
+    use: 'A compass for heat: its needle points from hot to cold across the whole of it, and its size and direction are logged. Small arrows show the flow at each place inside.',
     channels: [
       {
         key: 'mag',
@@ -379,6 +408,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
       },
     ],
     params: [P.k],
+    rectangle: true,
+    flowField: true,
   },
   front: {
     kind: 'front',
@@ -971,6 +1002,11 @@ export function cleanSensor(raw: unknown): VirtualSensor | null {
   if (num(s.colorIndex) && Number.isInteger(s.colorIndex) && s.colorIndex >= 0)
     out.colorIndex = s.colorIndex;
   if (s.ellipse === true) out.ellipse = true;
+  if (s.rect === true && SENSOR_SPECS[s.kind].rectangle) out.rect = true;
+  if (s.field === false && SENSOR_SPECS[s.kind].flowField) out.field = false;
+  // (Not both: a compass with no arrow at all says nothing on the picture. Its needle is then drawn.)
+  if (s.needle === false && s.field !== false && SENSOR_SPECS[s.kind].flowField)
+    out.needle = false;
   if (s.below === true) out.below = true;
   if (SENSOR_SPECS[s.kind].probes) {
     const areaA = cleanArea(s.areaA);
@@ -1167,7 +1203,8 @@ export function dragSensorPoint<
 
 /**
  * A ring's two radii, along the picture's width and its height, in px of a view `w` × `h` (or in pixels
- * of the thermal frame, given its size): a circle's own radius both ways, an ellipse's two half-axes.
+ * of the thermal frame, given its size): a circle's own radius both ways, an ellipse's two half-axes, a
+ * rectangle's two half-sides.
  */
 export function ringRadii(
   s: {
@@ -1177,11 +1214,13 @@ export function ringRadii(
     x2: number;
     y2: number;
     ellipse?: boolean;
+    rect?: boolean;
   },
   w: number,
   h: number,
 ): { rx: number; ry: number } {
-  if (s.ellipse && SENSOR_SPECS[s.kind].oval)
+  const spec = SENSOR_SPECS[s.kind];
+  if ((s.ellipse && spec.oval) || (s.rect && spec.rectangle))
     return { rx: Math.abs(s.x2 - s.x1) * w, ry: Math.abs(s.y2 - s.y1) * h };
   const r = sensorLengthPx(s, w, h);
   return { rx: r, ry: r };
@@ -1190,10 +1229,18 @@ export function ringRadii(
 /**
  * A ring sized by a handle on the box about it, in a view `w` × `h` px: `sideX` and `sideY` say which
  * side of the centre the handle is on each way (a corner is on a side both ways; 0 = not that way), and
- * (fx, fy) is where it is dragged to. The centre stays where it is. Each radius is kept as a dragged rim
- * is (dragSensorPoint): no smaller than `minPx`, and short of the nearest edge of the picture.
+ * (fx, fy) is where it is dragged to.
  *
- * A ring that may be an ellipse (SensorSpec.oval) is sized each way on its own, the handle following the
+ * A ring that reads what is inside it (SensorSpec.rectangle) is a region, and sized as one: the corner —
+ * or the side — OPPOSITE the handle stays where it is, the box is stretched between the two, and the
+ * centre goes with them (user, 2026-12-16; as a heat flow arrow's region is — probeShapes resizeFlow). A
+ * rectangle (VirtualSensor.rect) is sized each way on its own. A disc stays one: the square about it is
+ * stretched along its diagonal, by the pointer's part along it, and its rim point keeps its direction.
+ * Neither half-side goes under `minPx`, and the box does not leave the picture.
+ *
+ * Any other ring is round something, and its centre stays where it is. Each radius is kept as a dragged
+ * rim is (dragSensorPoint): no smaller than `minPx`, and short of the nearest edge of the picture. One
+ * that may be an ellipse (SensorSpec.oval) is sized each way on its own, the handle following the
  * pointer — and is a circle again where its two radii come within `snapPx` of each other, so a circle is
  * not lost by sizing it. Any other stays a circle: its radius is how far out the handle has gone its own
  * way, and its rim point keeps its direction.
@@ -1206,6 +1253,7 @@ export function resizeSensorRing<
     x2: number;
     y2: number;
     ellipse?: boolean;
+    rect?: boolean;
   },
 >(
   s: T,
@@ -1224,7 +1272,50 @@ export function resizeSensorRing<
   const roomY = Math.min(s.y1 * h, (1 - s.y1) * h);
   const kept = (want: number, room: number) =>
     Math.max(Math.min(minPx, room), Math.min(want, room));
-  if (SENSOR_SPECS[s.kind].oval) {
+  const spec = SENSOR_SPECS[s.kind];
+  if (spec.rectangle) {
+    const now = ringRadii(s, w, h);
+    const cx = s.x1 * w;
+    const cy = s.y1 * h;
+    // The far side each way — the anchor — and how far the picture reaches from it toward the handle.
+    // (A way the handle is not on: the centre stays, and the room is what there is about it.)
+    const ax = cx - sideX * now.rx;
+    const ay = cy - sideY * now.ry;
+    const spanX = sideX ? (sideX > 0 ? w - ax : ax) : 2 * Math.min(cx, w - cx);
+    const spanY = sideY ? (sideY > 0 ? h - ay : ay) : 2 * Math.min(cy, h - cy);
+    const half = (want: number, span: number) =>
+      Math.max(0.5, Math.min(minPx, span / 2), Math.min(want / 2, span / 2));
+    if (s.rect) {
+      const rx = sideX ? half(sideX * (fx * w - ax), spanX) : now.rx;
+      const ry = sideY ? half(sideY * (fy * h - ay), spanY) : now.ry;
+      const x = sideX ? ax + sideX * rx : cx;
+      const y = sideY ? ay + sideY * ry : cy;
+      return {
+        ...s,
+        x1: clamp01(x / w),
+        y1: clamp01(y / h),
+        x2: clamp01((x + rx) / w),
+        y2: clamp01((y + ry) / h),
+      };
+    }
+    const want = (sideX * (fx * w - ax) + sideY * (fy * h - ay)) / sides;
+    const r = half(want, Math.min(spanX, spanY));
+    const x = sideX ? ax + sideX * r : cx;
+    const y = sideY ? ay + sideY * r : cy;
+    const dx = (s.x2 - s.x1) * w;
+    const dy = (s.y2 - s.y1) * h;
+    const len = Math.hypot(dx, dy);
+    const ux = len > 1e-6 ? dx / len : 1;
+    const uy = len > 1e-6 ? dy / len : 0;
+    return {
+      ...s,
+      x1: clamp01(x / w),
+      y1: clamp01(y / h),
+      x2: clamp01((x + ux * r) / w),
+      y2: clamp01((y + uy * r) / h),
+    };
+  }
+  if (spec.oval) {
     const now = ringRadii(s, w, h);
     let rx = sideX ? kept(sideX * (fx - s.x1) * w, roomX) : now.rx;
     let ry = sideY ? kept(sideY * (fy - s.y1) * h, roomY) : now.ry;
@@ -1246,6 +1337,37 @@ export function resizeSensorRing<
   return { ...s, x2: s.x1 + (ux * r) / w, y2: s.y1 + (uy * r) / h };
 }
 
+/**
+ * A ring that may be a rectangle (SensorSpec.rectangle) made one, or a circle again, in a view `w` × `h`
+ * px: the rectangle is the square about the circle, the circle the largest the rectangle holds. The
+ * centre stays. The sensor itself for any other kind, or where it already is that shape.
+ */
+export function shapeSensorRing<T extends VirtualSensor>(
+  sensor: T,
+  shape: 'circle' | 'rect',
+  w: number,
+  h: number,
+): T {
+  if (!SENSOR_SPECS[sensor.kind].rectangle || w <= 0 || h <= 0) return sensor;
+  if ((shape === 'rect') === !!sensor.rect) return sensor;
+  const now = ringRadii(sensor, w, h);
+  const r = Math.min(now.rx, now.ry);
+  // The second point on the side of the centre the picture has the room on.
+  const side = (from: number, by: number) =>
+    clamp01(from + by <= 1 ? from + by : from - by);
+  const out: T = { ...sensor };
+  if (shape === 'rect') {
+    out.rect = true;
+    out.x2 = side(sensor.x1, now.rx / w);
+    out.y2 = side(sensor.y1, now.ry / h);
+  } else {
+    delete out.rect;
+    out.x2 = side(sensor.x1, r / w);
+    out.y2 = sensor.y1;
+  }
+  return out;
+}
+
 // ---- Probes -------------------------------------------------------------------------------------------
 
 /** The size a measuring area starts at, as a part of the picture each way (a thermometer's own). */
@@ -1260,11 +1382,13 @@ export function placedAs<T extends VirtualSensor>(
   from: VirtualSensor,
 ): T {
   const out: T = { ...to, x1: from.x1, y1: from.y1, x2: from.x2, y2: from.y2 };
-  // Whether a ring is an ellipse says how its second point is read: part of its place. (A box's is its
-  // shape, set up apart from where it is.)
+  // Whether a ring is an ellipse, or a rectangle, says how its second point is read: part of its place.
+  // (A box's is its shape, set up apart from where it is.)
   if (SENSOR_SPECS[to.kind].geometry === 'ring') {
     if (from.ellipse) out.ellipse = true;
     else delete out.ellipse;
+    if (from.rect) out.rect = true;
+    else delete out.rect;
   }
   if (from.areaA) out.areaA = from.areaA;
   else delete out.areaA;
@@ -1802,10 +1926,15 @@ export function readSensor(
       break;
     }
     case 'flux': {
-      // The plane through the disc's pixels, about its centre: its two slopes are the gradient.
+      // The plane through the pixels of the disc — or of the rectangle — about its centre: its two slopes
+      // are the gradient. (Either is the same about its centre both ways, so a field that bends evenly
+      // across it does not tilt the plane.)
       const cx = sensor.x1 * W;
       const cy = sensor.y1 * H;
-      const r = Math.max(1.5, sensorLengthPx(sensor, W, H));
+      const radii = ringRadii(sensor, W, H);
+      const rx = Math.max(1.5, radii.rx);
+      const ry = Math.max(1.5, radii.ry);
+      const rect = !!sensor.rect;
       let n = 0;
       let su = 0;
       let sv = 0;
@@ -1816,18 +1945,24 @@ export function readSensor(
       let sut = 0;
       let svt = 0;
       for (
-        let y = Math.max(0, Math.floor(cy - r));
-        y <= Math.min(H - 1, Math.ceil(cy + r));
+        let y = Math.max(0, Math.floor(cy - ry));
+        y <= Math.min(H - 1, Math.ceil(cy + ry));
         y++
       ) {
         for (
-          let x = Math.max(0, Math.floor(cx - r));
-          x <= Math.min(W - 1, Math.ceil(cx + r));
+          let x = Math.max(0, Math.floor(cx - rx));
+          x <= Math.min(W - 1, Math.ceil(cx + rx));
           x++
         ) {
           const u = x + 0.5 - cx;
           const v = y + 0.5 - cy;
-          if (u * u + v * v > r * r) continue;
+          // (A circle's two radii are one.)
+          if (
+            rect
+              ? Math.abs(u) > rx || Math.abs(v) > ry
+              : u * u + v * v > rx * rx
+          )
+            continue;
           const t = f.temps[y * W + x];
           if (!valid(t)) continue;
           n++;

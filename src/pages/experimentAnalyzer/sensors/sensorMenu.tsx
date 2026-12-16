@@ -15,6 +15,7 @@ import {
   removeSensorProbe,
   sensorProbes,
   shapeSensorProbe,
+  shapeSensorRing,
 } from '../../../measure/core/virtualSensors';
 import { updateSensor, useSensorUi, useSensors } from './sensorStore';
 
@@ -29,7 +30,7 @@ export interface SensorMenuAt {
 interface Props {
   expId: string;
   at: SensorMenuAt | null;
-  /** The frame box on screen, in px: where a probe added from here is put. */
+  /** The frame box on screen, in px: where a probe added from here is put, and what a circle is one in. */
   view: { w: number; h: number };
   onDelete: (sensor: VirtualSensor) => void;
   onClose: () => void;
@@ -85,7 +86,10 @@ const radioSubmenu = <T extends string>(spec: {
 /**
  * A sensor's right-click menu — everything that is done to a sensor is here (user, 2026-12-15: no keys
  * beside its label). On a probe of a differential thermometer: that probe's measuring area, and taking it
- * off. On any part of one: one more probe. On a region sensor: its outline. On every sensor: its settings,
+ * off. On any part of one: one more probe. On a region sensor: its outline — and on a heat flux sensor,
+ * whether it reads a disc or a rectangle, and which of its arrows are drawn — the large one across the
+ * whole of it, the small ones of the flow inside (all here only, not in its settings: user, 2026-12-16).
+ * On every sensor: its settings,
  * and deleting it. It opens where the pointer was, in place of the player's own menu.
  */
 const SensorMenu = ({ expId, at, view, onDelete, onClose }: Props) => {
@@ -140,6 +144,46 @@ const SensorMenu = ({ expId, at, view, onDelete, onClose }: Props) => {
           { value: 'ellipse', label: 'Ellipse' },
         ],
         onPick: (shape) => updateSensor(expId, { ...sensor, ellipse: shape === 'ellipse' }),
+      }),
+    );
+  } else if (spec.rectangle) {
+    items.push(
+      radioSubmenu<'circle' | 'rect'>({
+        key: 'ringShape',
+        label: 'Measuring Area',
+        icon: MENU_ICONS.measuringArea,
+        value: sensor.rect ? 'rect' : 'circle',
+        options: [
+          { value: 'circle', label: 'Circle' },
+          { value: 'rect', label: 'Rectangle' },
+        ],
+        onPick: (shape) => updateSensor(expId, shapeSensorRing(sensor, shape, view.w || 300, view.h || 400)),
+      }),
+    );
+  }
+  if (spec.flowField) {
+    // Its two kinds of arrow: both, or one of them — never neither (a compass with no arrow says nothing
+    // on the picture), which is why these are three to pick from and not two boxes to tick. (Drawn is
+    // what a sensor is without a word about it: only "not" is kept.)
+    items.push(
+      radioSubmenu<'both' | 'needle' | 'field'>({
+        key: 'arrows',
+        label: 'Arrows',
+        icon: MENU_ICONS.heatFlow,
+        value: sensor.field === false ? 'needle' : sensor.needle === false ? 'field' : 'both',
+        options: [
+          { value: 'both', label: 'Large and Small' },
+          { value: 'needle', label: 'Large Only' },
+          { value: 'field', label: 'Small Only' },
+        ],
+        onPick: (shown) => {
+          const next = { ...sensor };
+          delete next.needle;
+          delete next.field;
+          if (shown === 'needle') next.field = false;
+          if (shown === 'field') next.needle = false;
+          updateSensor(expId, next);
+        },
       }),
     );
   }

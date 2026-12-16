@@ -72,6 +72,7 @@ const readingKey = (s: VirtualSensor, cal: SensorCalibration) =>
     s.x2,
     s.y2,
     !!s.ellipse,
+    !!s.rect,
     !!s.below,
     s.areaA ?? null,
     s.areaB ?? null,

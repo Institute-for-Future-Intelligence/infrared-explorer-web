@@ -3,6 +3,7 @@ import {
   ProbeArea,
   REFERENCE_PROBE,
   SENSOR_SPECS,
+  SensorFrame,
   SensorKind,
   VirtualSensor,
   probeLetter,
@@ -10,14 +11,17 @@ import {
   sensorParam,
   sensorProbes,
 } from '../../../measure/core/virtualSensors';
+import { flowArrowDrawing } from '../../../measure/core/probeShapes';
 import { turnedCursor } from '../../../measure/framePointer';
+import { sampleHeatFlowArrows } from '../../../utils/lineProfile';
 import type { PictureRotation } from '../../../measure/core/pictureRotation';
 import { END_HANDLE_R, FONT_FAMILY, HOVERED, LABEL_BG, SELECTED, f, textWidth } from '../profileLine/rulerStyle';
 import type { LiveReading } from './sensorReadings';
 import { REFERENCE_COLOR, onDark } from './sensorStore';
 
 // One virtual sensor drawn on the frame. Each kind is drawn as the instrument it is — two probes and a
-// lead for a differential thermometer, a compass needle for the heat flux, a bracket across a spot for
+// lead for a differential thermometer, a compass needle for the heat flux (across the disc, or the
+// rectangle, it reads, over the small arrows of the flow at each place in it), a bracket across a spot for
 // its width — so the picture says what is being measured before the label is read. All of it is SVG in
 // the layer's own px (the frame as stored, whichever way up it is shown), white with a dark edge so it
 // holds on any palette, the sensor's own series colour on what it FOUND: the front, the hottest point,
@@ -33,7 +37,8 @@ interface Pt {
  * Which part of a sensor a drag has hold of: all of it, one of its two points, a box's other corners — or,
  * on a sensor of several probes, one probe (by its place among them), or a handle on that probe's measuring
  * area: `sx` and `sy` say which side of the probe the handle is on each way (0 = not that way). Or, on a
- * ring, a corner of the box about it (`frame`): `sx` and `sy` say which side of the centre it is on.
+ * ring, a corner of the box about it (`frame`) — or, on one that is a rectangle, a side of it too: `sx`
+ * and `sy` say which side of the centre it is on.
  */
 export type SensorGrip =
   | 'body'
@@ -62,6 +67,8 @@ interface Props {
   h: number;
   frameW: number;
   frameH: number;
+  /** The frame on screen itself: what a heat flux sensor's small arrows are read from. */
+  frame?: SensorFrame | null;
   /** The clockwise turn the frame is shown with: the label is stood back upright against it. */
   turn: PictureRotation;
   selected: boolean;
@@ -218,6 +225,66 @@ const arrowHead = (tip: Pt, ux: number, uy: number, size = 7) => {
   return `M${p(l)}L${p(tip)}L${p(r)}`;
 };
 
+// The small arrows of a heat flux sensor are set this far apart, in px of the frame on screen — the heat
+// flow arrow's own spacing (40 of the 1080 its picture is across), but no closer than the first: closer,
+// and they are a smudge under the needle. A region that does not hold three of them each way has none:
+// two rows are two rows along its edges.
+const FIELD_STEP = 40 / 1080;
+const FIELD_STEP_MIN = 16;
+const FIELD_SIDE_MAX = 14;
+
+/**
+ * The flow at each place inside a heat flux sensor, as the heat flow arrow draws it (the app's
+ * heatFlowArrows over a lattice of single readings): a small arrow from hot to cold on each point, as long
+ * as the flow there is strong. Two paths in the layer's px — the arrows worth their ink, and the faint
+ * ones, barely over the camera's noise. Nothing where the region is too small for them, or switched off.
+ */
+function fluxField(
+  sensor: VirtualSensor,
+  frame: SensorFrame | null | undefined,
+  centre: Pt,
+  rx: number,
+  ry: number,
+  w: number,
+  h: number,
+): { clear: string; faint: string } | null {
+  if (!frame || sensor.field === false || w <= 0 || h <= 0) return null;
+  const step = Math.max(FIELD_STEP_MIN, FIELD_STEP * w);
+  if (2 * rx < 3 * step || 2 * ry < 3 * step) return null;
+  const count = (span: number) => Math.min(FIELD_SIDE_MAX, Math.max(2, Math.round(span / step)));
+  const temps = frame.temps instanceof Float32Array ? frame.temps : Float32Array.from(frame.temps);
+  let arrows;
+  try {
+    arrows = sampleHeatFlowArrows(
+      temps,
+      frame.width,
+      frame.height,
+      {
+        cx: sensor.x1,
+        cy: sensor.y1,
+        rx: rx / w,
+        ry: ry / h,
+        kind: sensor.rect ? 'rect' : 'ellipse',
+        cols: count(2 * rx),
+        rows: count(2 * ry),
+      },
+      w,
+      h,
+    );
+  } catch {
+    return null;
+  }
+  const out = { clear: '', faint: '' };
+  for (const arrow of arrows) {
+    let d = '';
+    for (const line of flowArrowDrawing(arrow, 'line').strokes)
+      d += line.map(([x, y], i) => `${i ? 'L' : 'M'}${f(centre.x + x)} ${f(centre.y + y)}`).join('');
+    if (arrow.faint) out.faint += d;
+    else out.clear += d;
+  }
+  return out.clear || out.faint ? out : null;
+}
+
 /** A bar across the line at a point: where a front or an edge stands, the two sides of a width. */
 const crossBar = (at: Pt, nx: number, ny: number, half: number) => seg(add(at, nx, ny, half), add(at, nx, ny, -half));
 
@@ -235,6 +302,7 @@ function drawKind(
     h: number;
     frameW: number;
     frameH: number;
+    frame?: SensorFrame | null;
     turn?: PictureRotation;
     avoid?: { x: number; y: number; w: number; h: number };
   },
@@ -511,18 +579,37 @@ function drawKind(
       );
     }
     case 'flux': {
-      // A compass for heat: the needle runs from the hot side to the cold.
+      // A compass for heat: the needle runs from the hot side to the cold, across what is read — a disc,
+      // or a rectangle along the picture's axes. Under it, thin and white, the flow at each place inside:
+      // the needle is the one reading, across the whole; they say whether the whole runs one way. Either
+      // can be left off (its menu), and the label reads the same — but not both: where the small ones are
+      // not drawn (a region too small for them), the needle is, whatever it says.
+      const { rx, ry } = ringRadii(sensor, size.w, size.h);
+      const field = fluxField(sensor, size.frame, a, rx, ry, size.w, size.h);
       const angle = reading.marks.angle;
       const dx = angle != null ? Math.cos((angle * Math.PI) / 180) : 0;
       const dy = angle != null ? -Math.sin((angle * Math.PI) / 180) : 0;
-      const reachOut = Math.max(10, len * 0.82);
+      // The needle stays inside it: most of the way to its edge, the way the needle points.
+      const edge = sensor.rect ? Math.min(rx / Math.abs(dx || 1e-6), ry / Math.abs(dy || 1e-6)) : rx;
+      const reachOut = Math.max(10, edge * 0.82);
       const tail = add(a, dx, dy, -reachOut);
       const tip = add(a, dx, dy, reachOut);
+      const read = sensor.rect ? rectPath(a.x - rx, a.y - ry, 2 * rx, 2 * ry) : ringPath(a, rx);
       return (
         <>
-          <path d={ringPath(a, len)} fill="#000" fillOpacity={0.18} />
-          <Ink d={ringPath(a, len)} color={ink} />
-          {angle != null && (
+          <path d={read} fill="#000" fillOpacity={0.18} />
+          <Ink d={read} color={ink} />
+          {field?.faint && (
+            <g opacity={0.35}>
+              <Ink d={field.faint} width={1.25} />
+            </g>
+          )}
+          {field?.clear && (
+            <g opacity={0.75}>
+              <Ink d={field.clear} width={1.25} />
+            </g>
+          )}
+          {angle != null && (sensor.needle !== false || !field) && (
             <>
               <Ink d={seg(tail, tip)} color={color} width={3} />
               <Ink d={arrowHead(tip, dx, dy, 9)} color={color} width={3} />
@@ -657,7 +744,8 @@ const AREA_HANDLES: [number, number, string][] = [
   [-1, 1, 'nesw-resize'],
   [-1, 0, 'ew-resize'],
 ];
-// The handles of a ring: the corners of the box about it — clear of the rim, where what it found is.
+// The handles of a ring: the corners of the box about it — clear of the rim, where what it found is. (One
+// that is a rectangle is that box: it has all eight.)
 const FRAME_HANDLES = AREA_HANDLES.filter(([sx, sy]) => sx && sy);
 
 const SensorMarker = ({
@@ -670,6 +758,7 @@ const SensorMarker = ({
   h,
   frameW,
   frameH,
+  frame,
   turn,
   selected,
   hovered,
@@ -694,8 +783,10 @@ const SensorMarker = ({
   const nx = uy;
   const ny = -ux;
   const ink = selected ? SELECTED : hovered ? HOVERED : '#fff';
-  // A ring's two radii: one for a circle (a heat flux sensor's disc is always one), two for an ellipse.
+  // A ring's two radii: one for a circle, two for an ellipse — or for a rectangle (a heat flux sensor may
+  // be one, VirtualSensor.rect), its two half-sides.
   const { rx, ry } = geometry === 'ring' ? ringRadii(sensor, w, h) : { rx: len, ry: len };
+  const rect = geometry === 'ring' && !!sensor.rect;
 
   const left = Math.min(a.x, b.x);
   const top = Math.min(a.y, b.y);
@@ -740,7 +831,9 @@ const SensorMarker = ({
   const bodyPath = probes.length
     ? probeAt.map((q, i) => (i === refIndex ? '' : seg(q, probeAt[refIndex]))).join('')
     : geometry === 'ring'
-      ? ellipsePath(a, rx, ry)
+      ? rect
+        ? rectPath(a.x - rx, a.y - ry, 2 * rx, 2 * ry)
+        : ellipsePath(a, rx, ry)
       : geometry === 'box'
         ? outline
         : geometry === 'point'
@@ -793,7 +886,7 @@ const SensorMarker = ({
         : geometry === 'point'
           ? []
           : geometry === 'ring'
-            ? FRAME_HANDLES.map(([sx, sy, cursor]) => ({
+            ? (rect ? AREA_HANDLES : FRAME_HANDLES).map(([sx, sy, cursor]) => ({
                 key: `f${sx},${sy}`,
                 at: { x: a.x + sx * rx, y: a.y + sy * ry },
                 grip: { frame: true, sx, sy },
@@ -813,7 +906,7 @@ const SensorMarker = ({
         sensor,
         reading,
         { a, b, len, ux, uy, nx, ny },
-        { w, h, frameW, frameH, turn, avoid: pillBox },
+        { w, h, frameW, frameH, frame, turn, avoid: pillBox },
         ink,
         color,
         pointNotes,
@@ -864,17 +957,33 @@ const SensorMarker = ({
       ))}
       {!probes.length && (geometry === 'point' || geometry === 'pair' || sensor.kind === 'flux') && (
         <>
-          <circle
-            className="vsensor-hit"
-            cx={f(a.x)}
-            cy={f(a.y)}
-            r={sensor.kind === 'flux' ? Math.max(12, len) : 13}
-            fill="transparent"
-            style={hitStyle('all')}
-            onPointerDown={grip('body')}
-            onDoubleClick={onSettings}
-            onContextMenu={menu()}
-          />
+          {rect ? (
+            // All of a rectangle that is read is taken hold of, as all of a disc is.
+            <rect
+              className="vsensor-hit"
+              x={f(a.x - Math.max(12, rx))}
+              y={f(a.y - Math.max(12, ry))}
+              width={f(2 * Math.max(12, rx))}
+              height={f(2 * Math.max(12, ry))}
+              fill="transparent"
+              style={hitStyle('all')}
+              onPointerDown={grip('body')}
+              onDoubleClick={onSettings}
+              onContextMenu={menu()}
+            />
+          ) : (
+            <circle
+              className="vsensor-hit"
+              cx={f(a.x)}
+              cy={f(a.y)}
+              r={sensor.kind === 'flux' ? Math.max(12, len) : 13}
+              fill="transparent"
+              style={hitStyle('all')}
+              onPointerDown={grip('body')}
+              onDoubleClick={onSettings}
+              onContextMenu={menu()}
+            />
+          )}
           {geometry === 'pair' && (
             <circle
               className="vsensor-hit"
@@ -933,8 +1042,9 @@ const SensorMarker = ({
         )}
       </g>
 
-      {/* A ring is sized by the box about it: its outline, under the handles on its corners. */}
-      {selected && geometry === 'ring' && (
+      {/* A ring is sized by the box about it: its outline, under the handles on its corners. (A rectangle
+          is its own.) */}
+      {selected && geometry === 'ring' && !rect && (
         <g data-html2canvas-ignore style={{ pointerEvents: 'none' }}>
           <Ink d={rectPath(a.x - rx, a.y - ry, 2 * rx, 2 * ry)} color={SELECTED} width={1} dash="4 3" />
         </g>

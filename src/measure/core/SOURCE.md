@@ -7,9 +7,9 @@ chart's arithmetic (`colorTemp.ts`, over the region mean in `regionSample.ts`), 
 (`virtualSensors.ts`: what each kind is and reads). Edit them there, then
 run `npm run sync:lab-core` here. A change made here is lost on the next sync.
 
-- Source commit: `e360f5b35b99ff4fb7adc48575bbb91c25a6ea63`
-- Source commit date: 2026-12-16T11:28:03-05:00
-- Synced on: 2026-12-16T16:28:06.966Z
+- Source commit: `5304082f3baee579df66ca7a19b065200be67a86`
+- Source commit date: 2026-12-16T12:53:30-05:00
+- Synced on: 2026-12-16T17:53:31.347Z
 
 Files copied:
 
