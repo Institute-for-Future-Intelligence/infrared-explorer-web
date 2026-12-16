@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Button, Checkbox, Input, InputNumber, Modal, Segmented, Select, Switch } from 'antd';
 import { CloseOutlined, PlusOutlined } from '@ant-design/icons';
 import useCommonStore from '../../../stores/common';
@@ -220,45 +220,59 @@ const SensorSettings = ({ expId, buffer, thermalData, currFrameIndex, view }: Pr
         </div>
       )}
 
-      {!probes.length && (spec.geometry === 'pair' || spec.geometry === 'line') && sensor.kind !== 'scale' && (
-        <div className="vsensor-field">
-          <label>Ends</label>
-          <Button size="small" onClick={() => patch({ x1: sensor.x2, y1: sensor.y2, x2: sensor.x1, y2: sensor.y1 })}>
-            Swap A and B
-          </Button>
-        </div>
-      )}
-
       {spec.params.map((param) => {
         const paramUnit = param.unit === 'temp' ? temperatureSymbol(unit) : param.unit;
+        const value = shownParam(param);
         return (
-          <div key={param.key} className="vsensor-field">
-            <label htmlFor={`vsensor-${param.key}`}>{param.label}</label>
-            <div className="vsensor-field-input">
-              <InputNumber
-                id={`vsensor-${param.key}`}
-                value={shownParam(param)}
-                step={param.step}
-                placeholder={param.def == null ? 'not set' : undefined}
-                onChange={(v) => setParam(param, typeof v === 'number' ? v : null)}
-              />
-              {paramUnit && <span className="vsensor-field-unit">{paramUnit}</span>}
-              {param.key === 'threshold' && frame && (
-                <Button
-                  size="small"
-                  type="link"
-                  title="Halfway between the coldest and the hottest the sensor has under it on this frame"
-                  onClick={() => {
-                    const mid = defaultThreshold(sensor, frame);
-                    if (mid != null) patch({ threshold: mid });
-                  }}
-                >
-                  Middle of this frame
-                </Button>
-              )}
+          <Fragment key={param.key}>
+            {/* What it is commonly: a pick fills the number below in, and a number typed there that is one
+                of them names it here. The sensor keeps the number alone. */}
+            {param.presets && (
+              <div className="vsensor-field">
+                <label htmlFor={`vsensor-${param.key}-preset`}>{param.presets.label}</label>
+                <Select<number>
+                  id={`vsensor-${param.key}-preset`}
+                  value={param.presets.options.find((o) => o.value === value)?.value}
+                  placeholder={value == null ? 'Choose one' : 'Custom'}
+                  options={param.presets.options.map((o) => ({ value: o.value, label: o.name }))}
+                  optionRender={(option) => (
+                    <span className="vsensor-preset-option">
+                      {option.label}
+                      <span>{option.value}</span>
+                    </span>
+                  )}
+                  onChange={(v) => setParam(param, v)}
+                />
+              </div>
+            )}
+            <div className="vsensor-field">
+              <label htmlFor={`vsensor-${param.key}`}>{param.label}</label>
+              <div className="vsensor-field-input">
+                <InputNumber
+                  id={`vsensor-${param.key}`}
+                  value={value}
+                  step={param.step}
+                  placeholder={param.def == null ? 'not set' : undefined}
+                  onChange={(v) => setParam(param, typeof v === 'number' ? v : null)}
+                />
+                {paramUnit && <span className="vsensor-field-unit">{paramUnit}</span>}
+                {param.key === 'threshold' && frame && (
+                  <Button
+                    size="small"
+                    type="link"
+                    title="Halfway between the coldest and the hottest the sensor has under it on this frame"
+                    onClick={() => {
+                      const mid = defaultThreshold(sensor, frame);
+                      if (mid != null) patch({ threshold: mid });
+                    }}
+                  >
+                    Middle of this frame
+                  </Button>
+                )}
+              </div>
+              {param.help && <div className="vsensor-field-help">{param.help}</div>}
             </div>
-            {param.help && <div className="vsensor-field-help">{param.help}</div>}
-          </div>
+          </Fragment>
         );
       })}
 

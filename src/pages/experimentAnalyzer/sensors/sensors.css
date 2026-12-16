@@ -161,6 +161,16 @@
   color: #64748b;
   font-size: 13px;
 }
+/* A parameter's common values (a material for a conductivity): each with its number beside its name. */
+.vsensor-preset-option {
+  display: flex;
+  justify-content: space-between;
+}
+.vsensor-preset-option > span {
+  margin-left: 12px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
 .vsensor-field-help {
   grid-column: 2;
   margin-top: 4px;

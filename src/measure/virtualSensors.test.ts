@@ -44,6 +44,21 @@ const close = (actual: number, expected: number, tolerance: number, what = '') =
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what} ${actual} is not within ${tolerance} of ${expected}`);
 
 describe('the catalog', () => {
+  test('the common values of a parameter are ones it takes, and no two the same: a value names its material', () => {
+    let lists = 0;
+    for (const kind of SENSOR_KINDS) {
+      for (const param of SENSOR_SPECS[kind].params) {
+        if (!param.presets) continue;
+        lists++;
+        const values = param.presets.options.map((o) => o.value);
+        assert.equal(new Set(values).size, values.length, `${kind}.${param.key}`);
+        for (const v of values) assert.ok(v >= param.min && v <= param.max, `${kind}.${param.key} ${v}`);
+      }
+    }
+    // The two that read a heat flux take a conductivity, by its material.
+    assert.equal(lists, 2);
+  });
+
   test('lists every kind once, each with a first channel to show — but the scale bar, which reads nothing', () => {
     assert.deepEqual([...SENSOR_KINDS].sort(), Object.keys(SENSOR_SPECS).sort());
     for (const kind of SENSOR_KINDS) {
@@ -196,10 +211,15 @@ describe('reading one frame', () => {
     close(readSensor(sensor('delta', 0.25, 0.5, 0.75, 0.5), slope).values.dT, 0.5 * 60, 0.01);
   });
 
-  test('a gradient ruler reads the slope along itself, and the drop from A to B', () => {
+  test('a gradient ruler reads the slope along itself', () => {
     const read = readSensor(sensor('gradient', 0.25, 0.5, 0.75, 0.5), slope);
     close(read.values.grad, 0.5, 0.01, 'slope');
-    close(read.values.drop, 30, 0.6, 'drop');
+    // It once read the drop from A to B too — the slope times its length, the same curve again. A ruler
+    // saved logging that logs its slope.
+    assert.deepEqual(
+      loggedChannels(sensor('gradient', 0.25, 0.5, 0.75, 0.5, { log: ['drop'] })).map((c) => c.key),
+      ['grad'],
+    );
     assert.ok(Number.isNaN(read.values.q), 'no flux without a scale and a conductivity');
     // 1 px = 1 mm and k = 200: 0.5 K/mm = 500 K/m → 100 kW/m².
     close(

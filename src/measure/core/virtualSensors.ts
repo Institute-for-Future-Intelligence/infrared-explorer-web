@@ -161,6 +161,12 @@ export type SensorGroup =
   | 'radiation'
   | 'calibration';
 
+/** A value a parameter is commonly given, by what has it: a material and its conductivity. */
+export interface SensorPreset {
+  name: string;
+  value: number;
+}
+
 /** One of the numbers a sensor is set up with (VirtualSensor's own optional fields). */
 export interface SensorParam {
   key:
@@ -183,7 +189,35 @@ export interface SensorParam {
   max: number;
   step: number;
   help?: string;
+  /**
+   * The values it is commonly given, to pick one instead of typing it, under what the list is a list of
+   * ("Material"). Picking one only fills the number in: the sensor keeps the number, not the name.
+   */
+  presets?: { label: string; options: SensorPreset[] };
 }
+
+/**
+ * Thermal conductivities of what a thermal camera is usually pointed at, W/(m·K), about room temperature
+ * and from the most conducting down. Round figures: a wood, a steel or a concrete is a family, and its
+ * conductivity depends on which one it is. No two are the same, so a value says which material it is.
+ */
+export const CONDUCTIVITIES: SensorPreset[] = [
+  { name: 'Copper', value: 400 },
+  { name: 'Aluminum', value: 237 },
+  { name: 'Brass', value: 110 },
+  { name: 'Iron', value: 80 },
+  { name: 'Steel', value: 50 },
+  { name: 'Stainless steel', value: 15 },
+  { name: 'Ice', value: 2.2 },
+  { name: 'Concrete', value: 1.4 },
+  { name: 'Glass', value: 1 },
+  { name: 'Brick', value: 0.7 },
+  { name: 'Water', value: 0.6 },
+  { name: 'Acrylic', value: 0.2 },
+  { name: 'Wood', value: 0.15 },
+  { name: 'Paper', value: 0.05 },
+  { name: 'Polystyrene foam', value: 0.03 },
+];
 
 export interface SensorSpec {
   kind: SensorKind;
@@ -239,7 +273,8 @@ const P = {
     min: 0.01,
     max: 500,
     step: 0.1,
-    help: 'With a scale bar on the picture, the gradient is also read as a heat flux, q = k·|∇T|. Aluminum is about 237, glass 1, wood 0.15, water 0.6.',
+    help: 'With a length scale on the picture, the gradient is also read as a heat flux, q = k·|∇T|.',
+    presets: { label: 'Material', options: CONDUCTIVITIES },
   } as SensorParam,
 };
 
@@ -303,13 +338,6 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
         label: 'dT/dx',
         name: 'Temperature gradient along the line',
         quantity: 'grad',
-        signed: true,
-      },
-      {
-        key: 'drop',
-        label: 'ΔT',
-        name: 'Change from A to B along the fitted line',
-        quantity: 'dtemp',
         signed: true,
       },
       {
@@ -1760,7 +1788,7 @@ export function readSensor(
       break;
     }
     case 'gradient': {
-      const { t, ds, length } = lineSamples(f, sensor);
+      const { t, ds } = lineSamples(f, sensor);
       const { slope } = slopeOf(
         t.map((_, i) => i * ds),
         t,
@@ -1769,7 +1797,6 @@ export function readSensor(
         3,
       );
       values.grad = slope;
-      values.drop = slope * length;
       const k = sensorParam(sensor, 'k');
       values.q = k != null ? k * Math.abs(perMetre(slope, cal)) : NaN;
       break;
