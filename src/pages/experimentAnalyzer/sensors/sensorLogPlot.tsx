@@ -14,13 +14,14 @@ import {
   loggedChannels,
   sensorChannels,
   sensorDecimals,
+  sensorParam,
   shownValue,
 } from '../../../measure/core/virtualSensors';
 import ChartMenu, { ChartPlaceholder } from '../charts/chartMenu';
 import { useChartClose, useChartMaximize, useChartOverlay } from '../charts/useChartOverlay';
 import { chartChrome, TOOLTIP_BG } from '../charts/chartLabels';
 import { calibrationOf, frameOf, isFahrenheit, liveReading, sensorLog } from './sensorReadings';
-import { onDark, sensorLabel, useSensorUi, useSensors } from './sensorStore';
+import { onDark, sensorLabel, updateSensor, useSensorUi, useSensors } from './sensorStore';
 
 interface Props {
   expId: string;
@@ -104,7 +105,11 @@ const LogTooltip = ({
  * the frame. Each sensor has a chart of its own — a strip under its name and what kind of instrument it
  * is, with its ticked readings as curves in its colour (readings of another unit in a second strip under
  * the same name). The strips stand one over another on one time axis, and the orange line is the frame on
- * screen (a press on a chart goes there). Beside each reading's symbol is what it reads now. Two sensors
+ * screen (a press on a chart goes there). Beside each reading's symbol is what it reads now — and, fainter,
+ * the sensor's other readings with what THEY read now: a press on one draws it instead (a gradient's heat
+ * flux is its slope times a constant, the same curve again, so it is a switch and not a second chart; to
+ * draw several at once, tick them in the sensor's settings — and then a press on one draws it alone). Two
+ * sensors
  * never share an axis: "ΔT" is a different thing on a differential thermometer, a ring and an edge (user,
  * 2026-12-15: one chart per sensor). Save as CSV takes
  * every reading of every sensor at every sampled frame. Where there is no clock — a single picture, a
@@ -218,6 +223,22 @@ const SensorLogPlot = ({
       onClose={close}
     />
   );
+  // Draw this reading of a sensor in place of what its chart draws now. It is the sensor's `log`, as its
+  // settings tick it — so the label on the picture, which shows the first reading logged, follows.
+  const plotOnly = (id: string, key: string) => {
+    // (The sensor as it is now, not the deferred copy the curves are drawn from.)
+    const sensor = liveSensors.find((s) => s.id === id);
+    if (sensor) updateSensor(expId, { ...sensor, log: [key] });
+  };
+  // What a reading waits for before it has a value at all, in words — null when it waits for nothing.
+  const waitsFor = (sensor: VirtualSensor, channel: SensorChannel): string | null => {
+    if (!channel.scale) return null;
+    const needs: string[] = [];
+    if (!cal.cmPerPx) needs.push('a length scale on the picture');
+    if (channel.quantity === 'flux' && sensorParam(sensor, 'k') == null)
+      needs.push('a thermal conductivity in the sensor’s settings');
+    return needs.length ? `${channel.name}: needs ${needs.join(' and ')}` : null;
+  };
   const addKey = (
     <button
       type="button"
@@ -363,6 +384,16 @@ const SensorLogPlot = ({
           const dim = emphasized != null && emphasized !== strip.sensor.id;
           const spec = SENSOR_SPECS[strip.sensor.kind];
           const values = live.get(strip.sensor.id)?.values;
+          // The readings it takes that no chart of its draws, offered once — on its first chart. Not a
+          // differential thermometer's: it plots every difference, and has no settings to tick them back.
+          const drawn = loggedChannels(strip.sensor).map((c) => c.key);
+          const others =
+            !spec.probes && strips.findIndex((s) => s.sensor.id === strip.sensor.id) === n
+              ? sensorChannels(strip.sensor).filter((c) => !drawn.includes(c.key))
+              : [];
+          // Several of its readings ticked in its settings: a press on one draws that one alone, so two
+          // charts of one sensor go back to one from here.
+          const several = !spec.probes && drawn.length > 1;
           return (
             <div key={`${strip.sensor.id}:${strip.axis}`} className="vsensor-log-strip">
               {/* Whose chart this is: the sensor's name in its colour, the instrument it is, and each
@@ -388,8 +419,22 @@ const SensorLogPlot = ({
                 <span className="vsensor-log-kind">{spec.name}</span>
                 {strip.curves.map((curve) => {
                   const value = values?.[curve.channel.key] ?? NaN;
+                  const Entry = several ? 'button' : 'span';
                   return (
-                    <span key={curve.id} className="vsensor-log-entry" title={curve.channel.name}>
+                    <Entry
+                      key={curve.id}
+                      {...(several ? { type: 'button' as const } : {})}
+                      className={`vsensor-log-entry${several ? ' vsensor-log-pick' : ''}`}
+                      title={several ? `${curve.channel.name} — click to plot it alone` : curve.channel.name}
+                      onClick={
+                        several
+                          ? (e) => {
+                              e.stopPropagation();
+                              plotOnly(strip.sensor.id, curve.channel.key);
+                            }
+                          : undefined
+                      }
+                    >
                       {strip.curves.length > 1 ? (
                         <svg width={18} height={8} aria-hidden>
                           <path
@@ -408,7 +453,31 @@ const SensorLogPlot = ({
                           ? formatSensorValue(curve.channel, value, cal, fahrenheit)
                           : `— ${curve.unit}`.trim()}
                       </span>
-                    </span>
+                    </Entry>
+                  );
+                })}
+                {others.map((channel) => {
+                  const value = values?.[channel.key] ?? NaN;
+                  const waits = waitsFor(strip.sensor, channel);
+                  return (
+                    <button
+                      key={channel.key}
+                      type="button"
+                      className="vsensor-log-entry vsensor-log-pick vsensor-log-other"
+                      // (Not `disabled`: a press on it still selects the sensor, as anywhere on the heading.)
+                      aria-disabled={!!waits}
+                      title={waits ?? `${channel.name} — click to plot it instead`}
+                      onClick={(e) => {
+                        if (waits) return;
+                        e.stopPropagation();
+                        plotOnly(strip.sensor.id, channel.key);
+                      }}
+                    >
+                      <span className="vsensor-log-symbol">{channel.label}</span>
+                      <span className="vsensor-log-now">
+                        {Number.isFinite(value) ? formatSensorValue(channel, value, cal, fahrenheit) : '—'}
+                      </span>
+                    </button>
                   );
                 })}
                 {n === 0 ? addKey : null}

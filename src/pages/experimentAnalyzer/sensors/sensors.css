@@ -320,7 +320,8 @@
   font-weight: 600;
 }
 .vsensor-log-kind {
-  flex: 0 1 auto;
+  /* (It gives way before the readings do.) */
+  flex: 0 1000 auto;
   min-width: 0;
   margin-left: 6px;
   overflow: hidden;
@@ -344,6 +345,42 @@
   margin-left: 5px;
   color: #334155;
   font-variant-numeric: tabular-nums;
+}
+/* A reading that a press draws alone: one the sensor takes that its chart does not draw (fainter), or one
+   of several it draws. Faint by opacity, so it is the same over the picture, where the words are white. */
+.vsensor-log-pick {
+  margin-left: 9px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    opacity 0.12s,
+    background 0.12s;
+}
+.vsensor-log-other {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0.55;
+}
+.vsensor-log-other > span {
+  flex: none;
+}
+.vsensor-log-pick:not([aria-disabled='true']):hover,
+.vsensor-log-pick:not([aria-disabled='true']):focus-visible {
+  opacity: 1;
+  background: #eef2f6;
+}
+.vsensor-log-pick[aria-disabled='true'] {
+  cursor: inherit;
+}
+.player-chart-slot .vsensor-log-pick:not([aria-disabled='true']):hover,
+.player-chart-slot .vsensor-log-pick:not([aria-disabled='true']):focus-visible {
+  background: rgba(255, 255, 255, 0.2);
 }
 .vsensor-log-head > .vsensor-log-add-small {
   flex: none;
