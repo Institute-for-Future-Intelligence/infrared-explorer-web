@@ -51,8 +51,10 @@ export type SensorKind =
 /**
  * How a sensor's two points are read. `point`: only the first. `pair`: two
  * probes, A and B. `line`: the segment A→B. `ring`: the first is the centre,
- * the second a point of the rim. `box`: two opposite corners of a rectangle
- * (or of the box an ellipse fills — VirtualSensor.ellipse).
+ * the second a point of the rim — or, on a ring that is an ellipse
+ * (VirtualSensor.ellipse, SensorSpec.oval), a corner of the box about it
+ * (ringRadii). `box`: two opposite corners of a rectangle (or of the box an
+ * ellipse fills — VirtualSensor.ellipse).
  */
 export type SensorGeometry = 'point' | 'pair' | 'line' | 'ring' | 'box';
 
@@ -101,7 +103,10 @@ export interface VirtualSensor {
   y1: number;
   x2: number;
   y2: number;
-  /** A box read as the ellipse that fills it. */
+  /**
+   * A box read as the ellipse that fills it. On a ring that may be one (SensorSpec.oval): an ellipse,
+   * its axes along the picture's, (x2, y2) a corner of the box about it — absent = a circle.
+   */
   ellipse?: boolean;
   /** delta: the measuring areas of A (x1, y1) and of B (x2, y2); absent = a point. */
   areaA?: ProbeArea;
@@ -200,6 +205,11 @@ export interface SensorSpec {
    * The kind's last channel is the reference's own temperature.
    */
   probes?: boolean;
+  /**
+   * A ring that may be an ellipse (VirtualSensor.ellipse), sized each way on its own: something round
+   * seen from the side is one in the picture.
+   */
+  oval?: boolean;
 }
 
 const P = {
@@ -434,8 +444,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     name: 'Ring sensor',
     geometry: 'ring',
     group: 'difference',
-    what: 'Round a circle: the direction of the hottest point, and the spread between hottest and coldest.',
-    use: 'Whether something round is heated evenly — a pan on a burner, a cup, a wheel — as one curve against time.',
+    what: 'Round a circle or an ellipse: where it is hottest and where coldest, and the spread between the two.',
+    use: 'Whether something round is heated evenly — a pan on a burner, a cup, a wheel — as one curve against time. Seen from the side, a rim is an ellipse.',
     channels: [
       {
         key: 'range',
@@ -455,8 +465,21 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
         name: 'Mean round the ring',
         quantity: 'temp',
       },
+      {
+        key: 'max',
+        label: 'Tmax',
+        name: 'Hottest round the ring',
+        quantity: 'temp',
+      },
+      {
+        key: 'min',
+        label: 'Tmin',
+        name: 'Coldest round the ring',
+        quantity: 'temp',
+      },
     ],
     params: [],
+    oval: true,
   },
   loss: {
     kind: 'loss',
@@ -1114,6 +1137,87 @@ export function dragSensorPoint<
   return which === 1 ? { ...s, x1: nx, y1: ny } : { ...s, x2: nx, y2: ny };
 }
 
+/**
+ * A ring's two radii, along the picture's width and its height, in px of a view `w` × `h` (or in pixels
+ * of the thermal frame, given its size): a circle's own radius both ways, an ellipse's two half-axes.
+ */
+export function ringRadii(
+  s: {
+    kind: SensorKind;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    ellipse?: boolean;
+  },
+  w: number,
+  h: number,
+): { rx: number; ry: number } {
+  if (s.ellipse && SENSOR_SPECS[s.kind].oval)
+    return { rx: Math.abs(s.x2 - s.x1) * w, ry: Math.abs(s.y2 - s.y1) * h };
+  const r = sensorLengthPx(s, w, h);
+  return { rx: r, ry: r };
+}
+
+/**
+ * A ring sized by a handle on the box about it, in a view `w` × `h` px: `sideX` and `sideY` say which
+ * side of the centre the handle is on each way (a corner is on a side both ways; 0 = not that way), and
+ * (fx, fy) is where it is dragged to. The centre stays where it is. Each radius is kept as a dragged rim
+ * is (dragSensorPoint): no smaller than `minPx`, and short of the nearest edge of the picture.
+ *
+ * A ring that may be an ellipse (SensorSpec.oval) is sized each way on its own, the handle following the
+ * pointer — and is a circle again where its two radii come within `snapPx` of each other, so a circle is
+ * not lost by sizing it. Any other stays a circle: its radius is how far out the handle has gone its own
+ * way, and its rim point keeps its direction.
+ */
+export function resizeSensorRing<
+  T extends {
+    kind: SensorKind;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    ellipse?: boolean;
+  },
+>(
+  s: T,
+  sideX: number,
+  sideY: number,
+  fx: number,
+  fy: number,
+  w: number,
+  h: number,
+  minPx: number,
+  snapPx = 0,
+): T {
+  const sides = sideX * sideX + sideY * sideY;
+  if (!sides || w <= 0 || h <= 0) return s;
+  const roomX = Math.min(s.x1 * w, (1 - s.x1) * w);
+  const roomY = Math.min(s.y1 * h, (1 - s.y1) * h);
+  const kept = (want: number, room: number) =>
+    Math.max(Math.min(minPx, room), Math.min(want, room));
+  if (SENSOR_SPECS[s.kind].oval) {
+    const now = ringRadii(s, w, h);
+    let rx = sideX ? kept(sideX * (fx - s.x1) * w, roomX) : now.rx;
+    let ry = sideY ? kept(sideY * (fy - s.y1) * h, roomY) : now.ry;
+    if (Math.abs(rx - ry) <= snapPx) {
+      // A circle: of the radius between the two, where the picture has the room for it.
+      const r = kept((rx + ry) / 2, Math.min(roomX, roomY));
+      rx = r;
+      ry = r;
+    }
+    return { ...s, ellipse: true, x2: s.x1 + rx / w, y2: s.y1 + ry / h };
+  }
+  const want = (sideX * (fx - s.x1) * w + sideY * (fy - s.y1) * h) / sides;
+  const r = kept(want, Math.min(roomX, roomY));
+  const dx = (s.x2 - s.x1) * w;
+  const dy = (s.y2 - s.y1) * h;
+  const len = Math.hypot(dx, dy);
+  const ux = len > 1e-6 ? dx / len : 1;
+  const uy = len > 1e-6 ? dy / len : 0;
+  return { ...s, x2: s.x1 + (ux * r) / w, y2: s.y1 + (uy * r) / h };
+}
+
 // ---- Probes -------------------------------------------------------------------------------------------
 
 /** The size a measuring area starts at, as a part of the picture each way (a thermometer's own). */
@@ -1128,6 +1232,12 @@ export function placedAs<T extends VirtualSensor>(
   from: VirtualSensor,
 ): T {
   const out: T = { ...to, x1: from.x1, y1: from.y1, x2: from.x2, y2: from.y2 };
+  // Whether a ring is an ellipse says how its second point is read: part of its place. (A box's is its
+  // shape, set up apart from where it is.)
+  if (SENSOR_SPECS[to.kind].geometry === 'ring') {
+    if (from.ellipse) out.ellipse = true;
+    else delete out.ellipse;
+  }
   if (from.areaA) out.areaA = from.areaA;
   else delete out.areaA;
   if (from.areaB) out.areaB = from.areaB;
@@ -1334,9 +1444,11 @@ export interface SensorCalibration {
 export interface SensorMarks {
   /** A point the sensor found: a front, an edge, a hot spot, the hottest point of a ring. */
   point?: { x: number; y: number };
+  /** A ring's coldest point, where it is not its hottest one (a ring all at one temperature has none). */
+  cold?: { x: number; y: number };
   /** Two points it found: the two sides of a spot's width. */
   span?: [{ x: number; y: number }, { x: number; y: number }];
-  /** A direction: the way heat flows, the way to the hottest point. */
+  /** A direction: the way heat flows, the way to the hottest point (a ring's own angle: readSensor). */
   angle?: number;
   /** A histogram's bars, each 0..1 of the tallest, from coldest to hottest. */
   bars?: number[];
@@ -1828,18 +1940,28 @@ export function readSensor(
     case 'ring': {
       const cx = sensor.x1 * W;
       const cy = sensor.y1 * H;
-      const r = sensorLengthPx(sensor, W, H);
-      const n = Math.round(clamp(2 * Math.PI * r, 24, 720));
+      // Round the ring by its own angle — the one a circle of these two radii is drawn with — so an
+      // ellipse is read as the circle it is the side view of: evenly round the thing itself, and its
+      // hottest direction the one on the thing. On a circle that is the angle on screen.
+      const { rx, ry } = ringRadii(sensor, W, H);
+      const round =
+        Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
+      const n = Math.round(clamp(round, 24, 720));
+      const onRim = (i: number) => {
+        const a = (2 * Math.PI * i) / n;
+        return { x: cx + rx * Math.cos(a), y: cy - ry * Math.sin(a) };
+      };
       const raw: number[] = new Array(n);
       for (let i = 0; i < n; i++) {
-        const a = (2 * Math.PI * i) / n;
-        raw[i] = between(f, cx + r * Math.cos(a), cy - r * Math.sin(a));
+        const at = onRim(i);
+        raw[i] = between(f, at.x, at.y);
       }
-      // Smoothed round the circle, so the hottest direction is a stretch of the ring and not one pixel.
+      // Smoothed round the ring, so the hottest direction is a stretch of it and not one pixel.
       const s = raw.map((v, i) =>
         mean([raw[(i + n - 1) % n], v, v, raw[(i + 1) % n]]),
       );
       let hot = -1;
+      let cold = -1;
       let mx = -Infinity;
       let mn = Infinity;
       s.forEach((v, i) => {
@@ -1848,18 +1970,24 @@ export function readSensor(
           mx = v;
           hot = i;
         }
-        if (v < mn) mn = v;
+        if (v < mn) {
+          mn = v;
+          cold = i;
+        }
       });
       values.range = hot >= 0 ? mx - mn : NaN;
       values.hot = hot >= 0 ? (360 * hot) / n : NaN;
       values.mean = mean(raw);
+      values.max = hot >= 0 ? mx : NaN;
+      values.min = hot >= 0 ? mn : NaN;
+      const mark = (i: number) => {
+        const at = onRim(i);
+        return { x: at.x / W, y: at.y / H };
+      };
       if (hot >= 0) {
-        const a = (2 * Math.PI * hot) / n;
         marks.angle = values.hot;
-        marks.point = {
-          x: (cx + r * Math.cos(a)) / W,
-          y: (cy - r * Math.sin(a)) / H,
-        };
+        marks.point = mark(hot);
+        if (cold !== hot) marks.cold = mark(cold);
       }
       break;
     }

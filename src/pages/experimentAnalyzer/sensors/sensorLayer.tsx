@@ -24,6 +24,7 @@ import {
   moveSensor,
   placedAs,
   resizeSensorProbe,
+  resizeSensorRing,
   sensorProbes,
 } from '../../../measure/core/virtualSensors';
 import { confirmDelete } from '../thermometers/playerContextMenu';
@@ -31,7 +32,7 @@ import SensorMarker, { SensorGrip } from './sensorMarker';
 import SensorLibrary from './sensorLibrary';
 import SensorSettings from './sensorSettings';
 import SensorMenu, { SensorMenuAt } from './sensorMenu';
-import { calibrationOf, frameOf, labelReading, liveReading, probeReadouts } from './sensorReadings';
+import { calibrationOf, frameOf, labelReading, liveReading, probeReadouts, ringReadouts } from './sensorReadings';
 import { removeSensor, sensorLabel, sensorsOf, updateSensor, useSensorUi, useSensors } from './sensorStore';
 import './sensors.css';
 
@@ -58,6 +59,8 @@ const layerStyle: CSSProperties = {
 // The least a sensor can be dragged down to, in px of the frame on screen — and a probe's measuring area
 // (a thermometer's own least).
 const MIN_SPAN = 16;
+// A ring sized to within this of a circle, in px of the frame on screen, is one.
+const RING_SNAP = 5;
 const MIN_AREA = 24;
 
 // A press on any of these leaves the selected sensor selected: a sensor, and the windows that act on one.
@@ -107,8 +110,8 @@ function useSensorPersistence(expId: string): void {
 /**
  * The virtual sensors over the frame (measure/core/virtualSensors.ts says what each is): drawn as the
  * instruments they are, each with a label that carries its live reading. A press selects one; selected, it
- * is dragged by its body or by its points. A right-click on it is its menu (sensorMenu.tsx) — settings,
- * delete, and on a differential thermometer one more probe and each probe's measuring area; a
+ * is dragged by its body or by its points — a ring is sized by the corners of the box about it. A
+ * right-click on it is its menu (sensorMenu.tsx) — settings, delete, and on a differential thermometer one more probe and each probe's measuring area; a
  * double-click is its settings, and Delete takes the selected one off. A differential thermometer's
  * probes each have their own handle — eight more on one that reads an area. Always mounted by both players — it also
  * holds the two windows sensors are added and set up in, which the toolbar and the log chart open.
@@ -266,7 +269,10 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
         dragSensorPoint(s, which, x, y, at.width, at.height, MIN_SPAN);
       let next: VirtualSensor;
       if (grip === 'body') next = moveSensor(start, at.fx - from.fx, at.fy - from.fy);
-      else if (typeof grip === 'object') {
+      else if (typeof grip === 'object' && 'frame' in grip) {
+        // A corner of the box about a ring: it sizes the ring about its centre, each way on its own.
+        next = resizeSensorRing(start, grip.sx, grip.sy, fx, fy, at.width, at.height, MIN_SPAN, RING_SNAP);
+      } else if (typeof grip === 'object') {
         // One probe of several: the probe itself, or a handle on its measuring area.
         next =
           grip.sx || grip.sy
@@ -325,7 +331,9 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
                 name={sensorLabel(sensor, place)}
                 color={seriesColor(sensor, place)}
                 readout={labelReading(sensor, reading.values, cal, unit)}
-                probeNotes={probeReadouts(sensor, reading.values, cal, unit)}
+                pointNotes={
+                  probeReadouts(sensor, reading.values, cal, unit) ?? ringReadouts(sensor, reading.values, cal, unit)
+                }
                 reading={reading}
                 w={size.w}
                 h={size.h}

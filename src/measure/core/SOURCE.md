@@ -7,19 +7,17 @@ chart's arithmetic (`colorTemp.ts`, over the region mean in `regionSample.ts`), 
 (`virtualSensors.ts`: what each kind is and reads). Edit them there, then
 run `npm run sync:lab-core` here. A change made here is lost on the next sync.
 
-- Source commit: `22abb91b390333f275020114bafd77bc813b1700`
-- Source commit date: 2026-12-10T13:28:45-05:00
-- Synced on: 2026-12-10T18:28:46.775Z
+- Source commit: `879f11f560d6d4933f7db6a105cc9ae1b040c35b`
+- Source commit date: 2026-12-16T10:48:37-05:00
+- Synced on: 2026-12-16T15:48:41.366Z
 
 Files copied:
 
-- `probeShapes.ts` (copied by hand again on 2026-12-15, as the app has it at its commit `703480e`:
-  T(ρ)'s spokes — `arcSpokes`, `arcRadialMeans`, `arcRadialProfile` — which the app reads the
-  chart from; the website's own T(ρ) is `utils/lineProfile.ts` `radialMeanC`)
+- `probeShapes.ts`
 - `regionSample.ts`
 - `colorTemp.ts`
 - `pictureRotation.ts`
-- `virtualSensors.ts` (copied by hand on 2026-12-15 from app commit `a2528bd`)
+- `virtualSensors.ts`
 
 Website-side files that use them (not synced): `src/utils/lineProfile.ts` (a profile line's kind, label
 and samples), `src/pages/experimentAnalyzer/profileLine/` (the markers on the frame) and

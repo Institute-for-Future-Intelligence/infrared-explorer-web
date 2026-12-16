@@ -6,6 +6,7 @@ import {
   SensorKind,
   VirtualSensor,
   probeLetter,
+  ringRadii,
   sensorParam,
   sensorProbes,
 } from '../../../measure/core/virtualSensors';
@@ -20,7 +21,8 @@ import { REFERENCE_COLOR, onDark } from './sensorStore';
 // its width — so the picture says what is being measured before the label is read. All of it is SVG in
 // the layer's own px (the frame as stored, whichever way up it is shown), white with a dark edge so it
 // holds on any palette, the sensor's own series colour on what it FOUND: the front, the hottest point,
-// the pixels it counted. Colours are inline, not CSS: a screenshot's html2canvas reads no stylesheet.
+// the pixels it counted — but a ring's two finds, its hottest point and its coldest, in a red and a blue
+// of their own, to be told apart. Colours are inline, not CSS: a screenshot's html2canvas reads no stylesheet.
 
 interface Pt {
   x: number;
@@ -30,9 +32,17 @@ interface Pt {
 /**
  * Which part of a sensor a drag has hold of: all of it, one of its two points, a box's other corners — or,
  * on a sensor of several probes, one probe (by its place among them), or a handle on that probe's measuring
- * area: `sx` and `sy` say which side of the probe the handle is on each way (0 = not that way).
+ * area: `sx` and `sy` say which side of the probe the handle is on each way (0 = not that way). Or, on a
+ * ring, a corner of the box about it (`frame`): `sx` and `sy` say which side of the centre it is on.
  */
-export type SensorGrip = 'body' | 'p1' | 'p2' | 'c12' | 'c21' | { probe: number; sx?: number; sy?: number };
+export type SensorGrip =
+  | 'body'
+  | 'p1'
+  | 'p2'
+  | 'c12'
+  | 'c21'
+  | { probe: number; sx?: number; sy?: number }
+  | { frame: true; sx: number; sy: number };
 
 interface Props {
   sensor: VirtualSensor;
@@ -41,8 +51,11 @@ interface Props {
   color: string;
   /** What the label says after the name ("ΔT +3.2 °C"). */
   readout: string;
-  /** A sensor of probes: what each reads (the reference its temperature, the others their difference). */
-  probeNotes?: string[] | null;
+  /**
+   * What is written beside its points. A sensor of probes: what each reads (the reference its temperature,
+   * the others their difference). A ring: the temperature of its hottest point, then of its coldest.
+   */
+  pointNotes?: string[] | null;
   reading: LiveReading;
   /** The layer's size in px, and the thermal frame's in pixels (what `runs` count in). */
   w: number;
@@ -62,6 +75,9 @@ interface Props {
 }
 
 const HALO = 'rgba(0,0,0,0.55)';
+// A ring's hottest point and its coldest: the same two on every ring, whatever its series colour.
+const HOT_COLOR = '#ff4d4f';
+const COLD_COLOR = '#3b9eff';
 const FONT_PX = 12;
 const NAME_FONT = `600 ${FONT_PX}px ${FONT_FAMILY}`;
 const TEXT_FONT = `${FONT_PX}px ${FONT_FAMILY}`;
@@ -122,8 +138,21 @@ const Ink = ({
   </>
 );
 
-/** A letter beside a point (A, B): white — or the colour it is given — with a dark halo. */
-const Letter = ({ at, children, color = '#fff' }: { at: Pt; children: string; color?: string }) => (
+/**
+ * A letter beside a point (A, B): white — or the colour it is given — with a dark halo. `strong`: a
+ * heavier halo, for a reading that may stand on the palette's white.
+ */
+const Letter = ({
+  at,
+  children,
+  color = '#fff',
+  strong = false,
+}: {
+  at: Pt;
+  children: string;
+  color?: string;
+  strong?: boolean;
+}) => (
   <text
     x={f(at.x)}
     y={f(at.y + 3.5)}
@@ -131,8 +160,8 @@ const Letter = ({ at, children, color = '#fff' }: { at: Pt; children: string; co
     fontSize={10}
     fontWeight={700}
     fill={color}
-    stroke={HALO}
-    strokeWidth={2.5}
+    stroke={strong ? 'rgba(0,0,0,0.85)' : HALO}
+    strokeWidth={strong ? 3.5 : 2.5}
     style={{ ...textStyle, paintOrder: 'stroke' }}
   >
     {children}
@@ -199,10 +228,19 @@ function drawKind(
   sensor: VirtualSensor,
   reading: LiveReading,
   g: { a: Pt; b: Pt; len: number; ux: number; uy: number; nx: number; ny: number },
-  size: { w: number; h: number; frameW: number; frameH: number },
+  // (`turn`: the frame is shown turned, and a text stood upright against it lies across the layer's own
+  // px; `avoid`: the label's box, which a text beside a point keeps clear of.)
+  size: {
+    w: number;
+    h: number;
+    frameW: number;
+    frameH: number;
+    turn?: PictureRotation;
+    avoid?: { x: number; y: number; w: number; h: number };
+  },
   ink: string,
   color: string,
-  probeNotes?: string[] | null,
+  pointNotes?: string[] | null,
 ): ReactNode {
   const { a, b, len, ux, uy, nx, ny } = g;
   const mark = reading.marks.point ? { x: reading.marks.point.x * size.w, y: reading.marks.point.y * size.h } : null;
@@ -283,7 +321,7 @@ function drawKind(
           {probes.map((q, i) => {
             // The reference says its own temperature. The others say their difference from it — but where
             // there is only one other, the label has it.
-            const note = i === refIndex || probes.length > 2 ? probeNotes?.[i] : undefined;
+            const note = i === refIndex || probes.length > 2 ? pointNotes?.[i] : undefined;
             const text = note ? `${probeLetter(i)} ${note}` : probeLetter(i);
             const { dx, dy } = away[i];
             const tw = textWidth(text, LETTER_FONT);
@@ -410,24 +448,65 @@ function drawKind(
       );
     }
     case 'ring': {
-      // A dial: ticks round the rim, and a hand to the hottest point.
+      // A dial: ticks round the rim, and on it a dot where it is hottest and one where it is coldest, each
+      // with its temperature beside it. A circle, or an ellipse along the picture's axes.
+      const { rx, ry } = ringRadii(sensor, size.w, size.h);
+      const cold = reading.marks.cold ? { x: reading.marks.cold.x * size.w, y: reading.marks.cold.y * size.h } : null;
       let ticks = '';
       for (let i = 0; i < 12; i++) {
-        const t = (Math.PI * i) / 6;
-        const out = { x: a.x + len * Math.cos(t), y: a.y - len * Math.sin(t) };
-        ticks += seg(out, add(out, -Math.cos(t), Math.sin(t), i % 3 === 0 ? 6 : 3.5));
+        const cos = Math.cos((Math.PI * i) / 6);
+        const sin = Math.sin((Math.PI * i) / 6);
+        const out = { x: a.x + rx * cos, y: a.y - ry * sin };
+        // Inward, square to the rim there.
+        const n = Math.hypot(ry * cos, rx * sin) || 1;
+        ticks += seg(out, add(out, (-ry * cos) / n, (rx * sin) / n, i % 3 === 0 ? 6 : 3.5));
       }
+      // A temperature stands past its dot, out from the centre — or inside the ring, where the label is in
+      // the way out there.
+      const sideways = size.turn === 90 || size.turn === 270;
+      const noteAt = (dot: Pt, text: string): Pt => {
+        const d = Math.hypot(dot.x - a.x, dot.y - a.y);
+        const dx = d > 1e-6 ? (dot.x - a.x) / d : 0;
+        const dy = d > 1e-6 ? (dot.y - a.y) / d : -1;
+        const tw = textWidth(text, LETTER_FONT);
+        const hx = sideways ? 6 : tw / 2;
+        const hy = sideways ? tw / 2 : 6;
+        const spot = (way: number) => {
+          const at = add(dot, dx * way, dy * way, 10 + Math.abs(dx) * hx + Math.abs(dy) * hy);
+          return {
+            x: Math.min(Math.max(at.x, hx + 2), Math.max(hx + 2, size.w - hx - 2)),
+            y: Math.min(Math.max(at.y, hy + 2), Math.max(hy + 2, size.h - hy - 2)),
+          };
+        };
+        const out = spot(1);
+        const box = size.avoid;
+        const hidden =
+          box &&
+          out.x + hx > box.x - 2 &&
+          out.x - hx < box.x + box.w + 2 &&
+          out.y + hy > box.y - 2 &&
+          out.y - hy < box.y + box.h + 2;
+        return hidden ? spot(-1) : out;
+      };
+      const hotNote = mark && pointNotes?.[0];
+      const coldNote = cold && pointNotes?.[1];
       return (
         <>
-          <Ink d={ringPath(a, len)} color={ink} />
-          {len >= 26 && <Ink d={ticks} color={ink} width={1.25} />}
-          {mark && (
-            <>
-              <Ink d={seg(a, mark)} color={color} width={2.5} />
-              <Ink d={ringPath(mark, 4)} color="#fff" fill={color} fillOpacity={1} width={1.5} />
-            </>
-          )}
+          <Ink d={ellipsePath(a, rx, ry)} color={ink} />
+          {Math.min(rx, ry) >= 26 && <Ink d={ticks} color={ink} width={1.25} />}
+          {cold && <Ink d={ringPath(cold, 5)} color="#fff" fill={COLD_COLOR} fillOpacity={1} width={1.5} />}
+          {mark && <Ink d={ringPath(mark, 5)} color="#fff" fill={HOT_COLOR} fillOpacity={1} width={1.5} />}
           <Ink d={ringPath(a, 2.5)} color={ink} fill="#fff" fillOpacity={1} width={1} />
+          {cold && coldNote && (
+            <Letter at={noteAt(cold, coldNote)} strong>
+              {coldNote}
+            </Letter>
+          )}
+          {mark && hotNote && (
+            <Letter at={noteAt(mark, hotNote)} strong>
+              {hotNote}
+            </Letter>
+          )}
         </>
       );
     }
@@ -578,6 +657,8 @@ const AREA_HANDLES: [number, number, string][] = [
   [-1, 1, 'nesw-resize'],
   [-1, 0, 'ew-resize'],
 ];
+// The handles of a ring: the corners of the box about it — clear of the rim, where what it found is.
+const FRAME_HANDLES = AREA_HANDLES.filter(([sx, sy]) => sx && sy);
 
 const SensorMarker = ({
   sensor,
@@ -596,7 +677,7 @@ const SensorMarker = ({
   onHover,
   onSettings,
   onMenu,
-  probeNotes,
+  pointNotes,
 }: Props) => {
   const spec = SENSOR_SPECS[sensor.kind];
   const geometry = spec.geometry;
@@ -613,6 +694,8 @@ const SensorMarker = ({
   const nx = uy;
   const ny = -ux;
   const ink = selected ? SELECTED : hovered ? HOVERED : '#fff';
+  // A ring's two radii: one for a circle (a heat flux sensor's disc is always one), two for an ellipse.
+  const { rx, ry } = geometry === 'ring' ? ringRadii(sensor, w, h) : { rx: len, ry: len };
 
   const left = Math.min(a.x, b.x);
   const top = Math.min(a.y, b.y);
@@ -625,7 +708,7 @@ const SensorMarker = ({
   const pillW = PILL_PAD * 2 + nameW + (readout ? 6 + readW : 0);
   // Clear of what the sensor draws: over a ring or a region, beside a line (on its upper side).
   let anchor: Pt;
-  if (geometry === 'ring') anchor = { x: a.x, y: a.y - len - 16 };
+  if (geometry === 'ring') anchor = { x: a.x, y: a.y - ry - 18 };
   else if (geometry === 'box') anchor = { x: left + bw / 2, y: top - 15 < PILL_H / 2 + 2 ? top + bh + 15 : top - 15 };
   else if (geometry === 'point') anchor = { x: a.x, y: a.y - 26 };
   else {
@@ -637,6 +720,11 @@ const SensorMarker = ({
   const ly = Math.min(Math.max(anchor.y, PILL_H / 2 + 2), Math.max(PILL_H / 2 + 2, h - PILL_H / 2 - 2));
   const px = lx - pillW / 2;
   const py = ly - PILL_H / 2;
+  // The label's box in the layer's own px: turned about its middle where the frame is shown on its side.
+  const sideways = turn === 90 || turn === 270;
+  const pillBox = sideways
+    ? { x: lx - PILL_H / 2, y: ly - pillW / 2, w: PILL_H, h: pillW }
+    : { x: px, y: py, w: pillW, h: PILL_H };
 
   // ---- Where it is taken hold of ----
   const grip = (g: SensorGrip, handle?: Pt) => (e: ReactPointerEvent) => onGrip(e, g, handle);
@@ -652,7 +740,7 @@ const SensorMarker = ({
   const bodyPath = probes.length
     ? probeAt.map((q, i) => (i === refIndex ? '' : seg(q, probeAt[refIndex]))).join('')
     : geometry === 'ring'
-      ? ringPath(a, len)
+      ? ellipsePath(a, rx, ry)
       : geometry === 'box'
         ? outline
         : geometry === 'point'
@@ -705,7 +793,13 @@ const SensorMarker = ({
         : geometry === 'point'
           ? []
           : geometry === 'ring'
-            ? [{ key: 'p2', at: b, grip: 'p2', cursor: 'crosshair' }]
+            ? FRAME_HANDLES.map(([sx, sy, cursor]) => ({
+                key: `f${sx},${sy}`,
+                at: { x: a.x + sx * rx, y: a.y + sy * ry },
+                grip: { frame: true, sx, sy },
+                cursor: turnedCursor(cursor, turn),
+                r: 4,
+              }))
             : [
                 { key: 'p1', at: a, grip: 'p1', cursor: 'crosshair' },
                 { key: 'p2', at: b, grip: 'p2', cursor: 'crosshair' },
@@ -719,10 +813,10 @@ const SensorMarker = ({
         sensor,
         reading,
         { a, b, len, ux, uy, nx, ny },
-        { w, h, frameW, frameH },
+        { w, h, frameW, frameH, turn, avoid: pillBox },
         ink,
         color,
-        probeNotes,
+        pointNotes,
       )}
 
       {/* The body: a wide unseen line (or a region's outline — what is inside stays pressable). */}
@@ -839,6 +933,13 @@ const SensorMarker = ({
         )}
       </g>
 
+      {/* A ring is sized by the box about it: its outline, under the handles on its corners. */}
+      {selected && geometry === 'ring' && (
+        <g data-html2canvas-ignore style={{ pointerEvents: 'none' }}>
+          <Ink d={rectPath(a.x - rx, a.y - ry, 2 * rx, 2 * ry)} color={SELECTED} width={1} dash="4 3" />
+        </g>
+      )}
+
       {/* Its points, to drag — there, and live, only while it is selected (the thermometer's rule). */}
       {handles.map((hd) => (
         <circle
@@ -853,7 +954,7 @@ const SensorMarker = ({
           strokeWidth={2}
           style={hitStyle('all', hd.cursor)}
           onPointerDown={grip(hd.grip, hd.at)}
-          onContextMenu={menu(typeof hd.grip === 'object' ? hd.grip.probe : undefined)}
+          onContextMenu={menu(typeof hd.grip === 'object' && 'probe' in hd.grip ? hd.grip.probe : undefined)}
         />
       ))}
     </g>
@@ -922,7 +1023,14 @@ export const SensorGlyph = ({ kind, color = '#ffb454' }: { kind: SensorKind; col
   const marks: LiveReading['marks'] = {};
   if (kind === 'front' || kind === 'edge') marks.point = on(0.58);
   if (kind === 'width') marks.span = [on(0.32), on(0.7)];
-  if (kind === 'ring') marks.point = { x: (36 + 18 * Math.cos(0.9)) / GLYPH_W, y: (26 - 18 * Math.sin(0.9)) / GLYPH_H };
+  if (kind === 'ring') {
+    // An ellipse — a rim seen from the side — so the picture says it can be one.
+    sensor.ellipse = true;
+    sensor.x2 = (36 + 25) / GLYPH_W;
+    sensor.y2 = (26 + 16) / GLYPH_H;
+    marks.point = { x: (36 + 25 * Math.cos(0.9)) / GLYPH_W, y: (26 - 16 * Math.sin(0.9)) / GLYPH_H };
+    marks.cold = { x: (36 - 25 * Math.cos(0.9)) / GLYPH_W, y: (26 + 16 * Math.sin(0.9)) / GLYPH_H };
+  }
   if (kind === 'flux') marks.angle = 325;
   if (kind === 'hotSpot') marks.point = { x: 42 / GLYPH_W, y: 22 / GLYPH_H };
   if (kind === 'spread') marks.bars = GLYPH_BARS;

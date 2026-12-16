@@ -185,6 +185,26 @@ export function probeReadouts(
   });
 }
 
+/**
+ * What a ring's two finds read, written out: the temperature of its hottest point, then of its coldest
+ * ("" where there is no reading). Null for any other sensor.
+ */
+export function ringReadouts(
+  sensor: VirtualSensor,
+  values: Record<string, number>,
+  cal: SensorCalibration,
+  unit: TemperatureUnit,
+): string[] | null {
+  if (sensor.kind !== 'ring') return null;
+  const channels = sensorChannels(sensor);
+  return ['max', 'min'].map((key) => {
+    const channel = channels.find((c) => c.key === key);
+    return channel && Number.isFinite(values[key])
+      ? formatSensorValue(channel, values[key], cal, isFahrenheit(unit))
+      : '';
+  });
+}
+
 /** "ΔT +3.2 °C": what the marker's label says after the sensor's name. A length scale says its length. */
 export function labelReading(
   sensor: VirtualSensor,

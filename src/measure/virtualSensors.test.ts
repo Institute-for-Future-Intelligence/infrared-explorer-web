@@ -9,6 +9,8 @@ import {
   placedAs,
   removeSensorProbe,
   resizeSensorProbe,
+  resizeSensorRing,
+  ringRadii,
   sensorChannels,
   sensorProbes,
   shapeSensorProbe,
@@ -135,6 +137,55 @@ describe('placing and dragging', () => {
     const carried = dragSensorPoint(sensor('ring', 0.2, 0.5, 0.3, 0.5), 1, 0.5, 0.6, 300, 400, 12);
     close(carried.x2 - carried.x1, 0.1, 1e-9, 'radius kept');
   });
+
+  test('a ring is sized by a corner of the box about it, each way on its own, about its centre', () => {
+    // Centre (150, 200) of a 300 × 400 view, a circle of radius 30, its rim point straight up.
+    const ring = sensor('ring', 0.5, 0.5, 0.5, 0.5 - 30 / 400);
+    const radii = (s: VirtualSensor) => ringRadii(s, 300, 400);
+    close(radii(ring).rx, 30, 1e-9, 'a circle one way');
+    close(radii(ring).ry, 30, 1e-9, 'and the other');
+    // The lower right corner taken 80 px right of the centre and 40 below it: an ellipse of those radii.
+    const out = resizeSensorRing(ring, 1, 1, 230 / 300, 240 / 400, 300, 400, 16);
+    assert.equal(out.ellipse, true);
+    close(radii(out).rx, 80, 1e-9, 'rx');
+    close(radii(out).ry, 40, 1e-9, 'ry');
+    assert.deepEqual([out.x1, out.y1], [0.5, 0.5], 'the centre stays');
+    // Whichever corner: the upper left one gives the same ring.
+    const mirrored = radii(resizeSensorRing(ring, -1, -1, 70 / 300, 160 / 400, 300, 400, 16));
+    close(mirrored.rx, 80, 1e-9, 'rx by the other corner');
+    close(mirrored.ry, 40, 1e-9, 'ry by the other corner');
+    // Nearly a circle is one, where a snap is asked for — and not where none is.
+    const snapped = radii(resizeSensorRing(ring, 1, 1, 200 / 300, 246 / 400, 300, 400, 16, 5));
+    close(snapped.rx, 48, 1e-9, 'snapped rx');
+    close(snapped.ry, 48, 1e-9, 'snapped ry');
+    close(radii(resizeSensorRing(ring, 1, 1, 200 / 300, 246 / 400, 300, 400, 16)).ry, 46, 1e-9, 'not snapped');
+    // Past the centre it stops at its least, and it never passes the picture's edge either way.
+    const least = radii(resizeSensorRing(ring, 1, 1, 0.2, 0.2, 300, 400, 16));
+    close(least.rx, 16, 1e-9, 'least rx');
+    close(least.ry, 16, 1e-9, 'least ry');
+    const most = radii(resizeSensorRing(ring, 1, 1, 1, 1, 300, 400, 16));
+    close(most.rx, 150, 1e-9, 'to the side edge');
+    close(most.ry, 200, 1e-9, 'to the lower edge');
+    // A drag hands the shape on with the place; a region's shape is not the drag's to change.
+    assert.equal(placedAs(ring, out).ellipse, true);
+    assert.equal(placedAs(out, ring).ellipse, undefined);
+    const region = sensor('area', 0.2, 0.2, 0.6, 0.6, { ellipse: true });
+    assert.equal(placedAs(region, sensor('area', 0.3, 0.3, 0.7, 0.7)).ellipse, true);
+  });
+
+  test('a heat flux disc stays a circle under the same handles', () => {
+    const disc = sensor('flux', 0.5, 0.5, 0.5, 0.5 - 30 / 400);
+    const radius = (s: VirtualSensor) => Math.hypot((s.x2 - s.x1) * 300, (s.y2 - s.y1) * 400);
+    // Off the corner's own diagonal: the pointer's part along it.
+    const out = resizeSensorRing(disc, -1, -1, 90 / 300, 180 / 400, 300, 400, 16, 5);
+    close(radius(out), 40, 1e-9, 'radius');
+    assert.equal(out.ellipse, undefined);
+    close(out.x2, 0.5, 1e-12, 'the rim point keeps its direction');
+    assert.ok(out.y2 < 0.5);
+    assert.deepEqual(ringRadii(out, 300, 400), { rx: radius(out), ry: radius(out) });
+    close(radius(resizeSensorRing(disc, 1, 1, 0.2, 0.2, 300, 400, 16)), 16, 1e-9, 'least');
+    close(radius(resizeSensorRing(disc, 1, 1, 1, 1, 300, 400, 16)), 150, 1e-9, 'edge');
+  });
 });
 
 describe('reading one frame', () => {
@@ -232,6 +283,54 @@ describe('reading one frame', () => {
     close(read.values.hot, 90, 3, 'direction');
     close(read.values.range, 0.2 * 48, 0.4, 'range');
     close(read.values.mean, 40 - 0.2 * 80, 0.1, 'mean');
+    // Its two finds, for the marker: the hottest point at the top of the rim, the coldest at its foot,
+    // and the temperature of each.
+    close(read.marks.point!.x, 0.5, 0.02, 'hottest x');
+    close(read.marks.point!.y * H, 80 - 24, 0.5, 'hottest y');
+    close(read.marks.cold!.x, 0.5, 0.02, 'coldest x');
+    close(read.marks.cold!.y * H, 80 + 24, 0.5, 'coldest y');
+    close(read.values.max, 40 - 0.2 * (80 - 24), 0.2, 'hottest');
+    close(read.values.min, 40 - 0.2 * (80 + 24), 0.2, 'coldest');
+    close(read.values.max - read.values.min, read.values.range, 1e-9, 'the range is between the two');
+    // A ring all at one temperature has no coldest point apart from its hottest.
+    const flat = readSensor(
+      sensor('ring', 0.5, 0.5, 0.7, 0.5),
+      frame(() => 30),
+    );
+    assert.equal(flat.marks.cold, undefined);
+    close(flat.values.max, 30, 1e-6);
+    close(flat.values.min, 30, 1e-6);
+  });
+
+  test('an elliptical ring is read as the circle it is the side view of', () => {
+    // 40 px wide each way and 20 tall, about the middle of the frame.
+    const oval = sensor('ring', 0.5, 0.5, 0.5 + 40 / W, 0.5 + 20 / H, { ellipse: true });
+    close(ringRadii(oval, W, H).rx, 40, 1e-9, 'rx');
+    close(ringRadii(oval, W, H).ry, 20, 1e-9, 'ry');
+    // Hotter towards the top: the top of the ellipse, 20 px up — not the 40 a circle would go.
+    const top = readSensor(
+      oval,
+      frame((_, y) => 40 - 0.2 * y),
+    );
+    close(top.values.hot, 90, 3, 'direction');
+    close(top.marks.point!.y * H, 80 - 20, 0.5, 'hottest y');
+    close(top.values.range, 0.2 * 40, 0.4, 'range');
+    // Hotter towards the right: the end of the long axis.
+    const right = readSensor(
+      oval,
+      frame((x) => 20 + 0.2 * x),
+    );
+    close(right.marks.point!.x * W, 60 + 40, 0.5, 'hottest x');
+    close(right.values.range, 0.2 * 80, 0.4, 'range along the long axis');
+    // Hotter up and to the right: the angle is the ring's own (tan θ = ry / rx), which on the thing seen
+    // from the side is where it is — on screen that point stands lower (about 14°).
+    const diagonal = readSensor(
+      oval,
+      frame((x, y) => 30 + 0.1 * (x - y)),
+    );
+    close(diagonal.values.hot, (Math.atan(0.5) * 180) / Math.PI, 3, "the ring's own angle");
+    // Evenly round the thing: the mean is the centre's on any even slope.
+    close(diagonal.values.mean, 30 + 0.1 * (60 - 80), 0.05, 'mean');
   });
 
   test('an area sensor reads its region, as a rectangle or as the ellipse in it', () => {
