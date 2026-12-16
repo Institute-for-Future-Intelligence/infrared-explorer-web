@@ -18,6 +18,7 @@ import {
   probeLetter,
   readSensor,
   scaleOf,
+  sensorLengthPx,
   sensorChannels,
   sensorParam,
   sensorProbes,
@@ -38,6 +39,10 @@ export function frameOf(buffer: ArrayBufferLike | undefined | null): SensorFrame
 /** Centimetres per pixel of the thermal frame, from the picture's length scale (null without one). */
 export const calibrationOf = (sensors: readonly VirtualSensor[]): SensorCalibration =>
   scaleOf(sensors, IR_ARRAY_WIDTH, IR_ARRAY_HEIGHT);
+
+/** A line sensor's length written out, from A to B: in centimeters by the picture's length scale, else pixels. */
+export const lengthText = (sensor: VirtualSensor, cal: SensorCalibration): string =>
+  formatSensorValue({ quantity: 'len' }, sensorLengthPx(sensor, IR_ARRAY_WIDTH, IR_ARRAY_HEIGHT), cal);
 
 export const isFahrenheit = (unit: TemperatureUnit) => unit === TemperatureUnit.fahrenheit;
 

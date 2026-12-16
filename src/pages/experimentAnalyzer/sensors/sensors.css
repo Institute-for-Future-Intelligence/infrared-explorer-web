@@ -171,6 +171,12 @@
   color: #64748b;
   font-variant-numeric: tabular-nums;
 }
+/* Something the sensor is, not something set: its length by the picture's scale. */
+.vsensor-field-fact {
+  color: #0f172a;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
 .vsensor-field-help {
   grid-column: 2;
   margin-top: 4px;

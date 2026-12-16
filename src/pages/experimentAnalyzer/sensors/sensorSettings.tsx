@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { Button, Checkbox, Input, InputNumber, Modal, Segmented, Select, Switch } from 'antd';
+import { Button, Checkbox, Input, InputNumber, Modal, Segmented, Select, Switch, message } from 'antd';
 import { CloseOutlined, PlusOutlined } from '@ant-design/icons';
 import useCommonStore from '../../../stores/common';
 import { LineplotData } from '../../../types';
@@ -23,8 +23,17 @@ import {
   shapeSensorProbe,
 } from '../../../measure/core/virtualSensors';
 import { confirmDelete } from '../thermometers/playerContextMenu';
-import { calibrationOf, frameOf, isFahrenheit, liveReading, probeReadouts } from './sensorReadings';
-import { REFERENCE_COLOR, removeSensor, sensorLabel, updateSensor, useSensorUi, useSensors } from './sensorStore';
+import { calibrationOf, frameOf, isFahrenheit, lengthText, liveReading, probeReadouts } from './sensorReadings';
+import {
+  MAX_SENSORS,
+  REFERENCE_COLOR,
+  addSensor,
+  removeSensor,
+  sensorLabel,
+  updateSensor,
+  useSensorUi,
+  useSensors,
+} from './sensorStore';
 
 interface Props {
   expId: string;
@@ -90,7 +99,23 @@ const SensorSettings = ({ expId, buffer, thermalData, currFrameIndex, view }: Pr
     // At least one stays: a sensor with nothing logged is not on the chart at all.
     if (next.length) patch({ log: next });
   };
-  const needsScale = spec.channels.some((c) => c.scale) && !cal.cmPerPx;
+  // The readings that wait for a length scale (a heat flux, an area in cm²): without one on the picture
+  // the way to it is here, not back through the library.
+  const scaled = spec.channels.filter((c) => c.scale);
+  const needsScale = scaled.length > 0 && !cal.cmPerPx;
+  const addScale = () => {
+    const bar = addSensor(expId, 'scale', { width: view.w || 360, height: view.h || 480 }, frame);
+    if (!bar) {
+      message.info(`A picture carries up to ${MAX_SENSORS} sensors — delete one first.`);
+      return;
+    }
+    // Out of the way: the bar is on the picture, selected, to be laid where it belongs.
+    close();
+    message.info(
+      'Length scale added. Lay it along something whose length you know, then double-click it to enter that length.',
+      6,
+    );
+  };
   const noClock = !thermalData || thermalData.arrayBuffer.length < 3;
 
   return (
@@ -276,6 +301,28 @@ const SensorSettings = ({ expId, buffer, thermalData, currFrameIndex, view }: Pr
         );
       })}
 
+      {needsScale && (
+        <div className="vsensor-field">
+          <label>Length scale</label>
+          <div className="vsensor-field-input">
+            <Button size="small" icon={<PlusOutlined />} onClick={addScale}>
+              Add length scale
+            </Button>
+          </div>
+          <div className="vsensor-field-help">
+            {scaled.map((c) => c.label).join(' and ')} {scaled.length > 1 ? 'need' : 'needs'} a length scale on the
+            picture: a bar laid along something whose length you know.
+          </div>
+        </div>
+      )}
+      {!needsScale && scaled.length > 0 && spec.geometry === 'line' && (
+        <div className="vsensor-field">
+          <label>Length</label>
+          <span className="vsensor-field-fact">{lengthText(sensor, cal)}</span>
+          <div className="vsensor-field-help">From A to B, by the picture&rsquo;s length scale.</div>
+        </div>
+      )}
+
       {spec.belowLabel && (
         <div className="vsensor-field vsensor-field-row">
           <label htmlFor="vsensor-below">{spec.belowLabel}</label>
@@ -312,7 +359,6 @@ const SensorSettings = ({ expId, buffer, thermalData, currFrameIndex, view }: Pr
           <p className="vsensor-settings-note">
             The ticked readings are plotted in the Sensor log; the first of them is the one the label shows. Save as CSV
             there takes them all.
-            {needsScale && ' One of these needs a length scale on the picture before it has a reading.'}
             {spec.channels.some((c) => c.time) &&
               noClock &&
               ' A reading over time needs a recording: on a single picture it has none.'}
