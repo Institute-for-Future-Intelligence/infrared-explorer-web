@@ -20,6 +20,7 @@ import {
   newSensorPoints,
 } from '../../../measure/core/virtualSensors';
 import { freeColorIndex, freeNumber } from '../../../utils/sensorIdentity';
+import { isRegionKind } from './regionTypes';
 
 /** How many sensors one recording carries: past this the picture is all instruments. */
 export const MAX_SENSORS = 12;
@@ -125,7 +126,8 @@ export function addSensor(
     }
   }
   // Staggered a little, so a second sensor of a kind does not land exactly on the first.
-  const same = list.filter((s) => s.kind === kind).length;
+  // (A region sensor may be another kind by now than the one it was put down as: regionTypes.ts.)
+  const same = list.filter((s) => s.kind === kind || (isRegionKind(kind) && isRegionKind(s.kind))).length;
   const shift = (same % 4) * 0.06 * Math.min(view.width, view.height);
   const points = newSensorPoints(kind, view.width / 2 + shift, view.height / 2 + shift, view.width, view.height);
   const sensor: VirtualSensor = {

@@ -9,6 +9,8 @@ import {
   MAX_PROBES,
   REFERENCE_PROBE,
   SENSOR_SPECS,
+  SensorFrame,
+  SensorKind,
   VirtualSensor,
   addSensorProbe,
   probeLetter,
@@ -17,6 +19,7 @@ import {
   shapeSensorProbe,
   shapeSensorRing,
 } from '../../../measure/core/virtualSensors';
+import { REGION_KINDS, asRegionType, regionTypeName } from './regionTypes';
 import { updateSensor, useSensorUi, useSensors } from './sensorStore';
 
 /** Where a sensor's menu was asked for: on which sensor, on which of its probes (if on one), and where. */
@@ -32,6 +35,8 @@ interface Props {
   at: SensorMenuAt | null;
   /** The frame box on screen, in px: where a probe added from here is put, and what a circle is one in. */
   view: { w: number; h: number };
+  /** The frame on screen: a region sensor turned into one that counts past a temperature starts from it. */
+  frame?: SensorFrame | null;
   onDelete: (sensor: VirtualSensor) => void;
   onClose: () => void;
 }
@@ -86,13 +91,14 @@ const radioSubmenu = <T extends string>(spec: {
 /**
  * A sensor's right-click menu — everything that is done to a sensor is here (user, 2026-12-15: no keys
  * beside its label). On a probe of a differential thermometer: that probe's measuring area, and taking it
- * off. On any part of one: one more probe. On a region sensor: its outline — and on a heat flux sensor,
+ * off. On any part of one: one more probe. On a region sensor: its type — what it reads of its region
+ * (regionTypes.ts) — and its outline. On a heat flux sensor,
  * whether it reads a disc or a rectangle, and which of its arrows are drawn — the large one across the
  * whole of it, the small ones of the flow inside (all here only, not in its settings: user, 2026-12-16).
  * On every sensor: its settings,
  * and deleting it. It opens where the pointer was, in place of the player's own menu.
  */
-const SensorMenu = ({ expId, at, view, onDelete, onClose }: Props) => {
+const SensorMenu = ({ expId, at, view, frame, onDelete, onClose }: Props) => {
   const sensors = useSensors(expId);
   const sensor = at ? sensors.find((s) => s.id === at.id) : undefined;
 
@@ -134,6 +140,14 @@ const SensorMenu = ({ expId, at, view, onDelete, onClose }: Props) => {
     );
   } else if (spec.geometry === 'box') {
     items.push(
+      radioSubmenu<SensorKind>({
+        key: 'type',
+        label: 'Type',
+        icon: MENU_ICONS.sensorType,
+        value: sensor.kind,
+        options: REGION_KINDS.map((kind) => ({ value: kind, label: regionTypeName(kind) })),
+        onPick: (kind) => updateSensor(expId, asRegionType(sensor, kind, frame)),
+      }),
       radioSubmenu<'rect' | 'ellipse'>({
         key: 'region',
         label: 'Measuring Area',

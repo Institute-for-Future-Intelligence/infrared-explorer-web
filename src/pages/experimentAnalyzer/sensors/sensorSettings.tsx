@@ -9,6 +9,7 @@ import {
   MAX_PROBES,
   REFERENCE_PROBE,
   SENSOR_SPECS,
+  SensorKind,
   SensorParam,
   VirtualSensor,
   addSensorProbe,
@@ -24,6 +25,7 @@ import {
 } from '../../../measure/core/virtualSensors';
 import { confirmDelete } from '../thermometers/playerContextMenu';
 import { calibrationOf, frameOf, isFahrenheit, lengthText, liveReading, probeReadouts } from './sensorReadings';
+import { REGION_KINDS, asRegionType, regionTypeName } from './regionTypes';
 import {
   MAX_SENSORS,
   REFERENCE_COLOR,
@@ -164,6 +166,18 @@ const SensorSettings = ({ expId, buffer, thermalData, currFrameIndex, view }: Pr
         />
       </div>
 
+      {/* What a region sensor reads of its region: the rest of this window is that type's. */}
+      {spec.geometry === 'box' && (
+        <div className="vsensor-field">
+          <label htmlFor="vsensor-type">Type</label>
+          <Select<SensorKind>
+            id="vsensor-type"
+            value={sensor.kind}
+            options={REGION_KINDS.map((kind) => ({ value: kind, label: regionTypeName(kind) }))}
+            onChange={(kind) => updateSensor(expId, asRegionType(sensor, kind, frame))}
+          />
+        </div>
+      )}
       {spec.geometry === 'box' && (
         <div className="vsensor-field">
           <label>Shape</label>

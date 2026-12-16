@@ -364,7 +364,7 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
             );
           })}
       </svg>
-      <SensorMenu expId={expId} at={menuAt} view={size} onDelete={askDelete} onClose={closeMenu} />
+      <SensorMenu expId={expId} at={menuAt} view={size} frame={frame} onDelete={askDelete} onClose={closeMenu} />
       <SensorLibrary expId={expId} layerRef={svgRef} buffer={buffer} />
       <SensorSettings
         expId={expId}

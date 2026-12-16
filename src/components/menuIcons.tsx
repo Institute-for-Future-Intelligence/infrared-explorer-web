@@ -15,6 +15,7 @@ import {
   Film,
   Flag,
   FolderPlus,
+  Gauge,
   Grid3x3,
   Image,
   Info,
@@ -104,6 +105,8 @@ export const MENU_ICONS = {
   arrowSize: <Scaling size={MENU_ICON_SIZE} />,
   annotation: <StickyNote size={MENU_ICON_SIZE} />,
   measuringArea: <Scan size={MENU_ICON_SIZE} />,
+  // What a region sensor makes of its region: its statistics, its histogram, the heat it gives off…
+  sensorType: <Gauge size={MENU_ICON_SIZE} />,
   diffReference: <Diff size={MENU_ICON_SIZE} />,
   thumbnail: <Image size={MENU_ICON_SIZE} />,
   askMoment: <MessageCircleQuestionMark size={MENU_ICON_SIZE} />,
