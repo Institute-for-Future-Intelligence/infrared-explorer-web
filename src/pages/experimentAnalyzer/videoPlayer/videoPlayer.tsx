@@ -372,7 +372,6 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
     hiddenOnFrame,
     onDeleteEverything: () =>
       confirmDeleteAllFrameItems(experiment.id, annotationsRef.current?.ids() ?? [], removeAnnotations),
-    timeReference: { id: timeReferenceId },
     // Only offered while the Δ overlay is on: make the displayed frame the difference reference.
     onSetDiffReference: showDiff ? () => setDiffRefIndex(currFrameIndexRef.current) : undefined,
     // Deferred: saveScreenshot is declared further down (it needs the container ref); the menu only

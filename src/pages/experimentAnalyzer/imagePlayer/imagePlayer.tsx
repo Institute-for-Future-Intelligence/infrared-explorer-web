@@ -1056,7 +1056,6 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     hiddenOnFrame,
     onDeleteEverything: () =>
       confirmDeleteAllFrameItems(experiment.id, annotationsRef.current?.ids() ?? [], removeAnnotations),
-    timeReference: timeReferenceId === undefined ? undefined : { id: timeReferenceId },
     // Only offered while the Δ overlay is on: make the displayed frame the difference reference.
     onSetDiffReference: showDiff ? () => setDiffRefIndex(imgFrameIdxRef.current) : undefined,
     onScreenshot: saveScreenshot,
