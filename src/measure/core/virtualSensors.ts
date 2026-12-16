@@ -598,7 +598,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     name: 'Area sensor',
     geometry: 'box',
     group: 'region',
-    what: 'A region’s mean, hottest and coldest temperatures, and how uneven it is (σ).',
+    what: 'A region’s mean temperature, how uneven it is (σ), and its hottest and coldest points.',
     use: 'How uniform a surface is, and how that changes: a plate warming up, a wall, a patch of skin.',
     channels: [
       { key: 'mean', label: 'T̄', name: 'Mean temperature', quantity: 'temp' },
@@ -1594,9 +1594,12 @@ export interface SensorCalibration {
 
 /** Where a reading is, for the marker to show: all in fractions of the picture, angles in degrees. */
 export interface SensorMarks {
-  /** A point the sensor found: a front, an edge, a hot spot, the hottest point of a ring. */
+  /** A point the sensor found: a front, an edge, a hot spot, the hottest point of a ring or of an area. */
   point?: { x: number; y: number };
-  /** A ring's coldest point, where it is not its hottest one (a ring all at one temperature has none). */
+  /**
+   * A ring's coldest point, where it is not its hottest one (a ring all at one temperature has none) — and
+   * an area's (one all at one temperature has neither point).
+   */
   cold?: { x: number; y: number };
   /** Two points it found: the two sides of a spot's width. */
   span?: [{ x: number; y: number }, { x: number; y: number }];
@@ -2170,8 +2173,36 @@ export function readSensor(
       const stats = regionStats(f, sensor);
       values.mean = stats.mean;
       values.sd = stats.sd;
-      values.max = stats.max;
-      values.min = stats.min;
+      // Its hottest and its coldest as a hot-spot tracker finds its spot — each pixel as the mean about
+      // it — so the two are places on the surface and not the frame's two noisiest pixels: the marker has
+      // somewhere steady to show them, and the two sensors say the same of the same region.
+      let mx = -Infinity;
+      let mn = Infinity;
+      let hot = -1;
+      let cold = -1;
+      eachRegionPixel(f, sensor, (x, y) => {
+        const t = probe(f, x, y);
+        if (!Number.isFinite(t)) return;
+        if (t > mx) {
+          mx = t;
+          hot = y * W + x;
+        }
+        if (t < mn) {
+          mn = t;
+          cold = y * W + x;
+        }
+      });
+      values.max = hot >= 0 ? mx : NaN;
+      values.min = hot >= 0 ? mn : NaN;
+      // (A region all at one temperature has no hottest point, and no coldest.)
+      if (mx > mn) {
+        const mark = (i: number) => ({
+          x: ((i % W) + 0.5) / W,
+          y: (Math.floor(i / W) + 0.5) / H,
+        });
+        marks.point = mark(hot);
+        marks.cold = mark(cold);
+      }
       break;
     }
     case 'isoArea': {

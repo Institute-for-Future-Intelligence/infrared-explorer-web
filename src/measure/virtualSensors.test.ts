@@ -451,6 +451,38 @@ describe('reading one frame', () => {
     assert.ok(round.values.max < read.values.max, 'the corners are left out');
   });
 
+  test('an area sensor says where its hottest and its coldest points are', () => {
+    // Up the slope: the hottest pixel is the last of the region, the coldest its first.
+    const read = readSensor(sensor('area', 0.25, 0.25, 0.75, 0.75), slope);
+    close(read.marks.point!.x * W, 89.5, 1e-6, 'hottest x');
+    close(read.marks.point!.y * H, 119.5, 1e-6, 'hottest y');
+    close(read.marks.cold!.x * W, 30.5, 1e-6, 'coldest x');
+    close(read.marks.cold!.y * H, 40.5, 1e-6, 'coldest y');
+    // One pixel that is off is not the hottest point: each is read as the mean about it, so a warm patch
+    // is found past a brighter single pixel, and Tmax is the patch's.
+    const noisy = frame((x, y) => {
+      if (Math.floor(x) === 40 && Math.floor(y) === 50) return 20 + 9;
+      return Math.abs(x - 70.5) <= 1 && Math.abs(y - 100.5) <= 1 ? 20 + 4 : 20;
+    });
+    const found = readSensor(sensor('area', 0.25, 0.25, 0.75, 0.75), noisy);
+    close(found.marks.point!.x * W, 70.5, 1e-6, 'the patch, x');
+    close(found.marks.point!.y * H, 100.5, 1e-6, 'the patch, y');
+    close(found.values.max, 24, 1e-6, 'Tmax');
+    // A hot-spot tracker over the same region says the same of it.
+    const spot = readSensor(sensor('hotSpot', 0.25, 0.25, 0.75, 0.75), noisy);
+    close(spot.values.T, found.values.max, 1e-9, 'as the tracker reads it');
+    assert.deepEqual(spot.marks.point, found.marks.point);
+    // A region all at one temperature has neither point, and still its two readings.
+    const flat = readSensor(
+      sensor('area', 0.25, 0.25, 0.75, 0.75),
+      frame(() => 30),
+    );
+    assert.equal(flat.marks.point, undefined);
+    assert.equal(flat.marks.cold, undefined);
+    close(flat.values.max, 30, 1e-6);
+    close(flat.values.min, 30, 1e-6);
+  });
+
   test('an isotherm area sensor counts what is past its temperature', () => {
     const half = frame((x) => (x < 60 ? 10 : 30));
     const box = sensor('isoArea', 0.25, 0.25, 0.75, 0.75, { threshold: 20 });
