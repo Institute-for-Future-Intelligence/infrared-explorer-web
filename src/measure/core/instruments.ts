@@ -20,7 +20,9 @@
  */
 
 import {
+  ConversionKind,
   MAX_PROBES,
+  ReadingKind,
   REGION_KINDS,
   SENSOR_KINDS,
   SENSOR_SPECS,
@@ -60,29 +62,9 @@ export type ShapeForm =
   | 'arc'
   | 'ring';
 
-/** What is made of the pixels a shape takes. `none`: nothing — a length scale reads no temperature. */
-export type ReadingKind =
-  // of a spot
-  | 'temperature'
-  | 'stats'
-  | 'distribution'
-  | 'isotherm'
-  | 'hotSpot'
-  | 'flow'
-  // of a path
-  | 'profile'
-  | 'gradient'
-  | 'front'
-  | 'edge'
-  | 'width'
-  | 'extremes'
-  // of several spots
-  | 'difference'
-  | 'emissivity'
-  | 'none';
-
-/** The physical law laid over a reading: q = k·|∇T|; q = εσ(T⁴ − T₀⁴) + h(T − T₀); Q = m·c·ΔT. */
-export type ConversionKind = 'conduction' | 'heatLoss' | 'calorimeter';
+// What is made of the pixels a shape takes (ReadingKind), and the physical law laid over that
+// (ConversionKind): said where the sensors' arithmetic reads them, each by the function of its name.
+export type { ConversionKind, ReadingKind } from './virtualSensors';
 
 /** How a catalog sorts the instruments: by what is put on the picture. */
 export type InstrumentGroup = 'points' | 'lines' | 'areas';
@@ -204,117 +186,96 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
   },
 };
 
-// What the sensors' own catalog does not say of each kind: which shapes it may be, what it makes of the
-// pixels, and the law laid over that. Everything else of a sensor's row is read from SENSOR_SPECS.
+// What the sensors' own catalog does not say of each kind: its class of shape and the forms it may be.
+// Everything else of a sensor's row is read from SENSOR_SPECS — what it makes of the pixels and the law
+// laid over that too, which its arithmetic runs on.
 const SENSOR_ROWS: Record<
   SensorKind,
   {
     group: InstrumentGroup;
     shapeClass: ShapeClass;
     forms: ShapeForm[];
-    reading: ReadingKind;
-    conversion?: ConversionKind;
   }
 > = {
   delta: {
     group: 'points',
     shapeClass: 'spot',
     forms: ['point', 'rect', 'ellipse'],
-    reading: 'difference',
   },
   rate: {
     group: 'points',
     shapeClass: 'spot',
     forms: ['point'],
-    reading: 'temperature',
   },
   emissivity: {
     group: 'points',
     shapeClass: 'spot',
     forms: ['point'],
-    reading: 'emissivity',
   },
   gradient: {
     group: 'lines',
     shapeClass: 'path',
     forms: ['segment'],
-    reading: 'gradient',
-    conversion: 'conduction',
   },
   front: {
     group: 'lines',
     shapeClass: 'path',
     forms: ['segment'],
-    reading: 'front',
   },
   edge: {
     group: 'lines',
     shapeClass: 'path',
     forms: ['segment'],
-    reading: 'edge',
   },
   width: {
     group: 'lines',
     shapeClass: 'path',
     forms: ['segment'],
-    reading: 'width',
   },
   ring: {
     group: 'lines',
     shapeClass: 'path',
     forms: ['ring'],
-    reading: 'extremes',
   },
   scale: {
     group: 'lines',
     shapeClass: 'path',
     forms: ['segment'],
-    reading: 'none',
   },
   area: {
     group: 'areas',
     shapeClass: 'spot',
     forms: ['rect', 'ellipse'],
-    reading: 'stats',
   },
   spread: {
     group: 'areas',
     shapeClass: 'spot',
     forms: ['rect', 'ellipse'],
-    reading: 'distribution',
   },
   isoArea: {
     group: 'areas',
     shapeClass: 'spot',
     forms: ['rect', 'ellipse'],
-    reading: 'isotherm',
   },
   hotSpot: {
     group: 'areas',
     shapeClass: 'spot',
     forms: ['rect', 'ellipse'],
-    reading: 'hotSpot',
   },
   calorimeter: {
     group: 'areas',
     shapeClass: 'spot',
     forms: ['rect', 'ellipse'],
-    reading: 'temperature',
-    conversion: 'calorimeter',
   },
   loss: {
     group: 'areas',
     shapeClass: 'spot',
     forms: ['rect', 'ellipse'],
-    reading: 'temperature',
-    conversion: 'heatLoss',
   },
   flux: {
     group: 'areas',
     shapeClass: 'spot',
     forms: ['ellipse', 'rect'],
-    reading: 'flow',
-    conversion: 'conduction',
   },
 };
 
@@ -326,6 +287,8 @@ const sensorRow = (kind: SensorKind): InstrumentSpec => {
     name: spec.name,
     typeName: spec.typeName,
     ...row,
+    reading: spec.reading,
+    ...(spec.conversion ? { conversion: spec.conversion } : {}),
     // (An emissivity sensor's two points are a reference and a place to read: always two.)
     ...(spec.probes
       ? { probes: { min: 2, max: MAX_PROBES } }

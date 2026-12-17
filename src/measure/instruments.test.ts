@@ -48,6 +48,37 @@ describe('the list of instruments', () => {
     for (const kind of INSTRUMENT_KINDS) assert.equal(INSTRUMENT_SPECS[kind].kind, kind);
   });
 
+  test('what each sensor makes of its pixels, and the law over that, is the one its arithmetic runs on', () => {
+    // (The table the arithmetic is looked up in — SENSOR_SPECS — and the one a menu or a catalog asks.)
+    const table: Record<string, [string, string?]> = {
+      delta: ['difference'],
+      rate: ['temperature'],
+      emissivity: ['emissivity'],
+      gradient: ['gradient', 'conduction'],
+      front: ['front'],
+      edge: ['edge'],
+      width: ['width'],
+      ring: ['extremes'],
+      scale: ['none'],
+      area: ['stats'],
+      spread: ['distribution'],
+      isoArea: ['isotherm'],
+      hotSpot: ['hotSpot'],
+      calorimeter: ['temperature', 'calorimeter'],
+      loss: ['temperature', 'heatLoss'],
+      flux: ['flow', 'conduction'],
+    };
+    assert.deepEqual(Object.keys(table).sort(), [...SENSOR_KINDS].sort());
+    for (const kind of SENSOR_KINDS) {
+      const [reading, conversion] = table[kind];
+      assert.equal(SENSOR_SPECS[kind].reading, reading, kind);
+      assert.equal(SENSOR_SPECS[kind].conversion, conversion, kind);
+      assert.equal(INSTRUMENT_SPECS[kind].reading, reading, kind);
+      assert.equal(INSTRUMENT_SPECS[kind].conversion, conversion, kind);
+      assert.equal('conversion' in INSTRUMENT_SPECS[kind], conversion != null, kind);
+    }
+  });
+
   test('a sensor’s row says what its own catalog says of it', () => {
     for (const kind of SENSOR_KINDS) {
       const row = INSTRUMENT_SPECS[kind];

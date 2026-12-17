@@ -955,3 +955,113 @@ describe('the curve under a line sensor', () => {
     close(ring.coldAt, 270, 3, 'the coldest direction');
   });
 });
+
+describe('in layers: a shape is sampled, a reading made of it, a law laid over it, and time last', () => {
+  const warm = (k: number) =>
+    frame((x, y) => 20 + 0.5 * x + 0.25 * y + 0.4 * k + 12 * Math.exp(-((x - 60) ** 2 + (y - 80) ** 2) / 300));
+  const placed = (kind: VirtualSensor['kind'], more = {}) =>
+    sensor(kind, 0.3, 0.35, 0.7, 0.65, { threshold: 40, k: 200, ...more });
+
+  test('one frame gives every reading of a kind that needs no clock, and only those', () => {
+    for (const kind of SENSOR_KINDS) {
+      const s = placed(kind);
+      const read = readSensor(s, warm(0), { cmPerPx: 0.1 });
+      assert.deepEqual(
+        Object.keys(read.values).sort(),
+        sensorChannels(s)
+          .filter((c) => !c.time)
+          .map((c) => c.key)
+          .sort(),
+        kind,
+      );
+    }
+  });
+
+  test('a reading that needs a clock says what it is made of — and nothing else is made over time', () => {
+    for (const kind of SENSOR_KINDS) {
+      const spec = SENSOR_SPECS[kind];
+      const still = new Set(spec.channels.filter((c) => !c.time).map((c) => c.key));
+      for (const c of spec.channels) {
+        assert.equal(!!c.derive, !!c.time, `${kind}.${c.key}`);
+        if (!c.derive) continue;
+        const of = Array.isArray(c.derive.of) ? c.derive.of : [c.derive.of];
+        assert.ok(of.length > 0, `${kind}.${c.key}`);
+        for (const key of of) assert.ok(still.has(key), `${kind}.${c.key} is made of ${key}, which one frame gives`);
+        // Only a change of ONE reading is "since the start"; and a law's factor needs the kind to have a law.
+        if (c.derive.op === 'sinceStart') assert.equal(of.length, 1, `${kind}.${c.key}`);
+        if (c.derive.converted) assert.ok(spec.conversion, `${kind}.${c.key}`);
+      }
+    }
+  });
+
+  test('over a run of frames every channel has a column, as long as the run', () => {
+    const times = [0, 1, 2, 3, 4, 5];
+    for (const kind of SENSOR_KINDS) {
+      const s = placed(kind);
+      const series = sensorSeries(
+        s,
+        times,
+        times.map((k) => readSensor(s, warm(k))),
+      );
+      assert.deepEqual(
+        Object.keys(series).sort(),
+        sensorChannels(s)
+          .map((c) => c.key)
+          .sort(),
+        kind,
+      );
+      for (const column of Object.values(series)) assert.equal(column.length, times.length, kind);
+    }
+  });
+
+  test('the same law over two readings: conduction takes a ruler’s slope and a flux sensor’s gradient', () => {
+    const slope = frame((x, y) => 20 + 0.5 * x + 0.25 * y);
+    const cal = { cmPerPx: 0.1 };
+    const ruler = readSensor(sensor('gradient', 0.25, 0.5, 0.75, 0.5, { k: 200 }), slope, cal).values;
+    const disc = readSensor(sensor('flux', 0.5, 0.5, 0.6, 0.5, { k: 200 }), slope, cal).values;
+    // K per pixel → K per meter (× 1000 at 1 mm a pixel), times k.
+    close(ruler.q, 200 * Math.abs(ruler.grad) * 1000, 1e-6, 'ruler');
+    close(disc.q, 200 * disc.mag * 1000, 1e-6, 'flux');
+    // The law is not the reading: with no conductivity each still reads its gradient.
+    const bare = readSensor(sensor('flux', 0.5, 0.5, 0.6, 0.5), slope, cal).values;
+    assert.equal(bare.mag, disc.mag);
+    assert.ok(Number.isNaN(bare.q));
+  });
+
+  test('the same reading under two laws: a calorimeter and a heat loss sensor read one mean temperature', () => {
+    const f = warm(0);
+    const mean = readSensor(placed('area'), f).values.mean;
+    assert.equal(readSensor(placed('calorimeter'), f).values.T, mean);
+    assert.equal(readSensor(placed('loss'), f).values.T, mean);
+    // A shape is not asked of a reading: the ellipse in the same box is read by the same three.
+    const round = readSensor(placed('area', { ellipse: true }), f).values.mean;
+    assert.notEqual(round, mean);
+    assert.equal(readSensor(placed('loss', { ellipse: true }), f).values.T, round);
+  });
+
+  test('a speed made of two readings has no sign; a rate made of one keeps its own', () => {
+    const times = [0, 1, 2, 3, 4, 5];
+    // A spot that travels left and up.
+    const spot = (k: number) =>
+      frame((x, y) => 20 + 15 * Math.exp(-((x - 80 + 3 * k) ** 2 + (y - 90 + 4 * k) ** 2) / 40));
+    const tracker = sensor('hotSpot', 0.1, 0.1, 0.9, 0.9);
+    const moved = sensorSeries(
+      tracker,
+      times,
+      times.map((k) => readSensor(tracker, spot(k))),
+    );
+    close(moved.speed[2], 5, 0.5, 'speed');
+    const cooling = sensor('rate', 0.5, 0.5, 0.5, 0.5);
+    const fell = sensorSeries(
+      cooling,
+      times,
+      times.map((k) =>
+        readSensor(
+          cooling,
+          frame(() => 40 - 0.3 * k),
+        ),
+      ),
+    );
+    close(fell.rate[2], -0.3, 1e-4, 'rate');
+  });
+});
