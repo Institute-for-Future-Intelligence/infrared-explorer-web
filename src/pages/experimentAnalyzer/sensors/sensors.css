@@ -1,5 +1,5 @@
 /* The virtual sensors: their layer over the frame, the library they are picked from, a sensor's settings
-   and the Sensor log chart. (The markers' own colours are inline in sensorMarker.tsx — a screenshot's
+   and their rows under T(t). (The markers' own colours are inline in sensorMarker.tsx — a screenshot's
    html2canvas reads no stylesheet.) */
 
 /* (The layer has no z-index of its own: a later sibling of the lines' layer, it lies over the lines and
@@ -250,7 +250,7 @@
   line-height: 1.45;
   color: #64748b;
 }
-/* ---- The Sensor log ---- */
+/* ---- The sensors' rows under T(t), and the Readings table of a photo set ---- */
 .chart-container.vsensor-log {
   display: flex;
   flex-direction: column;
@@ -480,6 +480,8 @@
 }
 .vsensor-log-table tbody tr {
   cursor: pointer;
+  /* (A Shift-click adds the row's instrument to the selection; it is not a selection of the text.) */
+  user-select: none;
 }
 .vsensor-log-table tbody tr.is-emphasized > td {
   background: rgba(19, 124, 124, 0.07);

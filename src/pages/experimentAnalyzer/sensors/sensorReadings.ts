@@ -4,7 +4,7 @@
 
 import { LineplotData, TemperatureUnit } from '../../../types';
 import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH, Y_AXIS_WIDTH } from '../../../utils/constants';
-import { getDecodedFrame } from '../../../utils/thermalFrame';
+import { DecodedFrame, getDecodedFrame } from '../../../utils/thermalFrame';
 import {
   REFERENCE_PROBE,
   SENSOR_SPECS,
@@ -26,7 +26,7 @@ import {
 } from '../../../measure/core/virtualSensors';
 
 /** A frame's temperatures, or null while it is not there (still loading, cut short, not a frame). */
-export function frameOf(buffer: ArrayBufferLike | undefined | null): SensorFrame | null {
+export function frameOf(buffer: ArrayBufferLike | undefined | null): DecodedFrame | null {
   if (!buffer) return null;
   try {
     const frame = getDecodedFrame(buffer);

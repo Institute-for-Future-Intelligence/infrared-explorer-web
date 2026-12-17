@@ -6,7 +6,7 @@ import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
 import ColorTempPlot from './colorTempPlot';
-import SensorLogPlot from '../sensors/sensorLogPlot';
+import ReadingsTable from '../instruments/readingsTable';
 import type { VisibleFrameFetcher } from './useVisibleGrid';
 import ChartToggles from './chartToggles';
 import ChartColorKey from './chartColorKey';
@@ -91,8 +91,9 @@ const ChartManager = ({
   const wantsRadial = options.includes(ExperimentGraphOption.radialProfile);
   const wantsColor = options.includes(ExperimentGraphOption.colorTemp);
   const wantsHue = options.includes(ExperimentGraphOption.hueTemp);
-  // (Only a photo set has it as a chart of its own; where there is a clock the sensors are part of T(t).)
-  const wantsSensors = hideTime && options.includes(ExperimentGraphOption.sensorLog);
+  // Readings (the option the Sensor log had): a photo set's only — where there is a clock the instruments'
+  // readings are T(t), its curves and the sensors' rows under it.
+  const wantsReadings = hideTime && options.includes(ExperimentGraphOption.sensorLog);
   const wanted = [
     wantsTime,
     hasX,
@@ -103,7 +104,7 @@ const ChartManager = ({
     wantsHistogram,
     wantsColor,
     wantsHue,
-    wantsSensors,
+    wantsReadings,
   ];
   const anyChart = wanted.some(Boolean);
   // Alone in the grid, a chart has the panel to itself: the fit / gradient tools show their readouts there,
@@ -208,20 +209,10 @@ const ChartManager = ({
       frameLabel={frameLabel}
     />
   ) : null;
-  // What the virtual sensors read on the photo on screen, as a table: a photo set's own chart, which has
-  // no clock to draw them against (on a recording they are rows of T(t)). It renders its own empty state.
-  const sensorChart = wantsSensors ? (
-    <SensorLogPlot
-      key="sensors"
-      expId={expId}
-      thermalData={thermalData}
-      buffer={buffer}
-      currFrameIndex={currFrameIndex}
-      updateFrame={updateFrame}
-      alone={alone}
-      hideTime={hideTime}
-      frameLabel={frameLabel}
-    />
+  // What every instrument reads on the photo on screen, as a table: a photo set's own chart, which has no
+  // clock to draw them against. It renders its own empty state.
+  const readingsChart = wantsReadings ? (
+    <ReadingsTable key="readings" expId={expId} buffer={buffer} alone={alone} frameLabel={frameLabel} />
   ) : null;
   // Mounted whenever N(T) is on; TempHistogram renders its own loading state (undefined buffer) so the slot
   // stays put and the manager row above it is reachable even before the frame's thermal data lands.
@@ -248,7 +239,7 @@ const ChartManager = ({
     (maximizedChart === ExperimentGraphOption.radialProfile && radialChart) ||
     (maximizedChart === ExperimentGraphOption.colorTemp && colorChart) ||
     (maximizedChart === ExperimentGraphOption.hueTemp && hueChart) ||
-    (maximizedChart === ExperimentGraphOption.sensorLog && sensorChart) ||
+    (maximizedChart === ExperimentGraphOption.sensorLog && readingsChart) ||
     null;
 
   // Ordered chart slots. Product rule: when both spatial scatters are on, T(x) and T(y) must share a row —
@@ -267,7 +258,7 @@ const ChartManager = ({
     hasX && hasY
       ? [
           timeSlot,
-          sensorChart,
+          readingsChart,
           profileChart,
           angleChart,
           radialChart,
@@ -279,7 +270,7 @@ const ChartManager = ({
         ]
       : [
           timeSlot,
-          sensorChart,
+          readingsChart,
           xChart,
           yChart,
           profileChart,

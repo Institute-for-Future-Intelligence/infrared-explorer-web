@@ -6,7 +6,7 @@ import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
 import ColorTempPlot from './colorTempPlot';
-import SensorLogPlot from '../sensors/sensorLogPlot';
+import ReadingsTable from '../instruments/readingsTable';
 import { ChartPlaceholder } from './chartMenu';
 import type { ChartManagerProps } from './chartManager';
 
@@ -45,7 +45,7 @@ const PlayerChartOverlay = ({
   const maximizedChart = useCommonStore((state) => state.maximizedPlayerChart);
 
   // Only charts that are still enabled — and never T(t) on a photo set, which has no time axis, nor the
-  // sensors' table where there is one (the sensors are rows of T(t) there).
+  // Readings table where there is one (the instruments' readings are T(t) there).
   const shown = chartsOnPlayer(graphsOptions, savedOnPlayer).filter(
     (o) => o !== (hideTime ? ExperimentGraphOption.time : ExperimentGraphOption.sensorLog),
   );
@@ -126,17 +126,7 @@ const PlayerChartOverlay = ({
           />
         );
       case ExperimentGraphOption.sensorLog:
-        return (
-          <SensorLogPlot
-            expId={expId}
-            thermalData={thermalData}
-            buffer={buffer}
-            currFrameIndex={currFrameIndex}
-            updateFrame={updateFrame}
-            hideTime={hideTime}
-            frameLabel={frameLabel}
-          />
-        );
+        return <ReadingsTable expId={expId} buffer={buffer} frameLabel={frameLabel} />;
       default:
         return null;
     }

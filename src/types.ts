@@ -1166,8 +1166,8 @@ export enum ExperimentGraphOption {
   // bar key adds and removes this. Read it through scaleBarShown (stores/common). Not a chart, and the app
   // ignores a value it does not know.
   scaleBarOff = 16,
-  // What the virtual sensors on the frame read (Experiment.sensors). On a photo set, a Charts-panel chip:
-  // the table of their readings on the photo on screen (pages/experimentAnalyzer/sensors/sensorLogPlot.tsx).
+  // What the instruments on the frame read. On a photo set, a Charts-panel chip, "Readings": the table of
+  // every instrument's readings on the photo on screen (pages/experimentAnalyzer/instruments/readingsTable.tsx).
   // Where there is a clock it was a chart of its own, the Sensor log, until 2026-12-17; the sensors' rows
   // and strips are part of T(t) since (charts/linePlot.tsx), and a stored 17 there is read as "T(t) on"
   // (utils/chartOptions.ts). Never renumbered or reused. The app ignores a value it does not know.
