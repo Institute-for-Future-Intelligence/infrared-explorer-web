@@ -222,8 +222,9 @@ export function labelReading(
     const cm = sensorParam(sensor, 'lengthCm');
     return cm != null ? `${Number(cm.toFixed(2))} cm` : '';
   }
-  // Several probes: each carries its own reading on the picture, and the label says what they all are.
-  if (sensorProbes(sensor).length > 2) return `ΔT vs ${probeLetter(REFERENCE_PROBE)}`;
+  // A sensor of probes (two or more): each carries its own reading on the picture, and the label says what
+  // they all are.
+  if (sensorProbes(sensor).length >= 2) return `ΔT vs ${probeLetter(REFERENCE_PROBE)}`;
   const channel = labelChannel(sensor, values);
   if (!channel) return '';
   return `${channel.label} ${formatSensorValue(channel, values[channel.key], cal, isFahrenheit(unit))}`;

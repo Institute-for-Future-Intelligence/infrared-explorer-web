@@ -389,9 +389,9 @@ function drawKind(
             );
           })}
           {probes.map((q, i) => {
-            // The reference says its own temperature. The others say their difference from it — but where
-            // there is only one other, the label has it.
-            const note = i === refIndex || probes.length > 2 ? pointNotes?.[i] : undefined;
+            // The reference says its own temperature. The others say their difference from it — one other
+            // as much as several: the label says only what they are.
+            const note = pointNotes?.[i];
             const text = note ? `${probeLetter(i)} ${note}` : probeLetter(i);
             const { dx, dy } = away[i];
             const tw = textWidth(text, LETTER_FONT);
