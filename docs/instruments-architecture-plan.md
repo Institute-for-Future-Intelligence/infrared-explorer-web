@@ -141,7 +141,7 @@ interface Instrument {             // 只在内存里
 |---|---|---|---|
 | 1 存储 | 三处，字段不变 | Firestore | 不动 |
 | 2 适配 | 三处 ↔ `Instrument[]`；增删改按 `store` 分发到现有的 store action | 网站 `src/pages/experimentAnalyzer/instruments/` | 新写 |
-| 3 核心 | 登记表、形状取样、读法、换算、时间算子 | app 仓库 `src/lib/`，`npm run sync:lab-core` 同步到 `src/measure/core/` | 登记表新写；算术分层放最后一期 |
+| 3 核心 | 登记表、形状取样、读法、换算、时间算子 | app 仓库 `src/lib/`，`npm run sync:lab-core` 同步到 `src/measure/core/` | 登记表新写；算术分层放最后一期（P6，已完成） |
 | 4 上层共用 | 选中、撤销、开场快照、AI 读取、Type 菜单、拖拽和命中 | 网站 | 逐项并入 |
 | 5 各自保留 | 每种仪器的外观；各张图表（T(t) 和 Sensor log 并成一张时间图，其余各是各的图；每张都向所有仪器开放，§4.4） | 网站 | 外观不合并 |
 
@@ -356,7 +356,7 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 | P3（已完成） | 上层合一：传感器进 `frameSelection`（混合多选、Delete 键）、撤销 / 重做、开场快照、AI 读取 | 有 |
 | P4（已完成） | 图表：T(t) 和 Sensor log 并成一张时间图；每张图向所有有对应读数的仪器开放（§4.4） | 有 |
 | P5（已完成） | 跨存储的 Type：带测温区的温度计 ↔ 面类，点温度计 ↔ Rate | 有 |
-| P6 | 核心算术分层：读法函数、换算、声明式时间算子，两套取样合一 | 无 |
+| P6（已完成） | 核心算术分层：读法函数、换算、声明式时间算子；传感器的取样收到两个接口后面 | 无 |
 
 各期要点：
 
@@ -413,8 +413,20 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
   - 撤销：两处存储的改动落在撤销记录的同一步里（记录本来就按 300 ms 合并），撤销 / 重做各一步。
   - 验收：`instrumentType.test.ts` 8 项、`src/measure/instruments.test.ts` 新增 6 项；无头 Chrome 在录像、视频、照片集上实测（`instrument-shots.local/type.mjs`）：点温度计 → Rate → 撤销 → 重做 → 转回；椭圆温度计 → Heat loss → Isotherm area → 转回，位置、形状、颜色、编号都对。
 - **P6**：只在 P0 的基准全绿的前提下做。做完后新增一种读法是一个函数加一行登记。
+- **P6 已完成（2026-12-17）**（网站 `eabf098`，核心 app `a2aa830`）。只改了核心的 `virtualSensors.ts` 和 `instruments.ts`，网站侧除同步过来的这两个文件外只加了测试。
+  - 以前：`readSensor` 是一个按 16 种传感器分支的 switch，每个分支自己遍历像素；`sensorSeries` 是另一个 switch，管需要时钟的读数。
+  - 现在分四层，每层不知道下一层：
+    - **取样**。面类给出一组像素（`SpotPixels`，`spotPixels(frame, sensor)`：矩形 / 椭圆区域，或 Heat flux 圆环内的圆盘 / 矩形）；线类给出沿线按顺序的温度（`PathSamples`，`pathSamples(frame, sensor)`：线段，或环上一圈）；探针给出一个点或它的测温区的平均（`readProbe`，没动）。读法函数只拿样本，不问形状是什么：§7 "取样接口收一组像素，不收矩形" 在这里落实，将来加掩膜是加一个取样函数。
+    - **读法**。每种 `ReadingKind` 一个函数，登记在 `READINGS`：temperature、stats、distribution、isotherm、hotSpot、flow、gradient、front、edge、width、extremes、difference、emissivity（Scale 是 none，不读温度）。
+    - **换算**。物理定律，登记在 `CONVERSIONS`：conduction（q = k·|∇T|，Gradient ruler 和 Heat flux 原来各写一遍，现在是一处）、heatLoss、calorimeter（给出 m·c 这个系数）。
+    - **时间**。需要时钟的读数在自己的通道上写明由什么算出来：`SensorChannel.derive = { op: 'ddt' | 'sinceStart', of, converted? }`。`ddt` 是变化率，`of` 给几个读数时是它们合起来的速率（热点的速度由 x、y 算出，没有正负号）；`sinceStart` 是相对第一个有读数的帧的变化；`converted` 表示再乘上这种传感器的换算系数（量热计的 Q 和 P）。`sensorSeries` 按这个声明算，不再有 switch。
+  - 哪种传感器用哪个读法、哪个换算，现在写在 `SENSOR_SPECS`（`reading`、`conversion`），算术就是按这张表查的；`INSTRUMENT_SPECS` 从那里读，`instruments.ts` 里原来那份对照表只剩形状（`shapeClass`、`forms`）。`ReadingKind`、`ConversionKind` 两个类型挪到 `virtualSensors.ts`，`instruments.ts` 照旧导出。
+  - **以后加东西怎么加**：新读法 = `READINGS` 里一个函数 + `SENSOR_SPECS` 里一行；新形状 = 一个取样函数，同类的读法都能读它；需要时钟的新读数 = 通道上一行 `derive`；新定律 = `CONVERSIONS` 里一项。新种类的外观仍然要在 `sensorMarker.tsx` 里画。
+  - **没有合并的取样，以及原因**：温度计自己的区域取样（app 的 `regionSample.ts`，和原生读取逐位一致）、线类基础仪器的取样（`probeShapes.ts` 加 `utils/lineProfile.ts`）没有并进来。它们和传感器的取样在边界像素的取舍、点读数的邻域上算法不同，并成一套会让温度计或传感器的读数变化，违反这一期的前提。所以原计划的"两套取样合一"做到的是：传感器内部原来分散在各个分支里的遍历（区域、圆盘、线段、圆环）收到了两个接口后面；温度计 / thermoruler 和传感器之间仍是各自的取样。要统一得另开一期，接受读数变化并重钉基准。
+  - 没有读数变化，三重核对：`instrumentBaseline.test.ts` 不重钉直接通过；新旧两份算术在 6000 个随机传感器（各种类、各种形状和参数、有缺测像素的帧、1–7 帧）上逐位比较 `readSensor`、`sensorSeries`、`sensorProfile`、`defaultThreshold`，全部相同（一次性脚本 `instrument-shots.local/p6/diff.test.ts`）；无头 Chrome 用旧算术和新算术各拍一遍三种播放器上的全部仪器（`shots.mjs`，225 张），223 张逐字节相同，另 2 张是 thermoruler 选中态的抗锯齿差别（每通道最多差 1，和传感器无关）。
+  - 验收：`npm test` 1148 项全过（新增 7 项：一帧给出且只给出不需要时钟的读数；需要时钟的读数都由一帧能给的读数算出；同一个定律用在两种读法上、同一个读法用在两个定律下；速度没有正负号而变化率有；登记表里每种传感器的读法和换算），`tsc -b`、lint 仍是原有基线，`vite build` 通过。app 侧 `tsc --noEmit` 通过。
 
-部署：P1–P5 只动前端，只需 hosting（AI 读取那一项最后没有改提示词，也只需 hosting）。
+部署：P1–P6 只动前端，只需 hosting（AI 读取那一项最后没有改提示词，也只需 hosting；P6 的核心文件网站的 functions 不用）。
 
 ## 7. 扩展预留（现在不做）
 
