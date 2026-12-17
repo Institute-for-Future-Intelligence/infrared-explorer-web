@@ -17,6 +17,7 @@ import {
   FolderPlus,
   Gauge,
   Grid3x3,
+  Hash,
   Image,
   Info,
   Link,
@@ -105,8 +106,10 @@ export const MENU_ICONS = {
   arrowSize: <Scaling size={MENU_ICON_SIZE} />,
   annotation: <StickyNote size={MENU_ICON_SIZE} />,
   measuringArea: <Scan size={MENU_ICON_SIZE} />,
-  // What a region sensor makes of its region: its statistics, its histogram, the heat it gives off…
+  // What a sensor makes of its place: a region's statistics, its histogram, the heat it gives off…
   sensorType: <Gauge size={MENU_ICON_SIZE} />,
+  // Which of a sensor's readings its label shows.
+  reading: <Hash size={MENU_ICON_SIZE} />,
   diffReference: <Diff size={MENU_ICON_SIZE} />,
   thumbnail: <Image size={MENU_ICON_SIZE} />,
   askMoment: <MessageCircleQuestionMark size={MENU_ICON_SIZE} />,

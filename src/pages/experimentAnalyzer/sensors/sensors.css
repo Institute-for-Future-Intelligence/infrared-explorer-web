@@ -116,14 +116,6 @@
   color: #475569;
   line-height: 1.5;
 }
-.vsensor-settings-head {
-  margin: 16px 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #64748b;
-}
 .vsensor-settings-note {
   margin: 10px 0 0;
   font-size: 12.5px;
@@ -184,105 +176,15 @@
   line-height: 1.45;
   color: #64748b;
 }
-/* A differential thermometer's points: a row each — its letter, what it reads over, and what is done to it. */
-.vsensor-field-wide {
-  grid-template-columns: minmax(0, 1fr);
-  row-gap: 6px;
-}
-.vsensor-field-wide .vsensor-field-help {
-  grid-column: 1;
-  margin-top: 0;
-}
-.vsensor-probes {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-.vsensor-probe {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  margin-bottom: 6px;
-}
-.vsensor-probe-letter {
-  width: 22px;
-  font-weight: 700;
-  color: #0f172a;
-}
-.vsensor-probe-shape {
-  width: 124px;
-  margin-right: 6px;
-}
-.vsensor-probe-value {
-  min-width: 76px;
-  margin-left: 6px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: #0f172a;
-  white-space: nowrap;
-}
-/* The row's end: that it is the reference, or the key that takes the point off. */
-.vsensor-probe-end {
-  display: inline-flex;
-  align-items: center;
-  margin-left: auto;
-}
-.vsensor-probe-end .ant-btn {
-  color: #94a3b8;
-}
-.vsensor-probe-ref {
-  display: inline-flex;
-  align-items: center;
-  font-size: 13px;
-  color: #475569;
-}
-/* The colour the reference is drawn in on the picture. */
-.vsensor-probe-ref > i {
-  width: 9px;
-  height: 9px;
-  margin-right: 6px;
-  border-radius: 50%;
-}
-.vsensor-channels {
-  display: flex;
-  flex-direction: column;
-}
-.vsensor-channels .ant-checkbox-wrapper {
-  margin: 0 0 6px;
-  align-items: flex-start;
-}
-.vsensor-channels .ant-checkbox-wrapper > span:last-child {
-  flex: 1;
-  min-width: 0;
-}
-.vsensor-channel {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto;
-  column-gap: 8px;
-  align-items: baseline;
-}
-.vsensor-channel-label {
-  font-weight: 600;
-  color: #0f172a;
-}
-.vsensor-channel-name {
-  color: #475569;
-  font-size: 13px;
-}
-.vsensor-channel-value {
-  font-variant-numeric: tabular-nums;
-  color: #0f172a;
-  white-space: nowrap;
-}
-
 /* ---- The Sensor log ---- */
 .chart-container.vsensor-log {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-/* One strip per sensor: its heading, then its chart. The strips share the log's height; where there are
-   more than it can hold at a readable size they keep that size and the column scrolls. */
+/* One row per sensor: its heading, then its strips (one for each unit its drawn readings are in; none
+   while nothing of it is drawn). The rows share the chart's height by how many strips each has; where
+   there are more than it can hold at a readable size they keep that size and the column scrolls. */
 .vsensor-log-strips {
   flex: 1 1 0;
   min-height: 0;
@@ -290,22 +192,24 @@
   flex-direction: column;
   overflow-y: auto;
 }
-.vsensor-log-strip {
-  flex: 1 0 96px;
-  min-height: 96px;
+.vsensor-log-sensor {
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
 }
-.vsensor-log-strip + .vsensor-log-strip {
+.vsensor-log-sensor.is-bare {
+  flex: 0 0 auto;
+}
+.vsensor-log-sensor + .vsensor-log-sensor {
   border-top: 1px solid #eef2f6;
 }
-/* Whose chart it is: "S1 Differential thermometer  ΔT +3.2 °C". On a narrow panel the instrument's name
-   is what gives way. */
+/* Whose row it is: "S1 Differential thermometer  ΔT +3.2 °C  T(A) 24.1 °C". On a narrow panel the
+   instrument's name is what gives way. */
 .vsensor-log-head {
   flex: none;
   display: flex;
   align-items: center;
-  height: 22px;
+  height: 24px;
   padding: 2px 8px 0;
   font-size: 12px;
   line-height: 1.5;
@@ -352,41 +256,49 @@
   color: #334155;
   font-variant-numeric: tabular-nums;
 }
-/* A reading that a press draws alone: one the sensor takes that its chart does not draw (fainter), or one
-   of several it draws. Faint by opacity, so it is the same over the picture, where the words are white. */
+/* A reading of the sensor: a key that switches it on or off on the chart. Off, it is fainter (by opacity,
+   so it is the same over the picture, where the words are white); on, it carries the line it is drawn as
+   and a ground of its own. */
 .vsensor-log-pick {
-  margin-left: 9px;
-  padding: 0 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 6px;
+  padding: 0 6px;
   border: 0;
   border-radius: 4px;
   background: none;
   font: inherit;
+  overflow: hidden;
   cursor: pointer;
   pointer-events: auto;
+  opacity: 0.55;
   transition:
     opacity 0.12s,
     background 0.12s;
 }
-.vsensor-log-other {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  opacity: 0.55;
-}
-.vsensor-log-other > span {
+.vsensor-log-pick > span {
   flex: none;
+}
+.vsensor-log-pick.is-on {
+  flex: none;
+  opacity: 1;
+  background: #f1f5f9;
 }
 .vsensor-log-pick:not([aria-disabled='true']):hover,
 .vsensor-log-pick:not([aria-disabled='true']):focus-visible {
   opacity: 1;
-  background: #eef2f6;
+  background: #e2e8f0;
 }
 .vsensor-log-pick[aria-disabled='true'] {
   cursor: inherit;
+  opacity: 0.35;
+}
+.player-chart-slot .vsensor-log-pick.is-on {
+  background: rgba(255, 255, 255, 0.14);
 }
 .player-chart-slot .vsensor-log-pick:not([aria-disabled='true']):hover,
 .player-chart-slot .vsensor-log-pick:not([aria-disabled='true']):focus-visible {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.24);
 }
 .vsensor-log-head > .vsensor-log-add-small {
   flex: none;
@@ -394,17 +306,14 @@
 }
 .vsensor-log-plot {
   position: relative;
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 0 72px;
+  min-height: 72px;
   /* (A chart a fraction of a pixel taller than its strip must not make the column scroll.) */
   overflow: hidden;
 }
 .vsensor-log-plot > .recharts-responsive-container {
   position: absolute;
   inset: 0;
-}
-.vsensor-log-none {
-  margin: 28px 12px 0;
 }
 .vsensor-log-axis {
   flex: none;
@@ -515,11 +424,11 @@
 
 /* Laid over the player the log has half the frame at most: shorter strips, and no scrollbar's white
    track across the picture (the column still scrolls). */
-.player-chart-slot .vsensor-log-strip {
-  flex-basis: 70px;
-  min-height: 70px;
+.player-chart-slot .vsensor-log-plot {
+  flex-basis: 56px;
+  min-height: 56px;
 }
-.player-chart-slot .vsensor-log-strip + .vsensor-log-strip {
+.player-chart-slot .vsensor-log-sensor + .vsensor-log-sensor {
   border-top-color: rgba(255, 255, 255, 0.2);
 }
 .player-chart-slot .vsensor-log-strips {

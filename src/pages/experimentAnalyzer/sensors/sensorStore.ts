@@ -9,6 +9,7 @@
 // those lets go of it (SensorLayer).
 
 import { create } from 'zustand';
+import { message } from 'antd';
 import useCommonStore from '../../../stores/common';
 import {
   SENSOR_SPECS,
@@ -148,6 +149,33 @@ export function addSensor(
   useSensorUi.getState().select(sensor.id);
   return sensor;
 }
+
+/**
+ * Put the picture's length scale on it (the one it has is selected instead): what the readings that wait
+ * for one are sent to — a heat flux, an area in cm². Says what to do with it, or why there is none.
+ */
+export function addLengthScale(
+  expId: string,
+  view: { width: number; height: number },
+  frame?: SensorFrame | null,
+): VirtualSensor | null {
+  const bar = addSensor(expId, 'scale', view, frame);
+  if (!bar) message.info(`A picture carries up to ${MAX_SENSORS} sensors — delete one first.`);
+  else
+    message.info(
+      'Length scale added. Lay it along something whose length you know, then double-click it to enter that length.',
+      6,
+    );
+  return bar;
+}
+
+/**
+ * Whether a kind has a settings window at all: it holds what a sensor is set up WITH — a temperature to
+ * count past, an emissivity, a mass — and nothing else, so a kind that takes no such number has none
+ * (its name, its type, its shape and the reading on its label are in its menu).
+ */
+export const hasSettings = (kind: SensorKind) =>
+  SENSOR_SPECS[kind].params.length > 0 || !!SENSOR_SPECS[kind].belowLabel;
 
 /** Replace the sensor of the same id. */
 export function updateSensor(expId: string, sensor: VirtualSensor): void {

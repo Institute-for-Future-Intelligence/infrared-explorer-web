@@ -1,0 +1,404 @@
+import { ReactNode, useDeferredValue, useMemo } from 'react';
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import useCommonStore from '../../../stores/common';
+import { LineplotData } from '../../../types';
+import { Y_AXIS_WIDTH, seriesColor } from '../../../utils/constants';
+import { formatTransportTime } from '../../../utils/frameTime';
+import {
+  SENSOR_SPECS,
+  SensorChannel,
+  VirtualSensor,
+  formatSensorValue,
+  loggedChannels,
+  sensorChannels,
+  sensorDecimals,
+  shownValue,
+  withLogged,
+} from '../../../measure/core/virtualSensors';
+import { chartChrome, TOOLTIP_BG } from '../charts/chartLabels';
+import { calibrationOf, frameOf, isFahrenheit, liveReading, sensorLog, stripAxis, waitsFor } from './sensorReadings';
+import { onDark, sensorLabel, updateSensor, useSensorUi, useSensors } from './sensorStore';
+
+/** One line of a strip: one reading of one sensor. */
+interface Curve {
+  id: string;
+  sensor: VirtualSensor;
+  place: number;
+  channel: SensorChannel;
+  /** "S1 ΔT". */
+  name: string;
+  color: string;
+  dash?: string;
+  unit: string;
+  /** Which of its sensor's strips it is drawn in: a temperature and a difference do not share an axis. */
+  axis: string;
+}
+
+/** One sensor's row: its heading, and under it a strip for each unit its drawn readings are in. */
+interface Row {
+  sensor: VirtualSensor;
+  place: number;
+  strips: { axis: string; curves: Curve[] }[];
+}
+
+// A sensor's readings share its colour; those in one strip are told apart by their dash.
+const DASHES = [undefined, '6 3', '2 3', '8 3 2 3', '12 4', '2 2 6 2'];
+
+// An axis tick: to four figures, so two ticks a twentieth of a degree apart are not written alike.
+const tidy = (v: number) => String(Number(v.toPrecision(4)));
+
+const StripTooltip = ({
+  active,
+  payload,
+  label,
+  curves,
+  timeLabel,
+}: {
+  active?: boolean;
+  payload?: { dataKey?: string | number; value?: number }[];
+  label?: number;
+  curves: Curve[];
+  timeLabel: (t: number) => string;
+}) => {
+  if (!active || !payload?.length || label == null) return null;
+  return (
+    // One row: the strips are synced, so every sensor's strip shows its own at once, and each is short.
+    // (Whose reading it is, the row's heading says.)
+    <div className="vsensor-log-tip" style={{ background: TOOLTIP_BG }}>
+      <span className="vsensor-log-tip-time">{timeLabel(label)}</span>
+      {payload.map((entry) => {
+        const curve = curves.find((c) => c.id === entry.dataKey);
+        if (!curve || typeof entry.value !== 'number') return null;
+        const text = entry.value.toFixed(sensorDecimals(curve.channel.quantity, entry.value));
+        return (
+          <span key={curve.id} className="vsensor-log-tip-entry" style={{ color: curve.color }}>
+            {curve.channel.label} <b>{`${curve.channel.signed && entry.value > 0 ? '+' : ''}${text}`}</b> {curve.unit}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
+/** The time axis the strips are drawn on, when the chart they stand under has one of its own to keep to. */
+export interface StripTimeAxis {
+  /** The last instant, in the recording's seconds: the axis runs from 0 to it. */
+  max: number;
+  ticks?: number[];
+  tickFormatter?: (t: number) => string;
+  /** An instant written out, for the hover readout. */
+  label: (t: number) => string;
+}
+
+interface Props {
+  expId: string;
+  /** The sampled frames every chart shares. */
+  thermalData: LineplotData;
+  /** The frame on screen: what each reading is now, beside its symbol. */
+  buffer?: ArrayBuffer;
+  currFrameIndex: number;
+  updateFrame: (index: number) => void;
+  /** Drawn over the picture (the chart is on the player): light words on no ground. */
+  onPlayer?: boolean;
+  /**
+   * Readings that are drawn somewhere else than in their sensor's own strip — the time chart's common
+   * temperature axis takes the temperatures. They are still switched on and off here.
+   */
+  elsewhere?: (channel: SensorChannel) => boolean;
+  /** The time axis of the chart the rows stand under; without one they make their own. */
+  timeAxis?: StripTimeAxis;
+  /** Whether the last strip writes the time axis's ticks under itself. */
+  showTimeTicks?: boolean;
+  /** Room at the first heading's right end for a chart's corner buttons. */
+  cornerRoom?: boolean;
+  /** Put at the end of the first heading (the key that adds a sensor). */
+  firstHeadEnd?: ReactNode;
+  /** The id the strips' hover is synced by (recharts syncId), where another chart shares it. */
+  syncId?: string;
+}
+
+/**
+ * The sensors' rows of a time chart: for each virtual sensor on the frame, a heading — its name in its
+ * colour, the instrument it is, and EVERY reading it takes as a key with what it reads on the frame on
+ * screen — and under it its own strip, with the readings switched on as curves (readings of another unit
+ * in a second strip). A press on a key switches that reading on or off on the chart: any number of them,
+ * none included — the sensor is still read, and its heading stays to switch one on again. Which reading
+ * the sensor's LABEL shows is another matter (its menu's Reading): the two are picked apart (user,
+ * 2026-12-17; docs/instruments-architecture-plan.md §4.5). Two sensors never share an axis: "ΔT" is a
+ * different thing on a differential thermometer, a ring and an edge (user, 2026-12-15: one strip per
+ * sensor). The strips stand one over another on one time axis; the orange line is the frame on screen,
+ * and a press on a strip goes there. Null while no sensor that reads anything is on the frame.
+ */
+const SensorRows = ({
+  expId,
+  thermalData,
+  buffer,
+  currFrameIndex,
+  updateFrame,
+  onPlayer = false,
+  elsewhere,
+  timeAxis,
+  showTimeTicks = true,
+  cornerRoom = false,
+  firstHeadEnd,
+  syncId,
+}: Props) => {
+  const liveSensors = useSensors(expId);
+  // A drag changes a sensor at every move; the curves follow a beat behind so the drag itself stays smooth.
+  const sensors = useDeferredValue(liveSensors);
+  const unit = useCommonStore((s) => s.temperatureUnit);
+  const fahrenheit = isFahrenheit(unit);
+  const hoveredId = useSensorUi((s) => s.hoveredId);
+  const selectedId = useSensorUi((s) => s.selectedId);
+  const hover = useSensorUi((s) => s.hover);
+  const select = useSensorUi((s) => s.select);
+  const chrome = chartChrome(onPlayer);
+  const cal = useMemo(() => calibrationOf(sensors), [sensors]);
+
+  // The rows, and the table recharts draws their curves from: one line of it per sampled frame.
+  const built = useMemo(() => {
+    const rows: Row[] = [];
+    const table: Record<string, number | null>[] = [];
+    sensors.forEach((sensor, place) => {
+      if (!SENSOR_SPECS[sensor.kind].channels.length) return;
+      const row: Row = { sensor, place, strips: [] };
+      rows.push(row);
+      const channels = loggedChannels(sensor).filter((c) => !elsewhere?.(c));
+      if (!channels.length) return;
+      const log = sensorLog(sensor, thermalData, cal);
+      if (!table.length) log.times.forEach((t) => table.push({ t: Number(t.toFixed(2)) }));
+      channels.forEach((channel) => {
+        const id = `${sensor.id}:${channel.key}`;
+        const shownUnit = shownValue(channel.quantity, 0, cal, fahrenheit).unit;
+        const axis = stripAxis(channel, shownUnit);
+        let strip = row.strips.find((s) => s.axis === axis);
+        if (!strip) {
+          strip = { axis, curves: [] };
+          row.strips.push(strip);
+        }
+        strip.curves.push({
+          id,
+          sensor,
+          place,
+          channel,
+          name: `${sensorLabel(sensor, place)} ${channel.label}`,
+          color: seriesColor(sensor, place),
+          dash: DASHES[strip.curves.length % DASHES.length],
+          unit: shownUnit,
+          axis,
+        });
+        const series = log.series[channel.key] ?? [];
+        table.forEach((line, i) => {
+          const v = series[i];
+          line[id] = Number.isFinite(v) ? shownValue(channel.quantity, v, cal, fahrenheit).value : null;
+        });
+      });
+    });
+    return { rows, table };
+    // (`elsewhere` is a rule, not data: the chart that gives it gives the same one every time.)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sensors, thermalData, cal, fahrenheit]);
+
+  const { rows, table } = built;
+  if (rows.length === 0) return null;
+
+  const frame = frameOf(buffer);
+  const live = new Map(
+    rows.map((r) => [r.sensor.id, liveReading(r.sensor, frame, cal, thermalData, currFrameIndex)] as const),
+  );
+  const emphasis = hoveredId ?? selectedId;
+  const emphasized = emphasis != null && rows.some((r) => r.sensor.id === emphasis) ? emphasis : null;
+
+  const ownMax = table.length ? (table[table.length - 1].t as number) : 0;
+  const maxTime = timeAxis?.max ?? ownMax;
+  const long = maxTime >= 600;
+  const timeTick = timeAxis?.tickFormatter ?? ((t: number) => (long ? formatTransportTime(t) : tidy(t)));
+  const timeLabel = timeAxis?.label ?? ((t: number) => (long ? formatTransportTime(t) : `${t.toFixed(1)} s`));
+  const playhead = thermalData.timeOf
+    ? thermalData.timeOf(currFrameIndex)
+    : currFrameIndex * thermalData.secondPerFrame;
+  const seek = (s: { activeLabel?: string | number } | null) => {
+    const t = Number(s?.activeLabel);
+    if (!Number.isFinite(t)) return;
+    updateFrame(thermalData.indexAt ? thermalData.indexAt(t) : Math.floor(t / thermalData.secondPerFrame));
+  };
+  // Switch one reading of a sensor on or off on the chart. (The sensor as it is now, not the deferred copy
+  // the curves are drawn from.)
+  const toggle = (id: string, key: string, on: boolean) => {
+    const sensor = liveSensors.find((s) => s.id === id);
+    if (sensor) updateSensor(expId, withLogged(sensor, key, on));
+  };
+  const lastStrip = [...rows].reverse().find((r) => r.strips.length > 0);
+
+  return (
+    <div className="vsensor-log-strips">
+      {rows.map((row, n) => {
+        const { sensor, place } = row;
+        const dim = emphasized != null && emphasized !== sensor.id;
+        const spec = SENSOR_SPECS[sensor.kind];
+        const values = live.get(sensor.id)?.values;
+        const drawn = new Set(loggedChannels(sensor).map((c) => c.key));
+        const curveOf = (key: string) => row.strips.flatMap((s) => s.curves).find((c) => c.channel.key === key);
+        return (
+          <div
+            key={sensor.id}
+            className={`vsensor-log-sensor${row.strips.length ? '' : ' is-bare'}`}
+            style={{ flexGrow: Math.max(1, row.strips.length) }}
+          >
+            {/* Whose row this is: the sensor's name in its colour, the instrument it is, and each of its
+                readings with what it reads on the frame on screen — lit while the chart draws it. Pointing
+                at the heading points at the sensor on the picture; a click selects it. */}
+            <div
+              className={`vsensor-hit vsensor-log-head${n === 0 && cornerRoom ? ' is-first' : ''}${dim ? ' is-dim' : ''}`}
+              onPointerEnter={() => hover(sensor.id)}
+              onPointerLeave={() => hover(null)}
+              onClick={() => select(sensor.id)}
+            >
+              <span
+                className="vsensor-log-name"
+                style={{
+                  // (Over the picture a dark series colour is lightened, as it is on the sensor's own label.)
+                  color: onPlayer ? onDark(seriesColor(sensor, place)) : seriesColor(sensor, place),
+                }}
+              >
+                {sensorLabel(sensor, place)}
+              </span>
+              <span className="vsensor-log-kind">{spec.name}</span>
+              {sensorChannels(sensor).map((channel) => {
+                const on = drawn.has(channel.key);
+                const value = values?.[channel.key] ?? NaN;
+                const waits = waitsFor(sensor, channel, cal);
+                const curve = curveOf(channel.key);
+                const where = elsewhere?.(channel) ? ' with the temperatures above' : '';
+                return (
+                  <button
+                    key={channel.key}
+                    type="button"
+                    className={`vsensor-log-entry vsensor-log-pick${on ? ' is-on' : ''}`}
+                    // (Not `disabled`: a press on it still selects the sensor, as anywhere on the heading.)
+                    aria-disabled={!!waits && !on}
+                    aria-pressed={on}
+                    title={
+                      waits && !on
+                        ? waits
+                        : on
+                          ? `${channel.name} — drawn${where}; click to take it off the chart`
+                          : `${channel.name} — click to draw it${where}`
+                    }
+                    onClick={(e) => {
+                      if (waits && !on) return;
+                      e.stopPropagation();
+                      toggle(sensor.id, channel.key, !on);
+                    }}
+                  >
+                    {/* The line it is drawn as: its sensor's colour, and — where its strip holds several —
+                        its own dash. */}
+                    {on ? (
+                      <svg width={14} height={8} aria-hidden>
+                        <path
+                          d="M1 4H13"
+                          stroke={seriesColor(sensor, place)}
+                          strokeWidth={2.5}
+                          strokeDasharray={curve?.dash}
+                          fill="none"
+                        />
+                      </svg>
+                    ) : null}
+                    <span className="vsensor-log-symbol">{channel.label}</span>
+                    <span className="vsensor-log-now">
+                      {Number.isFinite(value) ? formatSensorValue(channel, value, cal, fahrenheit) : '—'}
+                    </span>
+                  </button>
+                );
+              })}
+              {n === 0 ? firstHeadEnd : null}
+            </div>
+            {row.strips.map((strip) => {
+              const last = showTimeTicks && lastStrip === row && strip === row.strips[row.strips.length - 1];
+              return (
+                <div key={strip.axis} className="vsensor-log-plot">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart
+                      data={table}
+                      syncId={syncId ?? `vsensor-${expId}`}
+                      margin={{ top: 6, right: 20, bottom: last ? 4 : 0, left: 0 }}
+                      style={{ cursor: 'pointer' }}
+                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                      onMouseDown={(s: any) => seek(s)}
+                    >
+                      <CartesianGrid {...chrome.grid} />
+                      <XAxis
+                        dataKey="t"
+                        type="number"
+                        domain={[0, maxTime]}
+                        ticks={timeAxis?.ticks}
+                        hide={!last}
+                        tickFormatter={timeTick}
+                        {...chrome.axis}
+                      />
+                      <YAxis
+                        type="number"
+                        domain={['auto', 'auto']}
+                        width={Y_AXIS_WIDTH + 4}
+                        tickFormatter={tidy}
+                        {...chrome.axis}
+                      />
+                      <Tooltip
+                        content={<StripTooltip curves={strip.curves} timeLabel={timeLabel} />}
+                        isAnimationActive={false}
+                        cursor={{ stroke: chrome.neutral ?? '#8c8c8c', strokeWidth: 1 }}
+                      />
+                      {strip.curves.map((curve) => {
+                        const strong = emphasized === curve.sensor.id;
+                        const faint = emphasized != null && !strong;
+                        return (
+                          <Line
+                            key={curve.id}
+                            type="linear"
+                            dataKey={curve.id}
+                            name={curve.name}
+                            stroke={curve.color}
+                            strokeWidth={strong ? 3 : 2}
+                            strokeOpacity={faint ? 0.3 : 1}
+                            strokeDasharray={curve.dash}
+                            // A dot at each sample of a short run — and, on any run, at a reading that stands
+                            // alone (a front that crossed its temperature in one sampled frame only), which a
+                            // line by itself would not draw at all.
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                            dot={(d: any) => {
+                              const alone =
+                                table[d.index - 1]?.[curve.id] == null && table[d.index + 1]?.[curve.id] == null;
+                              const shown = d.cy != null && d.value != null && (alone || table.length <= 60);
+                              return shown ? (
+                                <circle
+                                  key={d.key}
+                                  cx={d.cx}
+                                  cy={d.cy}
+                                  r={alone ? 2.5 : 1.75}
+                                  fill={curve.color}
+                                  fillOpacity={faint ? 0.3 : 1}
+                                />
+                              ) : (
+                                <g key={d.key} />
+                              );
+                            }}
+                            activeDot={{ r: 3.5 }}
+                            connectNulls={false}
+                            isAnimationActive={false}
+                          />
+                        );
+                      })}
+                      <ReferenceLine x={playhead} stroke="orange" strokeWidth={2} ifOverflow="hidden" />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+export default SensorRows;

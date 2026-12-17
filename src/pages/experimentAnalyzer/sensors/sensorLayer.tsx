@@ -34,7 +34,15 @@ import SensorLibrary from './sensorLibrary';
 import SensorSettings from './sensorSettings';
 import SensorMenu, { SensorMenuAt } from './sensorMenu';
 import { calibrationOf, frameOf, labelReading, liveReading, probeReadouts, ringReadouts } from './sensorReadings';
-import { removeSensor, sensorLabel, sensorsOf, updateSensor, useSensorUi, useSensors } from './sensorStore';
+import {
+  hasSettings,
+  removeSensor,
+  sensorLabel,
+  sensorsOf,
+  updateSensor,
+  useSensorUi,
+  useSensors,
+} from './sensorStore';
 import './sensors.css';
 
 interface Props {
@@ -357,7 +365,8 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
                 onHover={(over) => hover(over ? sensor.id : null)}
                 onSettings={() => {
                   select(sensor.id);
-                  openSettings(sensor.id);
+                  // (A kind with nothing to set up has no settings: its menu holds everything it has.)
+                  if (hasSettings(sensor.kind)) openSettings(sensor.id);
                 }}
                 onMenu={(e, probe) => {
                   select(sensor.id);
@@ -367,15 +376,18 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
             );
           })}
       </svg>
-      <SensorMenu expId={expId} at={menuAt} view={size} frame={frame} onDelete={askDelete} onClose={closeMenu} />
-      <SensorLibrary expId={expId} layerRef={svgRef} buffer={buffer} />
-      <SensorSettings
+      <SensorMenu
         expId={expId}
-        buffer={buffer}
+        at={menuAt}
+        view={size}
+        frame={frame}
         thermalData={thermalData}
         currFrameIndex={currFrameIndex}
-        view={size}
+        onDelete={askDelete}
+        onClose={closeMenu}
       />
+      <SensorLibrary expId={expId} layerRef={svgRef} buffer={buffer} />
+      <SensorSettings expId={expId} buffer={buffer} view={size} />
     </>
   );
 };

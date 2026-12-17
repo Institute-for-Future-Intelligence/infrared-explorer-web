@@ -14,7 +14,7 @@ import {
   SensorReading,
   VirtualSensor,
   formatSensorValue,
-  loggedChannels,
+  primaryChannel,
   probeLetter,
   readSensor,
   scaleOf,
@@ -125,6 +125,10 @@ export function valueAt(series: number[] | undefined, at: number): number {
   return a + (b - a) * (i - lo);
 }
 
+/** The axis a reading is drawn on, among its own sensor's: by what it measures and the unit it is shown in. */
+export const stripAxis = (channel: SensorChannel, unit: string) =>
+  channel.quantity === 'temp' ? 'T' : channel.quantity === 'dtemp' ? 'ΔT' : unit;
+
 // ---- The frame on screen ------------------------------------------------------------------------------
 
 export interface LiveReading {
@@ -157,14 +161,28 @@ export function liveReading(
 }
 
 /**
- * The channel a sensor's label shows: the first of those it logs — or, where that one has no reading on
- * this frame (a rate on a still photo), the first of its channels that has.
+ * The channel a sensor's label shows: the one picked for it (its menu's Reading; the core's
+ * primaryChannel) — or, where that one has no reading on this frame (a rate on a still photo), the first
+ * of its channels that has.
  */
 export function labelChannel(sensor: VirtualSensor, values: Record<string, number>): SensorChannel | null {
-  const logged = loggedChannels(sensor);
-  if (!logged.length) return null;
-  if (Number.isFinite(values[logged[0].key])) return logged[0];
-  return sensorChannels(sensor).find((c) => Number.isFinite(values[c.key])) ?? logged[0];
+  const picked = primaryChannel(sensor);
+  if (!picked) return null;
+  if (Number.isFinite(values[picked.key])) return picked;
+  return sensorChannels(sensor).find((c) => Number.isFinite(values[c.key])) ?? picked;
+}
+
+/**
+ * What a reading waits for before it has a value at all, in words — null when it waits for nothing: a
+ * length scale on the picture, and for a heat flux a conductivity too.
+ */
+export function waitsFor(sensor: VirtualSensor, channel: SensorChannel, cal: SensorCalibration): string | null {
+  if (!channel.scale) return null;
+  const needs: string[] = [];
+  if (!cal.cmPerPx) needs.push('a length scale on the picture');
+  if (channel.quantity === 'flux' && sensorParam(sensor, 'k') == null)
+    needs.push('a thermal conductivity in the sensor’s settings');
+  return needs.length ? `${channel.name}: needs ${needs.join(' and ')}` : null;
 }
 
 /**

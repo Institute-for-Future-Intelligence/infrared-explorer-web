@@ -4,13 +4,20 @@ import type { MenuProps } from 'antd';
 import { Checkbox, Modal } from 'antd';
 import { MeasuringAreaType, ProfileLine, Thermometer } from '../../../types';
 import useCommonStore, { FrameHideKind, lineHideKind } from '../../../stores/common';
-import { arcSubmenuItems, flowSubmenuItems, measuringAreaSubmenuItem } from './measuringAreaMenu';
+import { arcSubmenuItems, flowArrowsItem, flowOutlineItem, measuringAreaSubmenuItem } from './measuringAreaMenu';
 import { MENU_ICONS } from '../../../components/menuIcons';
-import { LINE_NOUN, arcOf, flowOf, isRuler, lineKind, lineLabel, pathOf } from '../../../utils/lineProfile';
+import { LINE_NOUN, arcOf, flowOf, isRuler, lineKind, pathOf } from '../../../utils/lineProfile';
 import { PATH_MAX_POINTS } from '../../../measure/core/probeShapes';
 import { framePointAt } from '../../../measure/framePointer';
 import { setArcRings, setFlowOption } from '../profileLine/addShapedLine';
-import RenameInput from '../../../components/renameInput';
+import { instrumentOf } from '../instruments/instruments';
+import {
+  deleteItem,
+  instrumentMenuItems,
+  instrumentTitle,
+  renameItem,
+  selectionMenuItems,
+} from '../instruments/instrumentMenu';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
 // the keyboard-delete shortcut both go through these so deleting always asks first. Only one confirm
@@ -136,44 +143,6 @@ const confirmClearLineKind = (expId: string, kind: FrameHideKind, noun: string) 
 // The one entry a right-click menu offers while several items are selected on the frame.
 export const deleteSelectedLabel = (count: number) => `Delete ${count} selected items`;
 
-// Ask for a new name, prefilled with the current label. `onOk` receives the trimmed value — empty means
-// "clear the name", back to the positional default ("T1", "R1", …). Enter submits; the modal is captured
-// so a keyboard submit can dismiss it just like clicking Rename.
-const promptRename = (title: string, current: string, placeholder: string, onOk: (name: string) => void) => {
-  let value = current;
-  const submit = () => onOk(value.trim());
-  const modal = Modal.confirm({
-    title,
-    icon: null,
-    // A confirm focuses its OK button by default, which would take the focus from the name box.
-    autoFocusButton: null,
-    okText: 'Rename',
-    content: (
-      <RenameInput
-        defaultValue={current}
-        maxLength={40}
-        placeholder={placeholder}
-        onChange={(e) => {
-          value = e.target.value;
-        }}
-        onPressEnter={() => {
-          submit();
-          modal.destroy();
-        }}
-      />
-    ),
-    onOk: submit,
-  });
-};
-
-// Prompt for a new line name: a thermoruler, thermoprotractor or heat flow arrow (`noun`).
-const promptRenameProfileLine = (current: string, noun: string, onOk: (name: string) => void) =>
-  promptRename(`Rename ${noun}`, current, `${noun.charAt(0).toUpperCase()}${noun.slice(1)} name`, onOk);
-
-// Prompt for a new thermometer name.
-const promptRenameThermometer = (current: string, onOk: (name: string) => void) =>
-  promptRename('Rename thermometer', current, 'Thermometer name', onOk);
-
 // Equality fn for the player's menu-target subscription: re-render only when a field the menu/onPick
 // actually use changes. The thermometer's `value` is rewritten every frame during playback; ignoring
 // it keeps that churn from re-rendering the whole player while a menu target is held.
@@ -253,8 +222,9 @@ interface MenuArgs {
 }
 
 /**
- * The player's right-click menu. With several items selected it only deletes them; with a thermometer
- * selected it's a focused menu for that one (rename, Measuring Area, delete it); over the empty image it's the background menu (an Add submenu, a Clear submenu, a Hide submenu,
+ * The player's right-click menu. With several items selected it only deletes them; with a thermometer or a
+ * line selected it is that instrument's own menu (instruments/instrumentMenu.tsx: its title, its shape, how
+ * it is drawn, Rename, Delete); over the empty image it's the background menu (an Add submenu, a Clear submenu, a Hide submenu,
  * set as thumbnail, save a screenshot). Every delete asks for confirmation first.
  */
 export const buildPlayerContextMenu = ({
@@ -304,92 +274,57 @@ export const buildPlayerContextMenu = ({
     }
     return items;
   }
-  if (multiSelect && multiSelect.count > 1) {
-    return [
-      {
-        key: 'deleteSelected',
-        label: deleteSelectedLabel(multiSelect.count),
-        icon: MENU_ICONS.delete,
-        onClick: multiSelect.onDelete,
-      },
-    ];
+  // Several items selected: what they are together, and taking them all off.
+  if (multiSelect && multiSelect.count > 1) return selectionMenuItems(multiSelect.count, multiSelect.onDelete);
+  // An instrument's own menu, laid out as every instrument's is (instruments/instrumentMenu.tsx): whose it
+  // is, its shape, how it is drawn, its name, and deleting it.
+  const thermometer = selectedThermometer && instrumentOf(expId, 'thermometers', selectedThermometer.id);
+  if (selectedThermometer && thermometer) {
+    return instrumentMenuItems({
+      title: instrumentTitle(thermometer),
+      shape: [measuringAreaSubmenuItem(selectedThermometer, onPickMeasuringArea)],
+      // An empty name clears it: back to a T-number (renameThermometer). The chart label follows.
+      own: [renameItem(expId, thermometer)],
+      remove: [deleteItem(() => confirmDeleteThermometer(expId, selectedThermometer.id))],
+    });
   }
-  if (selectedThermometer) {
-    // Prefill the rename box with the current label: the user-given name, or the positional default.
-    const index = thermometersId.indexOf(selectedThermometer.id);
-    const currentLabel = selectedThermometer.name?.trim() || `T${index + 1}`;
-    const items: NonNullable<MenuProps['items']> = [
-      {
-        key: 'rename',
-        label: 'Rename',
-        icon: MENU_ICONS.rename,
-        onClick: () =>
-          promptRenameThermometer(currentLabel, (name) =>
-            // Empty clears the name: back to a T-number (renameThermometer). The chart label follows via `name`.
-            useCommonStore.getState().renameThermometer(expId, selectedThermometer.id, name || undefined),
-          ),
-      },
-      measuringAreaSubmenuItem(selectedThermometer, onPickMeasuringArea)!,
-      {
-        key: 'delete',
-        label: 'Delete',
-        icon: MENU_ICONS.delete,
-        onClick: () => confirmDeleteThermometer(expId, selectedThermometer.id),
-      },
-    ];
-    return items;
-  }
-  // A selected T(r) line: rename it or delete it (parity with the thermometer menu).
-  if (selectedProfileLine) {
-    const index = (profileLines ?? []).findIndex((l) => l.id === selectedProfileLine.id);
-    const currentLabel = lineLabel(selectedProfileLine, index);
+  const line = selectedProfileLine && instrumentOf(expId, 'profileLines', selectedProfileLine.id);
+  if (selectedProfileLine && line) {
     const flow = flowOf(selectedProfileLine);
     const arc = arcOf(selectedProfileLine);
+    const setFlow = (patch: Parameters<typeof setFlowOption>[2]) => setFlowOption(expId, selectedProfileLine.id, patch);
     // A thermoruler's points: two when it is straight, more once it has been folded.
     const rulerPoints = isRuler(selectedProfileLine) ? (pathOf(selectedProfileLine)?.points.length ?? 2) : 0;
-    return [
-      {
-        key: 'renameLine',
-        label: 'Rename',
-        icon: MENU_ICONS.rename,
-        onClick: () =>
-          promptRenameProfileLine(currentLabel, LINE_NOUN[lineKind(selectedProfileLine)], (name) =>
-            useCommonStore.getState().renameProfileLine(expId, selectedProfileLine.id, name || undefined),
-          ),
-      },
-      // A heat flow arrow's own submenus: its region's outline, and its arrows' style, density and size.
-      ...(flow ? flowSubmenuItems(flow, (patch) => setFlowOption(expId, selectedProfileLine.id, patch)) : []),
-      // A thermoprotractor's: how many concentric arcs it reads.
-      ...(arc ? arcSubmenuItems(arc, (rings) => setArcRings(expId, selectedProfileLine.id, rings)) : []),
-      // A thermoruler's: fold it where the menu was opened, and take a joint out again — the only way
-      // its points come and go.
-      ...(rulerPoints >= 2 && rulerPoints < PATH_MAX_POINTS && onAddRulerPoint
-        ? [
-            {
-              key: 'addRulerPoint',
-              label: 'Add Point',
-              icon: MENU_ICONS.addPoint,
-              onClick: () => onAddRulerPoint(selectedProfileLine.id),
-            },
-          ]
-        : []),
-      ...(rulerPoints > 2 && onDeleteRulerPoint
-        ? [
-            {
-              key: 'deleteRulerPoint',
-              label: 'Delete Point',
-              icon: MENU_ICONS.deletePoint,
-              onClick: () => onDeleteRulerPoint(selectedProfileLine.id),
-            },
-          ]
-        : []),
-      {
-        key: 'deleteLine',
-        label: 'Delete',
-        icon: MENU_ICONS.delete,
-        onClick: () => confirmDeleteProfileLine(expId, selectedProfileLine.id),
-      },
-    ];
+    return instrumentMenuItems({
+      title: instrumentTitle(line),
+      shape: [
+        // A heat flow arrow's region's outline.
+        flow && flowOutlineItem(flow, setFlow),
+        // A thermoprotractor's: how many concentric arcs it reads.
+        ...(arc ? arcSubmenuItems(arc, (rings) => setArcRings(expId, selectedProfileLine.id, rings)) : []),
+        // A thermoruler's: fold it where the menu was opened, and take a joint out again — the only way
+        // its points come and go.
+        rulerPoints >= 2 &&
+          rulerPoints < PATH_MAX_POINTS &&
+          onAddRulerPoint && {
+            key: 'addRulerPoint',
+            label: 'Add Point',
+            icon: MENU_ICONS.addPoint,
+            onClick: () => onAddRulerPoint(selectedProfileLine.id),
+          },
+        rulerPoints > 2 &&
+          onDeleteRulerPoint && {
+            key: 'deleteRulerPoint',
+            label: 'Delete Point',
+            icon: MENU_ICONS.deletePoint,
+            onClick: () => onDeleteRulerPoint(selectedProfileLine.id),
+          },
+      ],
+      // A heat flow arrow's arrows: their style, how many, how large.
+      display: [flow && flowArrowsItem(flow, setFlow)],
+      own: [renameItem(expId, line)],
+      remove: [deleteItem(() => confirmDeleteProfileLine(expId, selectedProfileLine.id))],
+    });
   }
   // Over the empty image, two groups with a divider between them. First what is on the frame: the Add
   // submenu (a thermometer, the three line tools, an annotation), the Clear submenu (each kind, or all of

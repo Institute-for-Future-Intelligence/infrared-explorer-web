@@ -1,28 +1,45 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import type { ReactNode } from 'react';
-import { Dropdown, Radio } from 'antd';
-import type { MenuProps } from 'antd';
-import { SlidersHorizontal } from 'lucide-react';
-import { MENU_ICONS, MENU_ICON_SIZE } from '../../../components/menuIcons';
+import { Dropdown } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import { MENU_ICONS } from '../../../components/menuIcons';
+import useCommonStore from '../../../stores/common';
+import { LineplotData } from '../../../types';
 import {
   MAX_PROBES,
   REFERENCE_PROBE,
   SENSOR_SPECS,
+  SensorChannel,
   SensorFrame,
   SensorKind,
   VirtualSensor,
   addSensorProbe,
   asSensorType,
+  formatSensorValue,
+  primaryChannel,
   probeLetter,
   removeSensorProbe,
+  sensorChannels,
   sensorProbes,
   sensorTypeName,
-  sensorTypes,
+  sensorTypesOf,
   shapeSensorProbe,
   shapeSensorRing,
+  withPrimary,
 } from '../../../measure/core/virtualSensors';
-import { updateSensor, useSensorUi, useSensors } from './sensorStore';
+import { listInstruments } from '../instruments/instruments';
+import {
+  MenuItem,
+  deleteItem,
+  instrumentMenuItems,
+  instrumentTitle,
+  radioSubmenu,
+  renameItem,
+  selectionMenuItems,
+  settingsItem,
+} from '../instruments/instrumentMenu';
+import { calibrationOf, isFahrenheit, liveReading, waitsFor } from './sensorReadings';
+import { addLengthScale, hasSettings, updateSensor, useSensorUi, useSensors } from './sensorStore';
 
 /** Where a sensor's menu was asked for: on which sensor, on which of its probes (if on one), and where. */
 export interface SensorMenuAt {
@@ -37,72 +54,37 @@ interface Props {
   at: SensorMenuAt | null;
   /** The frame box on screen, in px: where a probe added from here is put, and what a circle is one in. */
   view: { w: number; h: number };
-  /** The frame on screen: a region sensor turned into one that counts past a temperature starts from it. */
+  /** The frame on screen: a sensor turned into one that counts past a temperature starts from it, and
+   *  the Reading submenu says what each reading is on it. */
   frame?: SensorFrame | null;
+  /** The sampled frames and where the frame on screen is among them: what a reading over time is read
+   *  from (absent on a set of photos, which has no clock). */
+  thermalData?: LineplotData | null;
+  currFrameIndex?: number;
+  /** Several items are selected on the frame, this sensor among them: the menu is then theirs together. */
+  selection?: { count: number; onDelete: () => void } | null;
   onDelete: (sensor: VirtualSensor) => void;
   onClose: () => void;
 }
 
-type Item = NonNullable<MenuProps['items']>[number];
-
-// One submenu of radios, as the player's own Measuring Area one (thermometers/measuringAreaMenu.tsx): the
-// options in a column, the one picked marked. The wrapper swallows the click so picking leaves the menu
-// open — the choice shows on the frame at once.
-const radioStyle = { display: 'flex', alignItems: 'center', height: 32, margin: 0 };
-const radioSubmenu = <T extends string>(spec: {
-  key: string;
-  label: string;
-  icon: ReactNode;
-  value: T;
-  options: { value: T; label: string }[];
-  onPick: (value: T) => void;
-}): Item => ({
-  key: spec.key,
-  label: spec.label,
-  icon: spec.icon,
-  children: [
-    {
-      key: `${spec.key}-radios`,
-      style: {
-        backgroundColor: 'transparent',
-        cursor: 'default',
-        height: 'auto',
-        lineHeight: 'normal',
-        margin: 0,
-        padding: '4px 8px',
-      },
-      label: (
-        <div style={{ display: 'flex', justifyContent: 'center' }} onClick={(e) => e.stopPropagation()}>
-          <Radio.Group
-            style={{ display: 'flex', flexDirection: 'column' }}
-            value={spec.value}
-            onChange={(e) => spec.onPick(e.target.value)}
-          >
-            {spec.options.map((o) => (
-              <Radio key={o.value} style={radioStyle} value={o.value}>
-                {o.label}
-              </Radio>
-            ))}
-          </Radio.Group>
-        </div>
-      ),
-    },
-  ],
-});
+// What a type reads, by symbol, as its row in the Type submenu says it; the same symbol twice (an area as
+// a share and as cm²) once.
+const symbolsOf = (kind: SensorKind) => [...new Set(SENSOR_SPECS[kind].channels.map((c) => c.label))].join(' · ');
 
 /**
  * A sensor's right-click menu — everything that is done to a sensor is here (user, 2026-12-15: no keys
- * beside its label). On a probe of a differential thermometer: that probe's measuring area, and taking it
- * off. On any part of one: one more probe. On a region sensor: its type — what it reads of its region
- * (the core's asSensorType) — and its outline. On a heat flux sensor,
- * whether it reads a disc or a rectangle, and which of its arrows are drawn — the large one across the
- * whole of it, the small ones of the flow inside (all here only, not in its settings: user, 2026-12-16).
- * On every sensor: its settings,
- * and deleting it. It opens where the pointer was, in place of the player's own menu.
+ * beside its label), laid out as every instrument's menu is (instruments/instrumentMenu.tsx): whose it is;
+ * its type — what it reads of its place — and the reading its label shows; its shape (a region's or a
+ * ring's outline, a probe's measuring area, a point more or less: the place of the right-click says which
+ * probe); which of a heat flux sensor's arrows are drawn (here only, not in its settings: user,
+ * 2026-12-16); its name and its settings; and deleting it. It opens where the pointer was, in place of
+ * the player's own menu.
  */
-const SensorMenu = ({ expId, at, view, frame, onDelete, onClose }: Props) => {
+const SensorMenu = ({ expId, at, view, frame, thermalData, currFrameIndex, selection, onDelete, onClose }: Props) => {
   const sensors = useSensors(expId);
-  const sensor = at ? sensors.find((s) => s.id === at.id) : undefined;
+  const unit = useCommonStore((s) => s.temperatureUnit);
+  const place = at ? sensors.findIndex((s) => s.id === at.id) : -1;
+  const sensor = place >= 0 ? sensors[place] : undefined;
 
   // The menu is of the frame as it stood: the page scrolled, or the sensor gone, it goes too.
   useEffect(() => {
@@ -121,12 +103,85 @@ const SensorMenu = ({ expId, at, view, frame, onDelete, onClose }: Props) => {
 
   if (!at || !sensor) return null;
   const spec = SENSOR_SPECS[sensor.kind];
+  const instrument = listInstruments({ sensors })[place];
   const probes = sensorProbes(sensor);
   const probe = at.probe != null && probes[at.probe] ? at.probe : null;
-  const items: Item[] = [];
+  const w = view.w || 300;
+  const h = view.h || 400;
 
+  // (1) What it reads.
+  const types = sensorTypesOf(sensor);
+  const noClock = !thermalData || thermalData.arrayBuffer.length < 3;
+  const typeItem: MenuItem | null =
+    types.length > 1
+      ? radioSubmenu<SensorKind>({
+          key: 'type',
+          label: 'Type',
+          icon: MENU_ICONS.sensorType,
+          value: sensor.kind,
+          options: types.map((kind) => ({
+            value: kind,
+            label: sensorTypeName(kind),
+            note: symbolsOf(kind),
+            title:
+              noClock && SENSOR_SPECS[kind].channels[0]?.time
+                ? `${SENSOR_SPECS[kind].name}: ${SENSOR_SPECS[kind].channels[0].label} needs a recording`
+                : SENSOR_SPECS[kind].what,
+          })),
+          onPick: (kind) => updateSensor(expId, asSensorType(sensor, kind, frame)),
+        })
+      : null;
+  // The reading its label shows: one of all it takes, each with what it is on the frame on screen — so
+  // this is also where every reading of a sensor is seen at once. A sensor of probes has none to pick:
+  // each of its probes writes its own. Nor has a sensor of one reading.
+  const channels = sensorChannels(sensor);
+  let readingItem: MenuItem | null = null;
+  if (!probes.length && channels.length > 1) {
+    const cal = calibrationOf(sensors);
+    const values = liveReading(sensor, frame ?? null, cal, thermalData, currFrameIndex).values;
+    const waits = (channel: SensorChannel) =>
+      waitsFor(sensor, channel, cal) ?? (channel.time && noClock ? `${channel.name}: needs a recording` : null);
+    const wantsScale = !cal.cmPerPx && channels.some((c) => c.scale);
+    readingItem = radioSubmenu<string>({
+      key: 'reading',
+      label: 'Reading',
+      icon: MENU_ICONS.reading,
+      value: primaryChannel(sensor)?.key,
+      options: channels.map((channel) => {
+        const why = waits(channel);
+        return {
+          value: channel.key,
+          label: (
+            <>
+              <b>{channel.label}</b> {channel.name}
+            </>
+          ),
+          note: why ? '—' : formatSensorValue(channel, values[channel.key], cal, isFahrenheit(unit)),
+          disabled: !!why,
+          title: why ?? 'Show this reading on the label',
+        };
+      }),
+      onPick: (key) => updateSensor(expId, withPrimary(sensor, key)),
+      // The readings that wait for a length scale: the way to one is here, not back through the library.
+      foot: wantsScale ? (
+        <button
+          type="button"
+          className="instrument-menu-foot"
+          onClick={() => {
+            addLengthScale(expId, { width: w, height: h }, frame);
+            onClose();
+          }}
+        >
+          <PlusOutlined /> Add a length scale
+        </button>
+      ) : null,
+    });
+  }
+
+  // (2) Its shape.
+  const shape: (MenuItem | null | false)[] = [];
   if (probe != null) {
-    items.push(
+    shape.push(
       radioSubmenu<'point' | 'rect' | 'ellipse'>({
         key: 'probeArea',
         label: `Measuring Area (${probeLetter(probe)})`,
@@ -137,19 +192,11 @@ const SensorMenu = ({ expId, at, view, frame, onDelete, onClose }: Props) => {
           { value: 'rect', label: 'Rectangle' },
           { value: 'ellipse', label: 'Ellipse' },
         ],
-        onPick: (shape) => updateSensor(expId, shapeSensorProbe(sensor, probe, shape)),
+        onPick: (area) => updateSensor(expId, shapeSensorProbe(sensor, probe, area)),
       }),
     );
   } else if (spec.geometry === 'box') {
-    items.push(
-      radioSubmenu<SensorKind>({
-        key: 'type',
-        label: 'Type',
-        icon: MENU_ICONS.sensorType,
-        value: sensor.kind,
-        options: sensorTypes(sensor.kind).map((kind) => ({ value: kind, label: sensorTypeName(kind) })),
-        onPick: (kind) => updateSensor(expId, asSensorType(sensor, kind, frame)),
-      }),
+    shape.push(
       radioSubmenu<'rect' | 'ellipse'>({
         key: 'region',
         label: 'Measuring Area',
@@ -159,61 +206,38 @@ const SensorMenu = ({ expId, at, view, frame, onDelete, onClose }: Props) => {
           { value: 'rect', label: 'Rectangle' },
           { value: 'ellipse', label: 'Ellipse' },
         ],
-        onPick: (shape) => updateSensor(expId, { ...sensor, ellipse: shape === 'ellipse' }),
+        onPick: (outline) => updateSensor(expId, { ...sensor, ellipse: outline === 'ellipse' }),
       }),
     );
-  } else if (spec.rectangle) {
-    items.push(
-      radioSubmenu<'circle' | 'rect'>({
+  } else if (spec.rectangle || spec.oval) {
+    // A ring's outline: a heat flux sensor reads a disc or a rectangle, a ring sensor round a circle or
+    // an ellipse.
+    const other = spec.rectangle ? ('rect' as const) : ('ellipse' as const);
+    shape.push(
+      radioSubmenu<'circle' | 'rect' | 'ellipse'>({
         key: 'ringShape',
         label: 'Measuring Area',
         icon: MENU_ICONS.measuringArea,
-        value: sensor.rect ? 'rect' : 'circle',
+        value: sensor[other] ? other : 'circle',
         options: [
           { value: 'circle', label: 'Circle' },
-          { value: 'rect', label: 'Rectangle' },
+          { value: other, label: other === 'rect' ? 'Rectangle' : 'Ellipse' },
         ],
-        onPick: (shape) => updateSensor(expId, shapeSensorRing(sensor, shape, view.w || 300, view.h || 400)),
-      }),
-    );
-  }
-  if (spec.flowField) {
-    // Its two kinds of arrow: both, or one of them — never neither (a compass with no arrow says nothing
-    // on the picture), which is why these are three to pick from and not two boxes to tick. (Drawn is
-    // what a sensor is without a word about it: only "not" is kept.)
-    items.push(
-      radioSubmenu<'both' | 'needle' | 'field'>({
-        key: 'arrows',
-        label: 'Arrows',
-        icon: MENU_ICONS.heatFlow,
-        value: sensor.field === false ? 'needle' : sensor.needle === false ? 'field' : 'both',
-        options: [
-          { value: 'both', label: 'Large and Small' },
-          { value: 'needle', label: 'Large Only' },
-          { value: 'field', label: 'Small Only' },
-        ],
-        onPick: (shown) => {
-          const next = { ...sensor };
-          delete next.needle;
-          delete next.field;
-          if (shown === 'needle') next.field = false;
-          if (shown === 'field') next.needle = false;
-          updateSensor(expId, next);
-        },
+        onPick: (outline) => updateSensor(expId, shapeSensorRing(sensor, outline, w, h)),
       }),
     );
   }
   if (spec.probes) {
-    items.push({
+    shape.push({
       key: 'addPoint',
       label: 'Add Point',
       icon: MENU_ICONS.addPoint,
       disabled: probes.length >= MAX_PROBES,
-      onClick: () => updateSensor(expId, addSensorProbe(sensor, view.w || 300, view.h || 400)),
+      onClick: () => updateSensor(expId, addSensorProbe(sensor, w, h)),
     });
     // (The reference stays, and so do two points at least.)
     if (probe != null && probe !== REFERENCE_PROBE && probes.length > 2) {
-      items.push({
+      shape.push({
         key: 'deletePoint',
         label: `Delete Point ${probeLetter(probe)}`,
         icon: MENU_ICONS.deletePoint,
@@ -221,20 +245,49 @@ const SensorMenu = ({ expId, at, view, frame, onDelete, onClose }: Props) => {
       });
     }
   }
-  if (items.length) items.push({ type: 'divider' });
-  items.push({
-    key: 'settings',
-    label: 'Settings',
-    icon: <SlidersHorizontal size={MENU_ICON_SIZE} />,
-    onClick: () => useSensorUi.getState().openSettings(sensor.id),
-  });
-  items.push({
-    key: 'delete',
-    label: 'Delete',
-    icon: MENU_ICONS.delete,
-    danger: true,
-    onClick: () => onDelete(sensor),
-  });
+
+  // (3) How it is drawn. A heat flux sensor's two kinds of arrow: both, or one of them — never neither (a
+  // compass with no arrow says nothing on the picture), which is why these are three to pick from and not
+  // two boxes to tick. (Drawn is what a sensor is without a word about it: only "not" is kept.)
+  const display: MenuItem[] = spec.flowField
+    ? [
+        radioSubmenu<'both' | 'needle' | 'field'>({
+          key: 'arrows',
+          label: 'Arrows',
+          icon: MENU_ICONS.heatFlow,
+          value: sensor.field === false ? 'needle' : sensor.needle === false ? 'field' : 'both',
+          options: [
+            { value: 'both', label: 'Large and Small' },
+            { value: 'needle', label: 'Large Only' },
+            { value: 'field', label: 'Small Only' },
+          ],
+          onPick: (shown) => {
+            const next = { ...sensor };
+            delete next.needle;
+            delete next.field;
+            if (shown === 'needle') next.field = false;
+            if (shown === 'field') next.needle = false;
+            updateSensor(expId, next);
+          },
+        }),
+      ]
+    : [];
+
+  const items =
+    selection && selection.count > 1
+      ? selectionMenuItems(selection.count, selection.onDelete)
+      : instrumentMenuItems({
+          title: instrumentTitle(instrument),
+          read: [typeItem, readingItem],
+          shape,
+          display,
+          // (A length scale is "the length scale": it has no label to rename.)
+          own: [
+            sensor.kind !== 'scale' && renameItem(expId, instrument),
+            hasSettings(sensor.kind) && settingsItem(() => useSensorUi.getState().openSettings(sensor.id)),
+          ],
+          remove: [deleteItem(() => onDelete(sensor))],
+        });
 
   // The anchor is put on the page itself: the layer sits in a box that may be turned, where a fixed
   // position is not the window's.
@@ -245,7 +298,7 @@ const SensorMenu = ({ expId, at, view, frame, onDelete, onClose }: Props) => {
       open
       menu={{ items, onClick: onClose }}
       trigger={['click']}
-      rootClassName="player-context-menu vsensor-menu"
+      rootClassName="player-context-menu vsensor-menu instrument-menu"
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

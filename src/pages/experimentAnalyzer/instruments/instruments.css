@@ -1,0 +1,80 @@
+/* An instrument's own right-click menu (instrumentMenu.tsx): the parts every one of the twenty shares. */
+
+/* The title — whose menu this is — is a row that is not for pressing: antd's disabled row, with the grey
+   and the "not allowed" pointer taken off again. */
+.ant-dropdown-menu .ant-dropdown-menu-item.instrument-menu-title,
+.ant-dropdown-menu .ant-dropdown-menu-item.instrument-menu-title:hover {
+  cursor: default;
+  background: transparent;
+  color: rgba(0, 0, 0, 0.55);
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.instrument-menu-title-row {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.instrument-menu-title-row > i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border-radius: 50%;
+}
+.instrument-menu-title-row > b {
+  margin-right: 5px;
+  color: rgba(0, 0, 0, 0.88);
+  font-weight: 600;
+}
+
+/* A submenu of radios. With notes (a type's readings, a reading's value) each row is its label at the
+   left and its note at the right, the notes in a column. */
+.instrument-menu-radios {
+  display: flex;
+  flex-direction: column;
+}
+.instrument-menu-radios.is-noted .ant-radio-wrapper > span:last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.instrument-menu-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+.instrument-menu-option > span:first-child {
+  margin-right: 22px;
+}
+.instrument-menu-note {
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.instrument-menu-radios .ant-radio-wrapper-disabled .instrument-menu-note {
+  color: rgba(0, 0, 0, 0.25);
+}
+
+/* Under the radios: the way to what a greyed row waits for (a length scale). */
+.instrument-menu-foot {
+  margin: 4px 0 2px;
+  padding: 5px 8px;
+  border: 1px dashed rgba(0, 0, 0, 0.25);
+  border-radius: 6px;
+  background: transparent;
+  color: #137c7c;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+.instrument-menu-foot:hover {
+  border-color: #137c7c;
+  background: rgba(19, 124, 124, 0.06);
+}
+.instrument-menu-foot .anticon {
+  margin-right: 5px;
+}

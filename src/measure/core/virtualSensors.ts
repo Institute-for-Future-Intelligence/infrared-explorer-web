@@ -150,8 +150,17 @@ export interface VirtualSensor {
   /** emissivity: the reference patch's emissivity, and the one the camera was set to. */
   refEmissivity?: number;
   cameraEmissivity?: number;
-  /** The channels logged on the chart, by key; absent = the first one alone. */
+  /**
+   * The channels drawn on the chart, by key; absent = the first one alone (a sensor of probes: every
+   * probe's difference). An empty list is none of them: the sensor is still read, and its row is still
+   * there to switch one on again.
+   */
   log?: string[];
+  /**
+   * The channel its label shows, by key; absent = the first of `log`, else the kind's first — the one it
+   * is named for. Nothing to do with what the chart draws (withLogged).
+   */
+  primary?: string;
 }
 
 export interface SensorChannel {
@@ -167,6 +176,13 @@ export interface SensorChannel {
   time?: boolean;
   /** Needs a scale bar (and, for a heat flux, a conductivity) before it has a reading at all. */
   scale?: boolean;
+  /**
+   * What it is, where two kinds read the same thing under keys of their own: channels of the same
+   * `meaning` are one reading, carried over when a sensor is turned from one kind into the other
+   * (asSensorType). A key by itself says nothing across kinds — P is what a surface gives off, or what a
+   * mass takes in.
+   */
+  meaning?: string;
 }
 
 export type SensorGroup =
@@ -239,9 +255,10 @@ export const CONDUCTIVITIES: SensorPreset[] = [
 /**
  * The kinds that are one instrument read in different ways: put on the picture, dragged and sized alike,
  * so one of them is turned into another where it stands (asSensorType). `region`: the kinds that read a
- * box.
+ * box. `line`: the ones that read the temperatures along a segment from A to B. `pair`: the ones that
+ * read two points, A the reference.
  */
-export type SensorTypeGroup = 'region';
+export type SensorTypeGroup = 'region' | 'line' | 'pair';
 
 export interface SensorSpec {
   kind: SensorKind;
@@ -323,6 +340,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     kind: 'delta',
     name: 'Differential thermometer',
     typeName: 'Differential Thermometer',
+    typeGroup: 'pair',
     geometry: 'pair',
     group: 'difference',
     what: 'How much warmer one place is than another, B − A. More can be added, each a point or an area, and each read against A, the reference.',
@@ -371,6 +389,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     kind: 'gradient',
     name: 'Gradient ruler',
     typeName: 'Gradient Ruler',
+    typeGroup: 'line',
     geometry: 'line',
     group: 'gradient',
     what: 'The slope of the temperature along a line, dT/dx, from A to B.',
@@ -430,6 +449,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     kind: 'front',
     name: 'Front sensor',
     typeName: 'Front',
+    typeGroup: 'line',
     geometry: 'line',
     group: 'line',
     what: 'Where along a line the temperature crosses a set value, measured from A.',
@@ -456,6 +476,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     kind: 'width',
     name: 'Width sensor',
     typeName: 'Width',
+    typeGroup: 'line',
     geometry: 'line',
     group: 'line',
     what: 'The width of a warm or cold spot across a line, at half its height.',
@@ -487,6 +508,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     kind: 'edge',
     name: 'Edge sensor',
     typeName: 'Edge',
+    typeGroup: 'line',
     geometry: 'line',
     group: 'line',
     what: 'Where along a line the temperature changes most sharply, and by how much.',
@@ -589,6 +611,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
         label: 'T̄',
         name: 'Mean temperature of the region',
         quantity: 'temp',
+        meaning: 'regionMean',
       },
     ],
     params: [
@@ -624,7 +647,13 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     what: 'A region’s mean temperature, how uneven it is (σ), and its hottest and coldest points.',
     use: 'How uniform a surface is, and how that changes: a plate warming up, a wall, a patch of skin.',
     channels: [
-      { key: 'mean', label: 'T̄', name: 'Mean temperature', quantity: 'temp' },
+      {
+        key: 'mean',
+        label: 'T̄',
+        name: 'Mean temperature',
+        quantity: 'temp',
+        meaning: 'regionMean',
+      },
       {
         key: 'sd',
         label: 'σ',
@@ -666,8 +695,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
         key: 'area',
         label: 'A',
         name: 'Area past the temperature',
+        // (Not `scale`: without a scale bar it reads in pixels² — it has a reading all the same.)
         quantity: 'area',
-        scale: true,
       },
     ],
     params: [P.threshold('Temperature')],
@@ -745,6 +774,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
         label: 'T̄',
         name: 'Mean temperature of the region',
         quantity: 'temp',
+        meaning: 'regionMean',
       },
     ],
     params: [
@@ -798,6 +828,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     kind: 'emissivity',
     name: 'Emissivity sensor',
     typeName: 'Emissivity',
+    typeGroup: 'pair',
     geometry: 'pair',
     group: 'radiation',
     what: 'The emissivity of a surface (B), from a patch of known emissivity beside it (A) at the same temperature.',
@@ -973,20 +1004,78 @@ export function sensorChannels(
 }
 
 /**
- * The channels a sensor logs on the chart: the ones picked (VirtualSensor.log), else its first — or, for
- * a sensor of probes, every probe's difference (the reference's own temperature is in the table, not on
- * the chart, unless it is picked).
+ * The channels a sensor draws on the chart when nothing says which: its first — or, for a sensor of
+ * probes, every probe's difference (the reference's own temperature is in the table, not on the chart,
+ * unless it is picked).
+ */
+function defaultLogged(sensor: VirtualSensor): SensorChannel[] {
+  const all = sensorChannels(sensor);
+  if (!all.length) return [];
+  return SENSOR_SPECS[sensor.kind].probes
+    ? all.filter(c => c.quantity === 'dtemp')
+    : [all[0]];
+}
+
+/**
+ * The channels a sensor draws on the chart: the ones picked (VirtualSensor.log) — none, where the list is
+ * there and empty — else its default (the first; for a sensor of probes, every probe's difference). A
+ * list that names nothing the sensor reads is no list.
  */
 export function loggedChannels(sensor: VirtualSensor): SensorChannel[] {
   const all = sensorChannels(sensor);
   if (!all.length) return [];
-  const picked = Array.isArray(sensor.log)
-    ? all.filter(c => sensor.log!.includes(c.key))
-    : [];
-  if (picked.length) return picked;
-  return SENSOR_SPECS[sensor.kind].probes
-    ? all.filter(c => c.quantity === 'dtemp')
-    : [all[0]];
+  if (Array.isArray(sensor.log)) {
+    const picked = all.filter(c => sensor.log!.includes(c.key));
+    if (picked.length || sensor.log.length === 0) return picked;
+  }
+  return defaultLogged(sensor);
+}
+
+/**
+ * The channel a sensor's label shows: the one picked for it (VirtualSensor.primary); else — a sensor
+ * from before the label had a pick of its own — the first of those it logs; else the kind's first, the
+ * one it is named for. Null for a kind that reads nothing (a length scale).
+ */
+export function primaryChannel(sensor: VirtualSensor): SensorChannel | null {
+  const all = sensorChannels(sensor);
+  if (!all.length) return null;
+  const picked = all.find(c => c.key === sensor.primary);
+  if (picked) return picked;
+  return loggedChannels(sensor)[0] ?? all[0];
+}
+
+/** The sensor with this channel as the one its label shows. What the chart draws stays as it is. */
+export function withPrimary<T extends VirtualSensor>(
+  sensor: T,
+  key: string,
+): T {
+  if (!sensorChannels(sensor).some(c => c.key === key)) return sensor;
+  return { ...sensor, primary: key };
+}
+
+/**
+ * The sensor with one channel switched on or off on the chart. Its label stays on the reading it shows:
+ * the two are picked apart, so where the label had no pick of its own — it followed this list — the one
+ * it shows now is written down first.
+ */
+export function withLogged<T extends VirtualSensor>(
+  sensor: T,
+  key: string,
+  on: boolean,
+): T {
+  const all = sensorChannels(sensor);
+  if (!all.some(c => c.key === key)) return sensor;
+  const now = loggedChannels(sensor).map(c => c.key);
+  const log = all
+    .map(c => c.key)
+    .filter(k => (k === key ? on : now.includes(k)));
+  const out: T = { ...sensor, log };
+  // (A sensor of probes has no one reading on its label: each probe writes its own.)
+  const shown = SENSOR_SPECS[sensor.kind].probes
+    ? null
+    : primaryChannel(sensor);
+  if (shown && out.primary == null) out.primary = shown.key;
+  return out;
 }
 
 // ---- Documents ----------------------------------------------------------------------------------------
@@ -1065,13 +1154,16 @@ export function cleanSensor(raw: unknown): VirtualSensor | null {
     const v = s[key];
     if (num(v)) out[key] = v;
   }
+  const keys = sensorChannels(out).map(c => c.key);
   if (Array.isArray(s.log)) {
-    const keys = sensorChannels(out).map(c => c.key);
     const log = s.log.filter(
       (k): k is string => typeof k === 'string' && keys.includes(k),
     );
-    if (log.length) out.log = log;
+    // (An empty list is kept: none of its readings on the chart. One that names nothing it reads is not.)
+    if (log.length || s.log.length === 0) out.log = log;
   }
+  if (typeof s.primary === 'string' && keys.includes(s.primary))
+    out.primary = s.primary;
   return out;
 }
 
@@ -1140,6 +1232,17 @@ export function sensorTypes(kind: SensorKind): SensorKind[] {
     : [];
 }
 
+/**
+ * The kinds THIS sensor can be: its kind's types — none for a sensor of probes that carries more than its
+ * two, which is no pair any longer.
+ */
+export function sensorTypesOf(
+  sensor: Pick<VirtualSensor, 'kind' | 'more'>,
+): SensorKind[] {
+  if (SENSOR_SPECS[sensor.kind].probes && sensor.more?.length) return [];
+  return sensorTypes(sensor.kind);
+}
+
 /** A region sensor: one that reads a box, or the ellipse that fills it. */
 export const isRegionKind = (kind: SensorKind) =>
   SENSOR_SPECS[kind].typeGroup === 'region';
@@ -1153,8 +1256,10 @@ export const sensorTypeName = (kind: SensorKind) => SENSOR_SPECS[kind].typeName;
 /**
  * A sensor read as another type of its group: the same place and shape under the same name and in the
  * same color, and everything it was set up with kept (a mass typed in for a calorimeter is there when it
- * is one again). The readings it logs are the new type's first: a key means something else from one type
- * to the next (P is what a surface gives off, or what a mass takes in). A type that counts past a
+ * is one again). Its label goes to the new type's first reading. On the chart, a reading that the new
+ * type takes too (SensorChannel.meaning: a region's mean temperature) stays; one it does not is replaced
+ * by the new type's first — a key means something else from one type to the next (P is what a surface
+ * gives off, or what a mass takes in), so no reading is carried by its key. A type that counts past a
  * temperature and has none yet takes the middle of what is under it in `frame`, as a new one does. The
  * sensor itself where `kind` is not one of its types, or it is that type already.
  */
@@ -1163,10 +1268,27 @@ export function asSensorType<T extends VirtualSensor>(
   kind: SensorKind,
   frame?: SensorFrame | null,
 ): T {
-  if (sensor.kind === kind || !sensorTypes(sensor.kind).includes(kind))
+  if (sensor.kind === kind || !sensorTypesOf(sensor).includes(kind))
     return sensor;
   const next: T = { ...sensor, kind };
+  delete next.primary;
   delete next.log;
+  // (Measuring areas are a sensor of probes' own: a type without probes reads the two points.)
+  if (!SENSOR_SPECS[kind].probes) {
+    delete next.areaA;
+    delete next.areaB;
+  }
+  if (Array.isArray(sensor.log)) {
+    const to = SENSOR_SPECS[kind].channels;
+    const was = loggedChannels(sensor);
+    const kept = was
+      .map(c => (c.meaning ? to.find(t => t.meaning === c.meaning) : undefined))
+      .filter((c): c is SensorChannel => !!c);
+    // What could not be carried is the new type's first reading; nothing drawn stays nothing drawn.
+    const keys = new Set(kept.map(c => c.key));
+    if (kept.length < was.length && to.length) keys.add(to[0].key);
+    next.log = to.filter(c => keys.has(c.key)).map(c => c.key);
+  }
   if (
     frame &&
     next.threshold == null &&
@@ -1459,35 +1581,45 @@ export function resizeSensorRing<
 }
 
 /**
- * A ring that may be a rectangle (SensorSpec.rectangle) made one, or a circle again, in a view `w` × `h`
- * px: the rectangle is the square about the circle, the circle the largest the rectangle holds. The
- * centre stays. The sensor itself for any other kind, or where it already is that shape.
+ * A ring given another outline, in a view `w` × `h` px, its centre staying. One that may be a rectangle
+ * (SensorSpec.rectangle) made one, or a circle again: the rectangle is the square about the circle, the
+ * circle the largest the rectangle holds. One that may be an ellipse (SensorSpec.oval) made one, or a
+ * circle again: the ellipse is the circle flattened to RING_OVAL of its height — so that it is seen to be
+ * one, and sized each way from there — the circle the largest the ellipse holds. The sensor itself for
+ * any other kind, an outline its kind does not take, or where it already is that shape.
  */
 export function shapeSensorRing<T extends VirtualSensor>(
   sensor: T,
-  shape: 'circle' | 'rect',
+  shape: 'circle' | 'rect' | 'ellipse',
   w: number,
   h: number,
 ): T {
-  if (!SENSOR_SPECS[sensor.kind].rectangle || w <= 0 || h <= 0) return sensor;
-  if ((shape === 'rect') === !!sensor.rect) return sensor;
+  const spec = SENSOR_SPECS[sensor.kind];
+  if (w <= 0 || h <= 0) return sensor;
+  const flag = spec.rectangle ? 'rect' : spec.oval ? 'ellipse' : null;
+  if (!flag || (shape !== 'circle' && shape !== flag)) return sensor;
+  if ((shape === flag) === !!sensor[flag]) return sensor;
   const now = ringRadii(sensor, w, h);
   const r = Math.min(now.rx, now.ry);
   // The second point on the side of the centre the picture has the room on.
   const side = (from: number, by: number) =>
     clamp01(from + by <= 1 ? from + by : from - by);
   const out: T = { ...sensor };
-  if (shape === 'rect') {
-    out.rect = true;
-    out.x2 = side(sensor.x1, now.rx / w);
-    out.y2 = side(sensor.y1, now.ry / h);
-  } else {
-    delete out.rect;
+  if (shape === 'circle') {
+    delete out[flag];
     out.x2 = side(sensor.x1, r / w);
     out.y2 = sensor.y1;
+  } else {
+    out[flag] = true;
+    const flat = flag === 'ellipse' ? RING_OVAL : 1;
+    out.x2 = side(sensor.x1, now.rx / w);
+    out.y2 = side(sensor.y1, (now.ry * flat) / h);
   }
   return out;
 }
+
+/** How tall a ring made an ellipse from a circle is, as a part of how wide: plainly not a circle. */
+const RING_OVAL = 0.6;
 
 // ---- Probes -------------------------------------------------------------------------------------------
 

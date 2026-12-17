@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
 import { Radio } from 'antd';
 import { MeasuringAreaType, Thermometer } from '../../../types';
 import { MENU_ICONS } from '../../../components/menuIcons';
+import { radioSubmenu as radioSubmenuItem } from '../instruments/instrumentMenu';
 import {
   ARC_RINGS,
   ArcShape,
@@ -77,65 +77,18 @@ export const measuringAreaSubmenuItem = (
   };
 };
 
-// One submenu of radios, laid out as the Measuring Area one above: `options` in a column, `value` the one
-// picked, `onPick` with the one chosen. The wrapper swallows the click so picking leaves the menu open —
-// the choice shows on the frame at once, and the next one is a click away.
-const radioSubmenuItem = <T extends string | number>(spec: {
-  key: string;
-  label: string;
-  icon: ReactNode;
-  value: T;
-  options: { value: T; label: string }[];
-  onPick: (value: T) => void;
-}): NonNullable<MenuProps['items']>[number] => ({
-  key: spec.key,
-  label: spec.label,
-  icon: spec.icon,
-  children: [
-    {
-      key: `${spec.key}-radios`,
-      style: {
-        backgroundColor: 'transparent',
-        cursor: 'default',
-        height: 'auto',
-        lineHeight: 'normal',
-        margin: 0,
-        padding: '4px 8px',
-      },
-      label: (
-        <div style={{ display: 'flex', justifyContent: 'center' }} onClick={(e) => e.stopPropagation()}>
-          <Radio.Group
-            style={{ display: 'flex', flexDirection: 'column' }}
-            value={spec.value}
-            onChange={(e) => spec.onPick(e.target.value)}
-          >
-            {spec.options.map((o) => (
-              <Radio key={String(o.value)} style={radioStyle} value={o.value}>
-                {o.label}
-              </Radio>
-            ))}
-          </Radio.Group>
-        </div>
-      ),
-    },
-  ],
-});
-
 const STYLE_LABEL: Record<FlowArrowStyle, string> = { arrow: 'Arrow', line: 'Line', wedge: 'Wedge' };
 // FLOW_DENSITIES and FLOW_ARROW_SIZES, in their order.
 const DENSITY_LABEL = ['Low', 'Medium', 'High'];
 const SIZE_LABEL = ['Small', 'Medium', 'Large'];
 
+type FlowPick = (patch: Partial<Pick<FlowShape, 'kind' | 'arrowStyle' | 'density' | 'arrowSize'>>) => void;
+
 /**
- * A heat flow arrow's own submenus in the player right-click menu: its region's outline (a thermometer's
- * two area shapes — never a point, the arrows are fitted through many readings), and how its small arrows
- * are drawn — their style, how many there are, how large they are. `onPick` gets the one field chosen
- * (the app's long-press menu offers the same four groups, overlays/flowMenu.ts there).
+ * A heat flow arrow's region's outline, in the player right-click menu: a thermometer's two area shapes —
+ * never a point, the arrows are fitted through many readings. `onPick` gets the one field chosen.
  */
-export const flowSubmenuItems = (
-  flow: FlowShape,
-  onPick: (patch: Partial<Pick<FlowShape, 'kind' | 'arrowStyle' | 'density' | 'arrowSize'>>) => void,
-): NonNullable<MenuProps['items']> => [
+export const flowOutlineItem = (flow: FlowShape, onPick: FlowPick): NonNullable<MenuProps['items']>[number] =>
   radioSubmenuItem<FlowKind>({
     key: 'flowOutline',
     label: 'Measuring Area',
@@ -146,10 +99,25 @@ export const flowSubmenuItems = (
       { value: 'ellipse', label: 'Ellipse' },
     ],
     onPick: (kind) => onPick({ kind }),
-  }),
+  });
+
+/**
+ * How a heat flow arrow's small arrows are drawn — their style, how many there are, how large they are —
+ * as one "Arrows" submenu of three, named and placed as a heat flux sensor's own Arrows is
+ * (instruments/instrumentMenu.tsx; they were three rows of the menu itself until 2026-12-17). The app's
+ * long-press menu offers the same groups (overlays/flowMenu.ts there).
+ */
+export const flowArrowsItem = (flow: FlowShape, onPick: FlowPick): NonNullable<MenuProps['items']>[number] => ({
+  key: 'flowArrows',
+  label: 'Arrows',
+  icon: MENU_ICONS.heatFlow,
+  children: flowArrowItems(flow, onPick),
+});
+
+const flowArrowItems = (flow: FlowShape, onPick: FlowPick): NonNullable<MenuProps['items']> => [
   radioSubmenuItem<FlowArrowStyle>({
     key: 'flowArrowStyle',
-    label: 'Arrow Style',
+    label: 'Style',
     icon: MENU_ICONS.arrowStyle,
     value: flowArrowStyle(flow),
     options: FLOW_ARROW_STYLES.map((value) => ({ value, label: STYLE_LABEL[value] })),
@@ -157,7 +125,7 @@ export const flowSubmenuItems = (
   }),
   radioSubmenuItem<number>({
     key: 'flowDensity',
-    label: 'Arrow Density',
+    label: 'Density',
     icon: MENU_ICONS.arrowDensity,
     value: flowDensity(flow),
     options: FLOW_DENSITIES.map((value, i) => ({ value, label: DENSITY_LABEL[i] })),
@@ -165,7 +133,7 @@ export const flowSubmenuItems = (
   }),
   radioSubmenuItem<number>({
     key: 'flowArrowSize',
-    label: 'Arrow Size',
+    label: 'Size',
     icon: MENU_ICONS.arrowSize,
     // The nearest of the sizes on offer (a region restyled elsewhere may carry another).
     value: FLOW_ARROW_SIZES.reduce((best, v) =>
