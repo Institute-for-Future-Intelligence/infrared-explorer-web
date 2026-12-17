@@ -12,6 +12,8 @@ import ChartToggles from './chartToggles';
 import ChartColorKey from './chartColorKey';
 import { ChartPlaceholder } from './chartMenu';
 import { LineCurve, keyLineCurves } from './timeLineCurves';
+import { profiledSensors } from '../sensors/sensorProfiles';
+import { useSensors } from '../sensors/sensorStore';
 
 const NO_LINES: ProfileLine[] = [];
 const NO_THERMOMETERS: string[] = [];
@@ -74,6 +76,7 @@ const ChartManager = ({
     (state) => state.experimentMap.get(expId)?.chartSettings?.line?.protractors ?? false,
   );
   const profileLines = useCommonStore((state) => state.experimentMap.get(expId)?.profileLines) ?? NO_LINES;
+  const sensors = useSensors(expId);
 
   // A chart laid over the player (PlayerChartOverlay) leaves the grid — it shows in one place, never
   // both. Its chip stays lit: the chips get the unfiltered graphsOptions below.
@@ -324,7 +327,13 @@ const ChartManager = ({
     radial: showing(ExperimentGraphOption.radialProfile, wantsRadial),
   });
   const keyThermometers = colorKeyRelevant ? thermometersId : NO_THERMOMETERS;
-  const showColorKey = keyThermometers.length > 0 || keyCurves.length > 0;
+  // …and the virtual sensors with a curve of their own on T(r) or T(θ), each under its name on the frame.
+  // (On T(t) a sensor's curves are named in its own row under the plot.)
+  const keySensors = [
+    ...(showing(ExperimentGraphOption.lineProfile, wantsProfile) ? profiledSensors(sensors, 'ruler') : []),
+    ...(showing(ExperimentGraphOption.angleProfile, wantsAngle) ? profiledSensors(sensors, 'arc') : []),
+  ].map((p) => ({ id: p.sensor.id, name: p.name, color: p.color }));
+  const showColorKey = keyThermometers.length > 0 || keyCurves.length > 0 || keySensors.length > 0;
 
   return (
     <>
@@ -335,6 +344,7 @@ const ChartManager = ({
           referenceId={referenceId}
           curves={keyCurves}
           curvesWithThermometers={timeLines && timeThermometers}
+          sensors={keySensors}
         />
       )}
       {body}

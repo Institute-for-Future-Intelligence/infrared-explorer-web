@@ -28,6 +28,7 @@ import {
   newSensorPoints,
   readSensor,
   scaleOf,
+  sensorProfile,
   sensorSeries,
 } from './core/virtualSensors';
 
@@ -854,5 +855,103 @@ describe('a differential thermometer of several probes', () => {
     })!;
     assert.equal('more' in ruler, false);
     assert.equal('areaA' in ruler, false);
+  });
+});
+
+describe('the curve under a line sensor', () => {
+  const slope = frame((x, y) => 20 + 0.5 * x + 0.25 * y);
+  const found = <K extends string>(s: VirtualSensor, f: SensorFrame, kind: K) => {
+    const profile = sensorProfile(s, f)!;
+    assert.equal(profile.found.kind, kind);
+    return { profile, found: profile.found as Extract<typeof profile.found, { kind: K }> };
+  };
+
+  test('only the line sensors and the ring have one', () => {
+    const has = SENSOR_KINDS.filter((kind) => sensorProfile(sensor(kind, 0.3, 0.3, 0.6, 0.6), slope) !== null);
+    assert.deepEqual([...has].sort(), ['edge', 'front', 'gradient', 'ring', 'width']);
+  });
+
+  test('a gradient ruler: the samples from A to B in pixels, and the line it fits through them', () => {
+    const s = sensor('gradient', 0.25, 0.5, 0.75, 0.5);
+    const { profile, found: fit } = found(s, slope, 'gradient');
+    assert.equal(profile.axis, 'px');
+    close(profile.span, 60, 1e-9, 'length');
+    assert.equal(profile.x.length, profile.t.length);
+    close(profile.x[profile.x.length - 1], 60, 1e-9, 'the last sample is at B');
+    assert.equal(fit.slope, readSensor(s, slope).values.grad, 'the slope is the reading');
+    // T = 60 + 0.5 x along y = 80, and A is at x = 30.
+    close(fit.intercept, 20 + 0.5 * 30 + 0.25 * 80, 0.05, 'the fit at A');
+    profile.t.forEach((t, i) => close(t, fit.intercept + fit.slope * profile.x[i], 0.05, 'on the line'));
+  });
+
+  test('a front: the level it follows and where the curve crosses it — the reading', () => {
+    const s = sensor('front', 0.1, 0.5, 0.9, 0.5, { threshold: 55 });
+    const { profile, found: front } = found(s, slope, 'front');
+    assert.equal(front.level, 55);
+    assert.equal(front.at, readSensor(s, slope).values.pos);
+    // The curve is at the level there.
+    const i = Math.floor(front.at / (profile.span / (profile.x.length - 1)));
+    assert.ok(profile.t[i] <= 55 && profile.t[i + 1] >= 55);
+    // No temperature set, or one the line never reaches: nothing found, and the curve is still there.
+    const unset = found(sensor('front', 0.1, 0.5, 0.9, 0.5), slope, 'front');
+    assert.equal(unset.found.level, null);
+    assert.ok(Number.isNaN(unset.found.at));
+    assert.ok(unset.profile.t.every(Number.isFinite));
+    assert.ok(Number.isNaN(found(sensor('front', 0.1, 0.5, 0.9, 0.5, { threshold: 5 }), slope, 'front').found.at));
+  });
+
+  test('an edge: where the curve is steepest and the two levels — the reading and its step', () => {
+    const step = frame((x) => (x < 72 ? 20 : 26));
+    const s = sensor('edge', 0.1, 0.5, 0.9, 0.5);
+    const { found: edge } = found(s, step, 'edge');
+    const read = readSensor(s, step).values;
+    assert.equal(edge.at, read.pos);
+    assert.equal(edge.after - edge.before, read.step);
+    close(edge.before, 20, 0.2, 'before');
+    close(edge.after, 26, 0.2, 'after');
+    assert.ok(
+      Number.isNaN(
+        found(
+          s,
+          frame(() => 20),
+          'edge',
+        ).found.at,
+      ),
+    );
+  });
+
+  test('a width: the base, the peak, half way and the two sides — the reading between them', () => {
+    const spot = frame((x) => 20 + 10 * Math.exp(-((x - 60) ** 2) / (2 * 8 * 8)));
+    const s = sensor('width', 0.05, 0.5, 0.95, 0.5);
+    const { found: w } = found(s, spot, 'width');
+    const read = readSensor(s, spot).values;
+    assert.equal(w.right - w.left, read.width);
+    assert.equal(w.peak, read.peak);
+    assert.equal(w.peak - w.base, read.height);
+    close(w.half, (w.base + w.peak) / 2, 1e-9, 'half way');
+    close(w.peakAt, 60 - 0.05 * W, 1, 'the peak along the line');
+    assert.ok(w.left < w.peakAt && w.peakAt < w.right);
+    const flat = found(
+      s,
+      frame(() => 20),
+      'width',
+    ).found;
+    assert.ok(Number.isNaN(flat.left) && Number.isNaN(flat.right));
+  });
+
+  test('a ring: round it in degrees, with its hottest and coldest — the readings', () => {
+    const top = frame((_, y) => 40 - 0.2 * y);
+    const s = sensor('ring', 0.5, 0.5, 0.7, 0.5);
+    const { profile, found: ring } = found(s, top, 'ring');
+    const read = readSensor(s, top).values;
+    assert.equal(profile.axis, 'deg');
+    assert.equal(profile.span, 360);
+    assert.equal(profile.x[0], 0);
+    assert.ok(profile.x[profile.x.length - 1] < 360);
+    assert.equal(ring.hotAt, read.hot);
+    assert.equal(ring.hot, read.max);
+    assert.equal(ring.cold, read.min);
+    assert.equal(ring.mean, read.mean);
+    close(ring.coldAt, 270, 3, 'the coldest direction');
   });
 });

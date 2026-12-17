@@ -5,13 +5,14 @@ import {
   Line,
   LineChart,
   ReferenceArea,
+  ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { useEffect, useMemo, useRef } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef } from 'react';
 import { InputNumber } from 'antd';
 import useCommonStore, { DEFAULT_PROFILE_CHART_SETTINGS } from '../../../stores/common';
 import { ExperimentGraphOption, LineplotData, ProfileChartSettings, ProfileLine } from '../../../types';
@@ -55,6 +56,10 @@ import {
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderXAxisTitle, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
+import { sensorProfile } from '../../../measure/core/virtualSensors';
+import { calibrationOf, readingKey } from '../sensors/sensorReadings';
+import { profileAt, profileMarks, profiledSensors } from '../sensors/sensorProfiles';
+import { useEmphasizedSensors, useSensorUi, useSensors } from '../sensors/sensorStore';
 
 // Minimum selected span (in position units, 0→1) for the gradient tool to fit — a shorter drag reads as a
 // click and clears the current selection instead.
@@ -300,12 +305,33 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   // the lines, as on the frame.
   const lines = allLines.filter((l) => (kind === 'ruler' ? isRuler(l) : lineKind(l) === 'arc'));
   const colorOf = (line: ProfileLine) => lineColor(line, allLines.indexOf(line));
+  // …and the virtual sensors that read a curve of their own (docs/instruments-architecture-plan.md §4.4):
+  // on T(r) the gradient ruler, the front, the edge and the width sensor, each the curve under its line
+  // with what it found marked on it; on T(θ) the ring, the temperature round it with its hottest and its
+  // coldest. (A drag changes a sensor at every move; the curves follow a beat behind.)
+  const liveSensors = useSensors(expId);
+  const allSensors = useDeferredValue(liveSensors);
+  const profiled = radial ? [] : profiledSensors(allSensors, angle ? 'arc' : 'ruler');
+  const sensorEmphasis = useEmphasizedSensors();
+  const hoverSensor = useSensorUi((s) => s.hover);
+  const sensorHover = (id: string) => ({
+    onMouseEnter: () => hoverSensor(id),
+    onMouseLeave: () => hoverSensor(null),
+  });
   // The far end of the X axis: a position runs 0→1; an angle to the widest sweep drawn, rounded up to a
-  // quarter turn (the app's axis).
-  const xMax = angle ? arcAxisMaxDeg(lines.map((l) => ({ arc: arcOf(l) ?? undefined }))) : 1;
+  // quarter turn (the app's axis) — the whole turn where a ring is read round.
+  const xMax = angle
+    ? profiled.length > 0
+      ? 360
+      : arcAxisMaxDeg(lines.map((l) => ({ arc: arcOf(l) ?? undefined })))
+    : 1;
   // The transects selected on the frame (and the one hovered on the image) stand out and the rest dim,
   // like the T(t) chart; the selection keeps the highlight until it's cleared.
   const emphasis = useEmphasizedProfileLines();
+  // …and so do the sensors with a curve here: with one of them picked out, every other curve fades.
+  const sensorsEmphasized =
+    sensorEmphasis != null && profiled.some((p) => sensorEmphasis.has(p.sensor.id)) ? sensorEmphasis : null;
+  const fading = emphasis != null || sensorsEmphasized != null;
   // On T(θ), where a protractor with several rings has a curve for each: the one ring under the pointer
   // (on the frame, or on its curve here or on T(t)), whose curve alone then stands out of the protractor's.
   const hoveredRing = useHoveredRing();
@@ -391,17 +417,68 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   });
   const positions = positionsOf(kind, lines, xMax);
 
-  // Current-frame curves (one row set, one column per line).
-  const data = useMemo(() => {
-    if (!buffer || lines.length === 0) return [];
+  // What each sensor with a curve here reads on the frame on screen: the curve as the sensor samples it,
+  // and what it found on it (the core's sensorProfile — the samples its readings are made of). Keyed on
+  // what a sensor reads from, so a drag or a new threshold recomputes it and playback alone only swaps the
+  // frame.
+  const sensorCal = useMemo(() => calibrationOf(allSensors), [allSensors]);
+  const sensorsKey = profiled.map((p) => `${p.key}:${p.name}:${p.color}:${readingKey(p.sensor, sensorCal)}`).join('|');
+  const sensorProfiles = useMemo(() => {
+    if (!buffer || profiled.length === 0) return [];
     try {
-      return buildRows(buffer, curves, temperatureUnit, kind, positions);
+      const frame = getDecodedFrame(buffer);
+      return profiled.map((p) => sensorProfile(p.sensor, frame));
+    } catch (e) {
+      console.error('failed to sample the sensors’ profiles', e);
+      return [];
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buffer, sensorsKey]);
+  // Where a place on a sensor's own axis is on the chart's: a line's pixels from A as a part of its length
+  // (T(r)'s 0→1), a ring's degrees as they are.
+  const sensorX = (n: number, x: number) => (angle ? x : x / (sensorProfiles[n]?.span || 1));
+  const found = (n: number) => sensorProfiles[n]?.found.kind;
+
+  // Current-frame curves (one row set, one column per line, and one per sensor).
+  const data = useMemo(() => {
+    if (!buffer || (lines.length === 0 && profiled.length === 0)) return [];
+    try {
+      const rows = buildRows(buffer, curves, temperatureUnit, kind, positions);
+      profiled.forEach((p, n) => {
+        const profile = sensorProfiles[n];
+        if (!profile) return;
+        const values = profileAt(
+          profile,
+          positions.map((pos) => (angle ? pos : pos * profile.span)),
+        );
+        rows.forEach((row, i) => {
+          if (Number.isFinite(values[i])) row[p.key] = displayTemp(values[i], temperatureUnit);
+        });
+      });
+      return rows;
     } catch (e) {
       console.error('failed to sample line profiles', e);
       return [];
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [buffer, temperatureUnit, linesKey]);
+  }, [buffer, temperatureUnit, linesKey, sensorProfiles]);
+  // What the sensors found, as strokes and points in the chart's own x and the display unit.
+  const sensorMarks = profiled.map((p, n) => {
+    const profile = sensorProfiles[n];
+    if (!profile) return { segments: [], dots: [] };
+    const marks = profileMarks(profile);
+    const y = (t: number) => displayTemp(t, temperatureUnit);
+    return {
+      segments: marks.segments.map((s) => ({
+        ...s,
+        x1: sensorX(n, s.x1),
+        x2: sensorX(n, s.x2),
+        y1: y(s.y1),
+        y2: y(s.y2),
+      })),
+      dots: marks.dots.map((d) => ({ ...d, x: sensorX(n, d.x), y: y(d.y) })),
+    };
+  });
 
   // Frame pixel dimensions (LRU-cached decode, shared with buildRows) — the °/pixel denominator for an
   // uncalibrated gradient. null before the current frame's thermal data lands.
@@ -480,7 +557,10 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
 
   // No line yet: the chart still draws its frame — the same empty axes and grid as T(x) / T(y) before a
   // thermometer plots — with the hint inside it. Every data-bound piece below is skipped in this state.
-  const noLines = lines.length === 0;
+  // (Nothing to plot: no line of this chart's, and no sensor with a curve on it.)
+  const noLines = lines.length === 0 && profiled.length === 0;
+  // The tools that are the lines' own — the gradient, the Traces, the whole recording's range — need one.
+  const noRulers = lines.length === 0;
   // Lines exist but the current frame's thermal data hasn't landed yet (recording still fetching the .dat).
   if (!noLines && data.length === 0) {
     return (
@@ -494,7 +574,13 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
   // that ran far hotter doesn't flatten this frame's; the whole recording's when that's chosen in the menu or
   // the Traces are on (or the current frame's while the downsample isn't ready), and never less than the
   // current frame's.
-  const frameValues = data.flatMap((r) => curves.map((c) => r[c.key]).filter((v) => Number.isFinite(v)));
+  // (A sensor's marks count: the temperature a front follows is on the axis even where the curve is not.)
+  const frameValues = [
+    ...data.flatMap((r) =>
+      [...curves.map((c) => r[c.key]), ...profiled.map((p) => r[p.key])].filter((v) => Number.isFinite(v)),
+    ),
+    ...sensorMarks.flatMap((m) => [...m.segments.flatMap((s) => [s.y1, s.y2]), ...m.dots.map((d) => d.y)]),
+  ];
   const frameMin = Math.min(...frameValues);
   const frameMax = Math.max(...frameValues);
   const recordingRange = (wholeRecordingY || traces) && clipRange;
@@ -522,6 +608,9 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
             : { position: r.pos };
         curves.forEach((curve) => {
           row[`${curve.name} (${unit})`] = r[curve.key];
+        });
+        profiled.forEach((p) => {
+          row[`${p.name} (${unit})`] = r[p.key];
         });
         return row;
       }),
@@ -583,7 +672,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                     gap: 8,
                     whiteSpace: 'nowrap',
                     // Fade the other transects' readouts when some are emphasized, matching their fits.
-                    opacity: emphasis != null && !emphasis.has(line.id) ? 0.35 : 1,
+                    opacity: fading && !emphasis?.has(line.id) ? 0.35 : 1,
                   }}
                 >
                   <span
@@ -653,9 +742,9 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
         maximized={maximized}
         onToggleMaximize={toggleMaximize}
         gradientActive={gradientMode}
-        onToggleGradient={noLines || kind !== 'ruler' ? undefined : () => setGradientMode(!gradientMode)}
+        onToggleGradient={noRulers || kind !== 'ruler' ? undefined : () => setGradientMode(!gradientMode)}
         tracesActive={traces}
-        onToggleTraces={noLines ? undefined : () => patch({ traces: !traces })}
+        onToggleTraces={noRulers ? undefined : () => patch({ traces: !traces })}
         overlay={overlay}
         onClose={close}
         controls={{
@@ -666,7 +755,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
           verticalGrid,
           onVerticalGrid: (v: boolean) => patch({ verticalGrid: v }),
           wholeRecordingY,
-          onWholeRecordingY: noLines ? undefined : (v: boolean) => patch({ wholeRecordingY: v }),
+          onWholeRecordingY: noRulers ? undefined : (v: boolean) => patch({ wholeRecordingY: v }),
         }}
       />
       {noLines && (
@@ -750,10 +839,16 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
               <Label
                 content={renderXAxisTitle(
                   angle
-                    ? 'Angle along thermoprotractor (A→B)'
+                    ? profiled.length === 0
+                      ? 'Angle along thermoprotractor (A→B)'
+                      : lines.length === 0
+                        ? 'Angle round the ring (from its right, counter-clockwise)'
+                        : 'Angle: along thermoprotractor (A→B), round a ring (from its right)'
                     : radial
                       ? 'Radius in thermoprotractor (center→arc)'
-                      : 'Position along thermoruler (A→B)',
+                      : profiled.length === 0
+                        ? 'Position along thermoruler (A→B)'
+                        : 'Position along the line (A→B)',
                   noLines ? undefined : frameLabel,
                   chrome.text,
                 )}
@@ -812,9 +907,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                     strokeWidth={1}
                     strokeDasharray={curve.dash}
                     strokeOpacity={
-                      emphasis != null && !curveEmphasized(emphasis, hoveredRing, curve.line.id, curve.hoverRing)
-                        ? 0.06
-                        : 0.3
+                      fading && !curveEmphasized(emphasis, hoveredRing, curve.line.id, curve.hoverRing) ? 0.06 : 0.3
                     }
                     dot={false}
                     activeDot={false}
@@ -837,7 +930,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
             ))}
             {curves.map((curve) => {
               const emphasized = curveEmphasized(emphasis, hoveredRing, curve.line.id, curve.hoverRing);
-              const opacity = emphasis != null && !emphasized ? 0.2 : 1;
+              const opacity = fading && !emphasized ? 0.2 : 1;
               // On T(ρ) a protractor's inner rings are marked on its curve, each at its radius: the reading
               // there is that ring's mean — its curve's on T(t), its curve's mean on T(θ).
               const ringDots = radial ? innerRingRadii(arcOf(curve.line)) : [];
@@ -875,6 +968,73 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                 />
               );
             })}
+            {/* The sensors' curves: each the temperature under its line (round its ring) as the sensor reads
+                it, in the sensor's colour — the hit bands, then the curves. Named on the frame and in the key
+                above the grid, not in a legend here. */}
+            {profiled.map((p) => (
+              <Line
+                key={`hit_${p.key}`}
+                type="monotone"
+                dataKey={p.key}
+                {...hitCurveProps(lineWidth)}
+                {...sensorHover(p.sensor.id)}
+              />
+            ))}
+            {profiled.map((p) => {
+              const emphasized = !!sensorsEmphasized?.has(p.sensor.id);
+              return (
+                <Line
+                  key={p.key}
+                  type="monotone"
+                  dataKey={p.key}
+                  name={p.name}
+                  stroke={p.color}
+                  strokeWidth={emphasized ? lineWidth + 1 : lineWidth}
+                  strokeOpacity={fading && !emphasized ? 0.2 : 1}
+                  dot={false}
+                  legendType="none"
+                  isAnimationActive={false}
+                  {...sensorHover(p.sensor.id)}
+                />
+              );
+            })}
+            {/* …and what each found on its curve (sensorProfiles.ts profileMarks): the levels it reads
+                against thin and dashed, the find itself strong — a fitted line, the bar across a spot at
+                half its height — and a point where it found one (hollow: the lesser of two). */}
+            {profiled.flatMap((p, n) => {
+              const emphasized = !!sensorsEmphasized?.has(p.sensor.id);
+              const opacity = fading && !emphasized ? 0.2 : 1;
+              return [
+                ...sensorMarks[n].segments.map((s, i) => (
+                  <ReferenceLine
+                    key={`mark_${p.key}_s${i}`}
+                    stroke={p.color}
+                    strokeWidth={s.level ? 1.25 : 2.5}
+                    strokeOpacity={opacity * (s.level ? 0.75 : 1)}
+                    strokeDasharray={s.level ? '4 3' : found(n) === 'gradient' ? '7 4' : undefined}
+                    ifOverflow="visible"
+                    segment={[
+                      { x: s.x1, y: s.y1 },
+                      { x: s.x2, y: s.y2 },
+                    ]}
+                  />
+                )),
+                ...sensorMarks[n].dots.map((d, i) => (
+                  <ReferenceDot
+                    key={`mark_${p.key}_d${i}`}
+                    x={d.x}
+                    y={d.y}
+                    r={4}
+                    fill={d.hollow ? '#fff' : p.color}
+                    stroke={d.hollow ? p.color : '#fff'}
+                    strokeWidth={1.75}
+                    fillOpacity={opacity}
+                    strokeOpacity={opacity}
+                    ifOverflow="visible"
+                  />
+                )),
+              ];
+            })}
             {/* Fitted regression line per transect over the selected interval, drawn on top of the curves. */}
             {fits &&
               lines.map((line) => {
@@ -882,7 +1042,7 @@ const ProfilePlot = ({ expId, kind = 'ruler', buffer, thermalData, alone = false
                 if (!fit) return null;
                 // Track the data curves: emphasize the selected / hovered transects' fits, fade the rest.
                 const emphasized = emphasis?.has(line.id) ?? false;
-                const faded = emphasis != null && !emphasized;
+                const faded = fading && !emphasized;
                 return (
                   <ReferenceLine
                     key={`fit-${line.id}`}

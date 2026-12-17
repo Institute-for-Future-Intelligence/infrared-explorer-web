@@ -2138,6 +2138,311 @@ export function defaultThreshold(
     : null;
 }
 
+// ---- What a line sensor finds on the curve under it ---------------------------------------------------
+// Each is worked out once, here, for the reading (readSensor) and for a chart of that curve with what was
+// found marked on it (sensorProfile): the two cannot say different things.
+
+/** Where a curve first crosses a level, in samples from its start; NaN where it does not, or has none. */
+function crossingOf(s: number[], level: number | null): number {
+  if (level == null) return NaN;
+  for (let i = 0; i < s.length - 1; i++) {
+    const a = s[i] - level;
+    const b = s[i + 1] - level;
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    if (a === 0 || a * b < 0) return i + (a === b ? 0 : a / (a - b));
+  }
+  return NaN;
+}
+
+interface SpotOnLine {
+  /** The level the curve stands at clear of the spot: the mean of its two ends. */
+  base: number;
+  /** The sample furthest from that level (−1: none), its reading, and how far from the level it is. */
+  at: number;
+  peak: number;
+  height: number;
+  /** Half way from the level to the peak, and where the curve is back at it each side, in samples. */
+  half: number;
+  left: number;
+  right: number;
+  /** Whether the line spans the spot: a half height on both sides, of a spot that stands out at all. */
+  wide: boolean;
+}
+
+function spotOf(s: number[]): SpotOnLine {
+  const n = s.length;
+  const base = mean([s[0], s[1], s[2], s[n - 3], s[n - 2], s[n - 1]]);
+  let at = -1;
+  let dev = 0;
+  for (let i = 0; i < n; i++) {
+    const d = Math.abs(s[i] - base);
+    if (Number.isFinite(d) && d > dev) {
+      dev = d;
+      at = i;
+    }
+  }
+  const out: SpotOnLine = {
+    base,
+    at,
+    peak: NaN,
+    height: NaN,
+    half: NaN,
+    left: NaN,
+    right: NaN,
+    wide: false,
+  };
+  if (at >= 0 && Number.isFinite(base)) {
+    const height = s[at] - base;
+    out.peak = s[at];
+    out.height = height;
+    // Out from the peak each way, to where the curve is back at half its height.
+    const half = base + height / 2;
+    const crossing = (step: 1 | -1): number => {
+      for (let i = at; i + step >= 0 && i + step < n; i += step) {
+        const a = s[i] - half;
+        const b = s[i + step] - half;
+        if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+        if (a * b <= 0 && a !== b) return i + step * (a / (a - b));
+      }
+      return NaN;
+    };
+    out.half = half;
+    out.left = crossing(-1);
+    out.right = crossing(1);
+    // A spot the line does not span — no half height on one side — has no width to read.
+    out.wide =
+      Number.isFinite(out.left) &&
+      Number.isFinite(out.right) &&
+      Math.abs(height) >= 0.2;
+  }
+  return out;
+}
+
+interface EdgeOnLine {
+  /** The sample where the curve is steepest (−1: none). */
+  at: number;
+  /** The level before the edge and the level after it, each taken clear of the slope; their difference. */
+  before: number;
+  after: number;
+  step: number;
+  /** Whether that is an edge at all: a step of a fifth of a degree or more. */
+  found: boolean;
+}
+
+function edgeOf(s: number[], ds: number): EdgeOnLine {
+  const n = s.length;
+  let at = -1;
+  let steepest = 0;
+  for (let i = 1; i < n - 1; i++) {
+    const d = (s[i + 1] - s[i - 1]) / (2 * ds);
+    if (Number.isFinite(d) && Math.abs(d) > Math.abs(steepest)) {
+      steepest = d;
+      at = i;
+    }
+  }
+  const out: EdgeOnLine = {
+    at,
+    before: NaN,
+    after: NaN,
+    step: NaN,
+    found: false,
+  };
+  if (at > 0) {
+    // The step is the level after the edge less the level before it, each taken clear of the slope.
+    out.before = mean(s.slice(0, Math.max(1, at - 2)));
+    out.after = mean(s.slice(Math.min(n - 1, at + 3)));
+    out.step = out.after - out.before;
+    out.found = Number.isFinite(out.step) && Math.abs(out.step) >= 0.2;
+  }
+  return out;
+}
+
+interface RoundARing {
+  /** How many places round the ring are read, evenly by its own angle, counter-clockwise from its right. */
+  n: number;
+  /** The reading at each, and the same smoothed round the ring. */
+  raw: number[];
+  s: number[];
+  /** The hottest and the coldest of the smoothed (−1: no reading at all), and what they read. */
+  hot: number;
+  cold: number;
+  max: number;
+  min: number;
+  /** A place on the rim, in frame pixels. */
+  onRim: (i: number) => { x: number; y: number };
+}
+
+function roundTheRing(f: SensorFrame, sensor: VirtualSensor): RoundARing {
+  const cx = sensor.x1 * f.width;
+  const cy = sensor.y1 * f.height;
+  // Round the ring by its own angle — the one a circle of these two radii is drawn with — so an
+  // ellipse is read as the circle it is the side view of: evenly round the thing itself, and its
+  // hottest direction the one on the thing. On a circle that is the angle on screen.
+  const { rx, ry } = ringRadii(sensor, f.width, f.height);
+  const round =
+    Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
+  const n = Math.round(clamp(round, 24, 720));
+  const onRim = (i: number) => {
+    const a = (2 * Math.PI * i) / n;
+    return { x: cx + rx * Math.cos(a), y: cy - ry * Math.sin(a) };
+  };
+  const raw: number[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const at = onRim(i);
+    raw[i] = between(f, at.x, at.y);
+  }
+  // Smoothed round the ring, so the hottest direction is a stretch of it and not one pixel.
+  const s = raw.map((v, i) =>
+    mean([raw[(i + n - 1) % n], v, v, raw[(i + 1) % n]]),
+  );
+  let hot = -1;
+  let cold = -1;
+  let mx = -Infinity;
+  let mn = Infinity;
+  s.forEach((v, i) => {
+    if (!Number.isFinite(v)) return;
+    if (v > mx) {
+      mx = v;
+      hot = i;
+    }
+    if (v < mn) {
+      mn = v;
+      cold = i;
+    }
+  });
+  return { n, raw, s, hot, cold, max: mx, min: mn, onRim };
+}
+
+/** What a line sensor found on its curve, in the curve's own x (SensorProfile) and °C. */
+export type SensorFound =
+  /** The line fitted through the curve: T = intercept + slope · x. */
+  | { kind: 'gradient'; slope: number; intercept: number }
+  /** The temperature a front is followed at (null: none set), and where the curve first crosses it. */
+  | { kind: 'front'; level: number | null; at: number }
+  /** Where the curve is steepest, and the levels before and after. "at" is NaN where there is no edge. */
+  | { kind: 'edge'; at: number; before: number; after: number }
+  /**
+   * A spot's level clear of it, its peak, half way between the two and where the curve is at that each
+   * side. "left" and "right" are NaN where the line does not span the spot.
+   */
+  | {
+      kind: 'width';
+      base: number;
+      peakAt: number;
+      peak: number;
+      half: number;
+      left: number;
+      right: number;
+    }
+  /** Round a ring: its hottest and its coldest direction and what each reads, and the mean round it. */
+  | {
+      kind: 'ring';
+      hotAt: number;
+      hot: number;
+      coldAt: number;
+      cold: number;
+      mean: number;
+    };
+
+/** The curve a sensor reads along its line or round its ring in one frame, and what it found on it. */
+export interface SensorProfile {
+  /**
+   * What x is: pixels of the frame along the line from A — or degrees round a ring, counter-clockwise
+   * from its right.
+   */
+  axis: 'px' | 'deg';
+  /** Where each sample is. */
+  x: number[];
+  /** The temperature there as the frame has it, °C (NaN where there is none)… */
+  raw: number[];
+  /** …and as the sensor reads it: smoothed first, by every kind but the gradient ruler. */
+  t: number[];
+  /** The whole of the axis: the line's length in pixels, or 360. */
+  span: number;
+  found: SensorFound;
+}
+
+/**
+ * The curve under a line sensor (a gradient ruler, a front, an edge, a width) or round a ring, as the
+ * sensor reads it in this frame, with what it found on it — for a chart of the profile: the same samples
+ * and the same finds readSensor makes its readings of. Null for every other kind.
+ */
+export function sensorProfile(
+  sensor: VirtualSensor,
+  f: SensorFrame,
+): SensorProfile | null {
+  if (sensor.kind === 'ring') {
+    const ring = roundTheRing(f, sensor);
+    const deg = (i: number) => (i >= 0 ? (360 * i) / ring.n : NaN);
+    return {
+      axis: 'deg',
+      x: ring.raw.map((_, i) => (360 * i) / ring.n),
+      raw: ring.raw,
+      t: ring.s,
+      span: 360,
+      found: {
+        kind: 'ring',
+        hotAt: deg(ring.hot),
+        hot: ring.hot >= 0 ? ring.max : NaN,
+        coldAt: deg(ring.cold),
+        cold: ring.hot >= 0 ? ring.min : NaN,
+        mean: mean(ring.raw),
+      },
+    };
+  }
+  if (
+    sensor.kind !== 'gradient' &&
+    sensor.kind !== 'front' &&
+    sensor.kind !== 'edge' &&
+    sensor.kind !== 'width'
+  )
+    return null;
+  const { t: raw, ds, length } = lineSamples(f, sensor);
+  const x = raw.map((_, i) => i * ds);
+  const line = (t: number[], found: SensorFound): SensorProfile => ({
+    axis: 'px',
+    x,
+    raw,
+    t,
+    span: length,
+    found,
+  });
+  switch (sensor.kind) {
+    case 'gradient': {
+      const fit = slopeOf(x, raw, 0, raw.length - 1, 3);
+      return line(raw, { kind: 'gradient', ...fit });
+    }
+    case 'front': {
+      const s = smooth(raw);
+      const level = sensorParam(sensor, 'threshold');
+      return line(s, { kind: 'front', level, at: crossingOf(s, level) * ds });
+    }
+    case 'edge': {
+      const s = smooth(smooth(raw));
+      const edge = edgeOf(s, ds);
+      return line(s, {
+        kind: 'edge',
+        at: edge.found ? edge.at * ds : NaN,
+        before: edge.before,
+        after: edge.after,
+      });
+    }
+    case 'width': {
+      const s = smooth(raw);
+      const spot = spotOf(s);
+      return line(s, {
+        kind: 'width',
+        base: spot.base,
+        peakAt: spot.at >= 0 ? spot.at * ds : NaN,
+        peak: spot.peak,
+        half: spot.half,
+        left: spot.wide ? spot.left * ds : NaN,
+        right: spot.wide ? spot.right * ds : NaN,
+      });
+    }
+  }
+}
+
 /**
  * What a sensor reads in one frame: every channel that one frame can give, and where on the picture the
  * reading was found. A channel with nothing to read is NaN, never a guess.
@@ -2261,145 +2566,44 @@ export function readSensor(
     case 'front': {
       const { t, ds } = lineSamples(f, sensor);
       const s = smooth(t);
-      const thr = sensorParam(sensor, 'threshold');
-      values.pos = NaN;
-      if (thr != null) {
-        for (let i = 0; i < s.length - 1; i++) {
-          const a = s[i] - thr;
-          const b = s[i + 1] - thr;
-          if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-          if (a === 0 || a * b < 0) {
-            const at = i + (a === b ? 0 : a / (a - b));
-            values.pos = at * ds;
-            marks.point = alongLine(sensor, at, s.length);
-            break;
-          }
-        }
-      }
+      const at = crossingOf(s, sensorParam(sensor, 'threshold'));
+      values.pos = at * ds;
+      if (Number.isFinite(at)) marks.point = alongLine(sensor, at, s.length);
       break;
     }
     case 'width': {
       const { t, ds } = lineSamples(f, sensor);
       const s = smooth(t);
-      const n = s.length;
-      const base = mean([s[0], s[1], s[2], s[n - 3], s[n - 2], s[n - 1]]);
-      let at = -1;
-      let dev = 0;
-      for (let i = 0; i < n; i++) {
-        const d = Math.abs(s[i] - base);
-        if (Number.isFinite(d) && d > dev) {
-          dev = d;
-          at = i;
-        }
-      }
-      values.width = NaN;
-      values.height = NaN;
-      values.peak = NaN;
-      if (at >= 0 && Number.isFinite(base)) {
-        const height = s[at] - base;
-        values.peak = s[at];
-        values.height = height;
-        // Out from the peak each way, to where the curve is back at half its height.
-        const half = base + height / 2;
-        const crossing = (step: 1 | -1): number => {
-          for (let i = at; i + step >= 0 && i + step < n; i += step) {
-            const a = s[i] - half;
-            const b = s[i + step] - half;
-            if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
-            if (a * b <= 0 && a !== b) return i + step * (a / (a - b));
-          }
-          return NaN;
-        };
-        const left = crossing(-1);
-        const right = crossing(1);
-        // A spot the line does not span — no half height on one side — has no width to read.
-        if (
-          Number.isFinite(left) &&
-          Number.isFinite(right) &&
-          Math.abs(height) >= 0.2
-        ) {
-          values.width = (right - left) * ds;
-          marks.span = [
-            alongLine(sensor, left, n),
-            alongLine(sensor, right, n),
-          ];
-        }
-      }
+      const spot = spotOf(s);
+      values.width = spot.wide ? (spot.right - spot.left) * ds : NaN;
+      values.height = spot.height;
+      values.peak = spot.peak;
+      if (spot.wide)
+        marks.span = [
+          alongLine(sensor, spot.left, s.length),
+          alongLine(sensor, spot.right, s.length),
+        ];
       break;
     }
     case 'edge': {
       const { t, ds } = lineSamples(f, sensor);
       const s = smooth(smooth(t));
-      const n = s.length;
-      let at = -1;
-      let steepest = 0;
-      for (let i = 1; i < n - 1; i++) {
-        const d = (s[i + 1] - s[i - 1]) / (2 * ds);
-        if (Number.isFinite(d) && Math.abs(d) > Math.abs(steepest)) {
-          steepest = d;
-          at = i;
-        }
-      }
-      values.pos = NaN;
-      values.step = NaN;
-      if (at > 0) {
-        // The step is the level after the edge less the level before it, each taken clear of the slope.
-        const before = mean(s.slice(0, Math.max(1, at - 2)));
-        const after = mean(s.slice(Math.min(n - 1, at + 3)));
-        const step = after - before;
-        if (Number.isFinite(step) && Math.abs(step) >= 0.2) {
-          values.pos = at * ds;
-          values.step = step;
-          marks.point = alongLine(sensor, at, n);
-        }
-      }
+      const edge = edgeOf(s, ds);
+      values.pos = edge.found ? edge.at * ds : NaN;
+      values.step = edge.found ? edge.step : NaN;
+      if (edge.found) marks.point = alongLine(sensor, edge.at, s.length);
       break;
     }
     case 'ring': {
-      const cx = sensor.x1 * W;
-      const cy = sensor.y1 * H;
-      // Round the ring by its own angle — the one a circle of these two radii is drawn with — so an
-      // ellipse is read as the circle it is the side view of: evenly round the thing itself, and its
-      // hottest direction the one on the thing. On a circle that is the angle on screen.
-      const { rx, ry } = ringRadii(sensor, W, H);
-      const round =
-        Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
-      const n = Math.round(clamp(round, 24, 720));
-      const onRim = (i: number) => {
-        const a = (2 * Math.PI * i) / n;
-        return { x: cx + rx * Math.cos(a), y: cy - ry * Math.sin(a) };
-      };
-      const raw: number[] = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const at = onRim(i);
-        raw[i] = between(f, at.x, at.y);
-      }
-      // Smoothed round the ring, so the hottest direction is a stretch of it and not one pixel.
-      const s = raw.map((v, i) =>
-        mean([raw[(i + n - 1) % n], v, v, raw[(i + 1) % n]]),
-      );
-      let hot = -1;
-      let cold = -1;
-      let mx = -Infinity;
-      let mn = Infinity;
-      s.forEach((v, i) => {
-        if (!Number.isFinite(v)) return;
-        if (v > mx) {
-          mx = v;
-          hot = i;
-        }
-        if (v < mn) {
-          mn = v;
-          cold = i;
-        }
-      });
-      values.range = hot >= 0 ? mx - mn : NaN;
+      const ring = roundTheRing(f, sensor);
+      const { n, hot, cold } = ring;
+      values.range = hot >= 0 ? ring.max - ring.min : NaN;
       values.hot = hot >= 0 ? (360 * hot) / n : NaN;
-      values.mean = mean(raw);
-      values.max = hot >= 0 ? mx : NaN;
-      values.min = hot >= 0 ? mn : NaN;
+      values.mean = mean(ring.raw);
+      values.max = hot >= 0 ? ring.max : NaN;
+      values.min = hot >= 0 ? ring.min : NaN;
       const mark = (i: number) => {
-        const at = onRim(i);
+        const at = ring.onRim(i);
         return { x: at.x / W, y: at.y / H };
       };
       if (hot >= 0) {

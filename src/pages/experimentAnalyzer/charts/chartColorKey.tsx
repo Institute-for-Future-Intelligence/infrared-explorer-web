@@ -8,6 +8,7 @@ import {
   useSeriesHover,
 } from './chartEmphasis';
 import { LineCurve } from './timeLineCurves';
+import { useEmphasizedSensors, useSensorUi } from '../sensors/sensorStore';
 
 interface Props {
   thermometersId: string[];
@@ -20,6 +21,10 @@ interface Props {
   // T(t) plots the thermometers beside line sensors: the two kinds then stand out and fade against each
   // other here, as their curves do on that chart.
   curvesWithThermometers?: boolean;
+  // The virtual sensors with a curve of their own on a chart showing (sensorProfiles profiledSensors): on
+  // T(r) the gradient ruler, the front, the edge and the width sensor, on T(θ) the ring. Named last, each
+  // by its name on the frame; a chip follows its sensor's emphasis and hovers it.
+  sensors?: { id: string; name: string; color: string }[];
 }
 
 // A short coloured line with the series' marker centred on it — bridges the T(t) line encoding and the
@@ -77,19 +82,33 @@ const CurveSwatch = ({ color, dash }: { color: string; dash?: string }) => (
 // grid and some inside each plot): a chip follows its curve's emphasis, and hovers its line — or its one
 // ring — as the curve does.
 const NO_CURVES: LineCurve[] = [];
+const NO_SENSORS: NonNullable<Props['sensors']> = [];
 
-const ChartColorKey = ({ thermometersId, referenceId, curves = NO_CURVES, curvesWithThermometers = false }: Props) => {
+const ChartColorKey = ({
+  thermometersId,
+  referenceId,
+  curves = NO_CURVES,
+  curvesWithThermometers = false,
+  sensors = NO_SENSORS,
+}: Props) => {
   const thermometerMap = useCommonStore((state) => state.thermometerMap);
   const thermometerEmphasis = useEmphasizedThermometers();
   const lineEmphasis = useEmphasizedProfileLines();
   const hoveredRing = useHoveredRing();
   const hoverThermometer = useCommonStore((state) => state.hoverThermometer);
   const lineHover = useSeriesHover('profileLine');
+  const sensorEmphasis = useEmphasizedSensors();
+  const hoverSensor = useSensorUi((s) => s.hover);
+  // (They share T(r) / T(θ) with the lines: either standing out fades the other, as on the chart.)
+  const sensorsEmphasis =
+    sensorEmphasis != null && sensors.some((s) => sensorEmphasis.has(s.id)) ? sensorEmphasis : null;
   // A line selected or hovered on the frame counts here only if one of its curves is named here.
   const curvesEmphasis = lineEmphasis != null && curves.some((c) => lineEmphasis.has(c.line.id)) ? lineEmphasis : null;
   // Sharing T(t), either kind standing out fades the other, as on the chart.
   const thermometersFade = thermometerEmphasis != null || (curvesWithThermometers && curvesEmphasis != null);
-  const curvesFade = curvesEmphasis != null || (curvesWithThermometers && thermometerEmphasis != null);
+  const curvesFade =
+    curvesEmphasis != null || sensorsEmphasis != null || (curvesWithThermometers && thermometerEmphasis != null);
+  const sensorsFade = sensorsEmphasis != null || curvesEmphasis != null;
 
   const items = thermometersId
     .map((id, i) => ({ id, thermometer: thermometerMap.get(id), i }))
@@ -101,7 +120,7 @@ const ChartColorKey = ({ thermometersId, referenceId, curves = NO_CURVES, curves
       shape: seriesShape(thermometer, i),
     }));
 
-  if (items.length === 0 && curves.length === 0) return null;
+  if (items.length === 0 && curves.length === 0 && sensors.length === 0) return null;
 
   return (
     <div className="chart-color-key" role="list" aria-label="Sensor color key">
@@ -137,6 +156,19 @@ const ChartColorKey = ({ thermometersId, referenceId, curves = NO_CURVES, curves
         >
           <CurveSwatch color={curve.color} dash={curve.dash} />
           <span className="chart-color-key-label">{curve.name}</span>
+        </span>
+      ))}
+      {sensors.map((sensor) => (
+        <span
+          key={`sensor_${sensor.id}`}
+          role="listitem"
+          className="chart-color-key-item"
+          style={{ opacity: sensorsFade && !sensorsEmphasis?.has(sensor.id) ? 0.35 : 1 }}
+          onMouseEnter={() => hoverSensor(sensor.id)}
+          onMouseLeave={() => hoverSensor(null)}
+        >
+          <CurveSwatch color={sensor.color} />
+          <span className="chart-color-key-label">{sensor.name}</span>
         </span>
       ))}
     </div>
