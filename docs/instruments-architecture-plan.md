@@ -354,7 +354,7 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 | P1（已完成） | 登记表（核心）、适配层、不认识的条目保留、`regionTypes` 搬进核心 | 无 |
 | P2（已完成） | 界面：工具栏三段加 Area、More 弹窗、菜单标题行、line 和 pair 两组的 Type、读数的选择（§4.5） | 有 |
 | P3（已完成） | 上层合一：传感器进 `frameSelection`（混合多选、Delete 键）、撤销 / 重做、开场快照、AI 读取 | 有 |
-| P4 | 图表：T(t) 和 Sensor log 并成一张时间图；每张图向所有有对应读数的仪器开放（§4.4） | 有 |
+| P4（已完成） | 图表：T(t) 和 Sensor log 并成一张时间图；每张图向所有有对应读数的仪器开放（§4.4） | 有 |
 | P5 | 跨存储的 Type：带测温区的温度计 ↔ 面类，点温度计 ↔ Rate | 有 |
 | P6 | 核心算术分层：读法函数、换算、声明式时间算子，两套取样合一 | 无 |
 
@@ -392,6 +392,16 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
   - 和原方案不同：**没有改 app 的提示词**。提示词由 app 的测试按行数锁定（"网站端只改四行"），而且 app 没有这些仪器；改成在 overview 里带一句 `virtualSensorsNote` 说明这个列表是什么。所以这一项也只需要 hosting，不需要部署任何 functions。
   - 验收：`select.mjs`、`undo.mjs`、`ai-read.mjs`（都在 `instrument-shots.local/`）在 3010 上实测通过；`virtualSensorReadings.test.ts` 6 项。开场快照这一项没有实测（要 owner 登录才能钉），只过了类型检查。
 - **P4**：一张图一个提交，顺序：时间图合并、Readings 表、T(r)、T(θ)、条带读数的曲线拟合。时间图合并是这一期最重的一项：`sensorLogPlot.tsx` 的表头和条带挂到 `linePlot.tsx` 下面，改用它的时间轴和播放线；传感器的温度读数进它的公共轴；CSV 合成一份；`chartManager.tsx`、`chartToggles.tsx`、`playerChartOverlay.tsx` 里录像上不再有单独的 Sensor log；Lab Assistant 的图表清单（`aiChat/agentTools.ts`）跟着改。动手前先读 `linePlot.tsx`（1400 多行）定挂接方式。T(r) 和 T(θ) 要画传感器取到的那条曲线，核心里的 `lineSamples` 和环上的取样现在没有导出，先在 app 仓库导出再同步。
+- **P4 已完成（2026-12-17）**，四个提交（网站 `fa354f5`、`afa8a39`、`badb773`、`0cdf4ba`；核心 app `67a37ed`）：
+  - 时间图：`sensorLogPlot.tsx` 删除。传感器的表头和条带（`sensors/sensorRows.tsx`）挂在 `linePlot.tsx` 的温度区下面：打开的温度类读数（`quantity === 'temp'`）画在公共温度轴上，用传感器的颜色，同一个传感器的几个读数用虚线样式区分；其余读数画在它自己的条带里。条带用 T(t) 的时间轴（film / real / clock 三档）和播放线，悬停两边联动，按一下条带跳到那一帧。有条带时时间轴画在最底下一行，不随条带滚动。没有传感器的录像 T(t) 不变。
+  - CSV 一份：温度计和线的曲线，后面是每个传感器的全部读数（列名如 `S1 Area sensor: T̄ (°C)`）。
+  - 17 号图：`utils/chartOptions.ts` 的 `chartSetupAsRead` 在读入实验时把 `graphsOptions` 和 `chartSettings.onPlayer` 里的 17 当作 T(t)（去重）；照片集上不动，17 在那里是 Readings 表。只改读入的那份，不写回。
+  - Readings 表（照片集）：`instruments/readingsTable.tsx` 加 `instrumentReadings.ts`，列出所有仪器在当前照片上的读数：温度计、thermoruler 的平均、protractor 每一圈的平均、heat flow arrow 的温差 / 方向 / 平均、传感器不需要时钟的每个读数。点一行选中仪器（Shift / Ctrl 多选），有 CSV。Charts 标签的 chip 在照片集上叫 Readings，录像上没有这一项。
+  - T(r) 和 T(θ)：核心新导出 `sensorProfile(sensor, frame)`，给出线下（或环上一圈）的温度曲线和传感器在上面读到的东西；`readSensor` 改用同一组查找函数，基准测试没有读数变化。T(r) 画 Gradient ruler、Front、Edge、Width 线下的曲线，标出拟合的斜线、前沿位置和它的温度、边缘位置和两侧的平台、半高宽；T(θ) 画 Ring 一圈的温度，标出最热、最冷和平均。图上方的色键多出这些传感器。
+  - 曲线拟合：T(t) 的拟合工具打开时，条带里的每个读数用同一个时间窗、同一个模型拟合，虚线画在条带里，结果列在图下方的读数条里，用读数自己的单位（如 `px/√s`、`px²/s`）。在条带上拖动也能选时间窗，选中的窗在每条带里都标出来。拟合曲线只画到这个读数有值的范围（前沿在窗口中途才出现时，之前不画）。拟合曲线的绘制从 `linePlot.tsx` 抽到 `charts/fitCurves.tsx`，温度区和条带共用。
+  - 和原方案不同：T(r) 和 T(θ) 是一个提交（两张图是同一个组件 `profilePlot.tsx`）；Lab Assistant 的图表清单（`agentTools.ts` 的 `CHART_BY_NAME`）本来就没有 Sensor log，不用改；时间轴在有条带时挪到最底下一行（原方案没写）。
+  - 没做的：T(r) 的 Traces、梯度工具、"整段录像的 Y 范围"仍只对 thermoruler；传感器的曲线悬停时画面上不画对应的位置点；叠在播放器上的 T(r) / T(θ) 里传感器曲线没有图例；图表格子很矮时条带区滚动（滚动条隐藏以保持对齐），最大化后全部可见。
+  - 验收：`npm test` 1127 项全过，`tsc -b`、lint 仍是原有基线，`vite build` 通过；无头 Chrome 在录像和视频上实测了时间图（脚本 `timechart.mjs`、`timecsv.mjs`、`fit.mjs`），在照片集上实测了 Readings 表（`readings.mjs`），在录像上实测了 T(r) / T(θ)（`profiles.mjs`）。存量实验里保存的 17 只过了单元测试（`chartOptions.test.ts`），没有在真实录像上验证。
 - **P5**：温度计转出去要删子文档、改 `thermometersId`，转回来反之；撤销要能整步退回。
 - **P6**：只在 P0 的基准全绿的前提下做。做完后新增一种读法是一个函数加一行登记。
 
