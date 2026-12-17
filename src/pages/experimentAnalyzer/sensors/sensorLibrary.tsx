@@ -18,7 +18,15 @@ import { addShapedLine } from '../profileLine/addShapedLine';
 import { HeatFlowIcon, IconSVG, ProtractorIcon, RulerIcon, ThermometerIcon } from '../instruments/instrumentIcons';
 import { SensorGlyph } from './sensorMarker';
 import { calibrationOf, frameOf } from './sensorReadings';
-import { MAX_SENSORS, addLengthScale, addSensor, sayPictureFull, useSensorUi, useSensors } from './sensorStore';
+import {
+  MAX_SENSORS,
+  addLengthScale,
+  addSensor,
+  sayPictureFull,
+  selectSensor,
+  useSensorUi,
+  useSensors,
+} from './sensorStore';
 
 interface Props {
   expId: string;
@@ -77,7 +85,6 @@ const FILTERS: { value: Filter; label: string }[] = [
 const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = false }: Props) => {
   const open = useSensorUi((s) => s.libraryOpen);
   const openLibrary = useSensorUi((s) => s.openLibrary);
-  const select = useSensorUi((s) => s.select);
   const sensors = useSensors(expId);
   const setProfileLineDrawMode = useCommonStore((s) => s.setProfileLineDrawMode);
   const [filter, setFilter] = useState<Filter>('all');
@@ -114,7 +121,7 @@ const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = fa
         type="button"
         className="vsensor-library-scale-key"
         onClick={() => {
-          if (bar) select(bar.id);
+          if (bar) selectSensor(bar.id);
           else if (!addLengthScale(expId, view(), frameOf(buffer))) return;
           openLibrary(false);
         }}

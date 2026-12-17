@@ -3,11 +3,12 @@
 // What a sensor IS — its kinds, its geometry, what it reads from a frame — is the app's
 // (measure/core/virtualSensors.ts, a verbatim copy; edit it in the app repo). Here is the website's side:
 // the list lives ON the experiment (experimentMap[id].sensors, the document's `sensors` field), like its
-// profile lines, so a recording opens with the sensors its owner put on it; which one is selected, hovered
-// or being set up is page state, in the small store below. The thermometers, lines and notes have their
-// own selection (stores/common frameSelection); a sensor is selected on its own, and a press on any of
-// those lets go of it (SensorLayer).
+// profile lines, so a recording opens with the sensors its owner put on it. Which are selected is the frame's
+// own selection (stores/common frameSelection.sensors), one with the thermometers, lines and notes, so any
+// of them are picked and deleted together; which one is hovered or being set up is page state, in the
+// small store below.
 
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { message } from 'antd';
 import useCommonStore from '../../../stores/common';
@@ -31,7 +32,6 @@ const NO_SENSORS: VirtualSensor[] = [];
 const SENSOR_LABEL = /^S(\d+)$/i;
 
 interface SensorUiState {
-  selectedId: string | null;
   hoveredId: string | null;
   /** The library — the gallery a sensor is picked from — is open. */
   libraryOpen: boolean;
@@ -42,7 +42,6 @@ interface SensorUiState {
    * frame, which knows its size and what it shows, puts it on (SensorLayer).
    */
   pendingAdd: SensorKind | null;
-  select: (id: string | null) => void;
   hover: (id: string | null) => void;
   openLibrary: (open?: boolean) => void;
   openSettings: (id: string | null) => void;
@@ -50,12 +49,10 @@ interface SensorUiState {
 }
 
 export const useSensorUi = create<SensorUiState>((set) => ({
-  selectedId: null,
   hoveredId: null,
   libraryOpen: false,
   settingsId: null,
   pendingAdd: null,
-  select: (id) => set((s) => (s.selectedId === id ? s : { selectedId: id })),
   hover: (id) => set((s) => (s.hoveredId === id ? s : { hoveredId: id })),
   openLibrary: (open = true) => set({ libraryOpen: open }),
   openSettings: (id) => set({ settingsId: id }),
@@ -82,6 +79,29 @@ export const useSensors = (expId: string): VirtualSensor[] =>
 
 export const sensorsOf = (expId: string): VirtualSensor[] =>
   tidy(useCommonStore.getState().experimentMap.get(expId)?.sensors);
+
+/** The sensors selected on the frame, by id (the same array until the selection changes). */
+export const useSelectedSensors = (): string[] => useCommonStore((s) => s.frameSelection.sensors);
+
+/**
+ * Select a sensor: alone (`only`), in or out of what is selected (`toggle`: Shift / Ctrl / ⌘ held), or
+ * left as it is when it is already part of the selection (`ensure`: a right-click).
+ */
+export const selectSensor = (id: string, mode: 'only' | 'toggle' | 'ensure' = 'only') =>
+  useCommonStore.getState().selectFrameItem('sensors', id, mode);
+
+/**
+ * The sensors a chart draws strongly, the rest faintly: the one pointed at — on the picture or in a chart —
+ * else those selected. Null while there is neither: all are drawn alike.
+ */
+export const useEmphasizedSensors = (): ReadonlySet<string> | null => {
+  const hoveredId = useSensorUi((s) => s.hoveredId);
+  const selected = useSelectedSensors();
+  return useMemo(
+    () => (hoveredId ? new Set([hoveredId]) : selected.length ? new Set(selected) : null),
+    [hoveredId, selected],
+  );
+};
 
 const write = (expId: string, sensors: VirtualSensor[]) => {
   const state = useCommonStore.getState();
@@ -133,7 +153,8 @@ export function addSensor(
   if (kind === 'scale') {
     const bar = list.find((s) => s.kind === 'scale');
     if (bar) {
-      useSensorUi.getState().select(bar.id);
+      useCommonStore.getState().setHiddenOnFrame(expId, ['sensors'], false);
+      selectSensor(bar.id);
       return bar;
     }
   }
@@ -154,7 +175,9 @@ export function addSensor(
     if (threshold != null) sensor.threshold = threshold;
   }
   write(expId, [...list, sensor]);
-  useSensorUi.getState().select(sensor.id);
+  // (One added while the sensors are hidden shows them again, as with a thermometer or a line.)
+  useCommonStore.getState().setHiddenOnFrame(expId, ['sensors'], false);
+  selectSensor(sensor.id);
   return sensor;
 }
 
@@ -216,8 +239,8 @@ export function removeSensor(expId: string, id: string): void {
     expId,
     sensorsOf(expId).filter((s) => s.id !== id),
   );
+  useCommonStore.getState().deselectFrameItems('sensors', [id]);
   const ui = useSensorUi.getState();
-  if (ui.selectedId === id) ui.select(null);
   if (ui.hoveredId === id) ui.hover(null);
   if (ui.settingsId === id) ui.openSettings(null);
 }

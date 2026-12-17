@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { debounce } from 'lodash';
 import { doc, updateDoc } from 'firebase/firestore';
-import useCommonStore from '../../../stores/common';
+import useCommonStore, { frameSelectionSize } from '../../../stores/common';
 import { firebaseDatabase } from '../../../services/firebase';
 import { LineplotData } from '../../../types';
 import { seriesColor } from '../../../utils/constants';
@@ -29,6 +29,7 @@ import {
   sensorsToKeep,
 } from '../../../measure/core/virtualSensors';
 import { confirmDelete } from '../thermometers/playerContextMenu';
+import { deleteFrameSelection, isToggleClick, selectionKeepers } from '../frameItemSelection';
 import SensorMarker, { SensorGrip } from './sensorMarker';
 import SensorLibrary from './sensorLibrary';
 import SensorSettings from './sensorSettings';
@@ -39,9 +40,11 @@ import {
   hasSettings,
   removeSensor,
   sayPictureFull,
+  selectSensor,
   sensorLabel,
   sensorsOf,
   updateSensor,
+  useSelectedSensors,
   useSensorUi,
   useSensors,
 } from './sensorStore';
@@ -78,10 +81,6 @@ const MIN_SPAN = 16;
 const RING_SNAP = 5;
 // (A ring that is a rectangle is no smaller than this across either way: it is for what is narrow.)
 const MIN_AREA = 24;
-
-// A press on any of these leaves the selected sensor selected: a sensor, and the windows that act on one.
-const KEEPS_SENSOR =
-  '.vsensor-hit, .ant-modal-root, .ant-popover, .ant-select-dropdown, .ant-tooltip, .ant-dropdown, .ant-dropdown-menu-submenu';
 
 /**
  * The owner's sensors are kept on the recording (its document's `sensors`), written a moment after the
@@ -138,9 +137,11 @@ function useSensorPersistence(expId: string): void {
 const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermometer, still }: Props) => {
   const sensors = useSensors(expId);
   const unit = useCommonStore((s) => s.temperatureUnit);
-  const selectedId = useSensorUi((s) => s.selectedId);
+  // Which are selected is the frame's own selection, one with the thermometers, lines and notes.
+  const selected = useSelectedSensors();
+  const frameSelection = useCommonStore((s) => s.frameSelection);
+  const hidden = useCommonStore((s) => !!s.hiddenOnFrame[expId]?.includes('sensors'));
   const hoveredId = useSensorUi((s) => s.hoveredId);
-  const select = useSensorUi((s) => s.select);
   const hover = useSensorUi((s) => s.hover);
   const openSettings = useSensorUi((s) => s.openSettings);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -187,7 +188,6 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
   // Another recording: nothing of the last one's stays selected or open.
   useEffect(() => {
     const ui = useSensorUi.getState();
-    ui.select(null);
     ui.hover(null);
     ui.openSettings(null);
     ui.openLibrary(false);
@@ -195,30 +195,32 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
     setMenuAt(null);
   }, [expId]);
 
-  // The measuring area of the selected sensor a point of the screen is inside, if any. The inside of an
+  // The measuring area of a selected sensor a point of the screen is inside, if any. The inside of an
   // area takes no press (what is under it stays workable), so a right-click there is placed by where it is.
   const areaAt = useCallback(
     (e: MouseEvent): { id: string; probe: number } | null => {
       const svg = svgRef.current;
-      const id = useSensorUi.getState().selectedId;
+      const ids = useCommonStore.getState().frameSelection.sensors;
       const target = e.target as Element | null;
-      if (!svg || !id || !target || target.closest?.('.vsensor-hit')) return null;
+      if (!svg || !ids.length || !target || target.closest?.('.vsensor-hit')) return null;
       if (!svg.parentElement?.contains(target)) return null;
-      const sensor = sensorsOf(expId).find((s) => s.id === id);
-      if (!sensor) return null;
       const at = framePointAt(svg, e.clientX, e.clientY);
-      const probe = sensorProbes(sensor).findIndex((p) => {
-        if (!p.area) return false;
-        const u = (at.fx - p.x) / (p.area.w / 2);
-        const v = (at.fy - p.y) / (p.area.h / 2);
-        return p.area.shape === 'ellipse' ? u * u + v * v <= 1 : Math.abs(u) <= 1 && Math.abs(v) <= 1;
-      });
-      return probe < 0 ? null : { id, probe };
+      for (const sensor of sensorsOf(expId)) {
+        if (!ids.includes(sensor.id)) continue;
+        const probe = sensorProbes(sensor).findIndex((p) => {
+          if (!p.area) return false;
+          const u = (at.fx - p.x) / (p.area.w / 2);
+          const v = (at.fy - p.y) / (p.area.h / 2);
+          return p.area.shape === 'ellipse' ? u * u + v * v <= 1 : Math.abs(u) <= 1 && Math.abs(v) <= 1;
+        });
+        if (probe >= 0) return { id: sensor.id, probe };
+      }
+      return null;
     },
     [expId],
   );
 
-  // A right-click INSIDE a measuring area of the selected sensor is that probe's menu too: caught on its
+  // A right-click INSIDE a measuring area of a selected sensor is that probe's menu too: caught on its
   // way down, before the player's own menu hears of it.
   useEffect(() => {
     const onContext = (e: MouseEvent) => {
@@ -237,42 +239,16 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
   const askDeleteRef = useRef(askDelete);
   askDeleteRef.current = askDelete;
 
-  // A press anywhere else lets go of the selected sensor; Delete takes it off, Escape lets go of it.
+  // A press anywhere else lets go of what is selected, and Delete takes it off: the frame selection's own
+  // (frameItemSelection.ts). One press it must not hear as "elsewhere": the right button inside a selected
+  // sensor's measuring area, which is on its way to that probe's menu.
   useEffect(() => {
-    const onDown = (e: PointerEvent) => {
-      if ((e.target as Element | null)?.closest?.(KEEPS_SENSOR)) return;
-      // The right button inside one of its measuring areas is on its way to that probe's menu.
-      if (e.button === 2 && areaAt(e)) return;
-      useSensorUi.getState().select(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      const id = useSensorUi.getState().selectedId;
-      if (!id) return;
-      const el = document.activeElement as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
-      // …or a key meant for an open window: the library, a sensor's settings, a confirm.
-      const ui = useSensorUi.getState();
-      if (ui.libraryOpen || ui.settingsId || el?.closest?.('.ant-modal-root')) return;
-      if (e.key === 'Escape') {
-        useSensorUi.getState().select(null);
-        return;
-      }
-      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-      const sensor = useCommonStore
-        .getState()
-        .experimentMap.get(expId)
-        ?.sensors?.find((s) => s.id === id);
-      if (!sensor) return;
-      e.preventDefault();
-      askDeleteRef.current(sensor);
-    };
-    document.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
+    const keep = (e: PointerEvent) => e.button === 2 && !!areaAt(e);
+    selectionKeepers.add(keep);
     return () => {
-      document.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
+      selectionKeepers.delete(keep);
     };
-  }, [expId, areaAt]);
+  }, [areaAt]);
 
   const startDrag = (
     e: ReactPointerEvent,
@@ -282,7 +258,13 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
   ) => {
     if (e.button === 2) return; // a right-click opens its menu (onContextMenu)
     e.preventDefault();
-    select(start.id);
+    // Shift / Ctrl / ⌘ held: in or out of what is selected, and no drag (as on a thermometer).
+    if (isToggleClick(e)) {
+      selectSensor(start.id, 'toggle');
+      setMenuAt(null);
+      return;
+    }
+    selectSensor(start.id);
     // Its menu, left open by a pick in it (a shape shows on the frame at once), is in the way of the drag
     // that follows — and hears nothing of this press, which is kept from the page.
     setMenuAt(null);
@@ -347,15 +329,18 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
   const frame = frameOf(buffer);
   const cal = calibrationOf(sensors);
   const laidOut = size.w > 0 && size.h > 0;
-  // The selected one last: on top, so its handles are never under another sensor.
+  // The selected last: on top, so their handles are never under another sensor.
   const order = sensors
     .map((sensor, place) => ({ sensor, place }))
-    .sort((p, q) => Number(p.sensor.id === selectedId) - Number(q.sensor.id === selectedId));
+    .sort((p, q) => Number(selected.includes(p.sensor.id)) - Number(selected.includes(q.sensor.id)));
+  // Several things selected on the frame, of whatever kinds: a right-click is about them all.
+  const selectedCount = frameSelectionSize(frameSelection);
 
   return (
     <>
       <svg ref={svgRef} className="vsensor-layer" style={layerStyle}>
         {laidOut &&
+          !hidden &&
           order.map(({ sensor, place }) => {
             const reading = liveReading(sensor, frame, cal, thermalData, currFrameIndex);
             return (
@@ -375,17 +360,17 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
                 frameH={frame?.height ?? 160}
                 frame={frame}
                 turn={turn}
-                selected={sensor.id === selectedId}
+                selected={selected.includes(sensor.id)}
                 hovered={sensor.id === hoveredId}
                 onGrip={(e, grip, handle) => startDrag(e, sensor, grip, handle)}
                 onHover={(over) => hover(over ? sensor.id : null)}
                 onSettings={() => {
-                  select(sensor.id);
+                  selectSensor(sensor.id);
                   // (A kind with nothing to set up has no settings: its menu holds everything it has.)
                   if (hasSettings(sensor.kind)) openSettings(sensor.id);
                 }}
                 onMenu={(e, probe) => {
-                  select(sensor.id);
+                  selectSensor(sensor.id, 'ensure');
                   setMenuAt({ id: sensor.id, probe, x: e.clientX, y: e.clientY });
                 }}
               />
@@ -399,6 +384,7 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
         frame={frame}
         thermalData={thermalData}
         currFrameIndex={currFrameIndex}
+        selection={selectedCount > 1 ? { count: selectedCount, onDelete: deleteFrameSelection } : null}
         onDelete={askDelete}
         onClose={closeMenu}
       />

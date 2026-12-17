@@ -17,7 +17,16 @@ import {
 } from '../../../measure/core/virtualSensors';
 import { chartChrome, TOOLTIP_BG } from '../charts/chartLabels';
 import { calibrationOf, frameOf, isFahrenheit, liveReading, sensorLog, stripAxis, waitsFor } from './sensorReadings';
-import { onDark, sensorLabel, updateSensor, useSensorUi, useSensors } from './sensorStore';
+import { isToggleClick } from '../frameItemSelection';
+import {
+  onDark,
+  selectSensor,
+  sensorLabel,
+  updateSensor,
+  useEmphasizedSensors,
+  useSensorUi,
+  useSensors,
+} from './sensorStore';
 
 /** One line of a strip: one reading of one sensor. */
 interface Curve {
@@ -148,10 +157,8 @@ const SensorRows = ({
   const sensors = useDeferredValue(liveSensors);
   const unit = useCommonStore((s) => s.temperatureUnit);
   const fahrenheit = isFahrenheit(unit);
-  const hoveredId = useSensorUi((s) => s.hoveredId);
-  const selectedId = useSensorUi((s) => s.selectedId);
+  const emphasis = useEmphasizedSensors();
   const hover = useSensorUi((s) => s.hover);
-  const select = useSensorUi((s) => s.select);
   const chrome = chartChrome(onPlayer);
   const cal = useMemo(() => calibrationOf(sensors), [sensors]);
 
@@ -206,8 +213,8 @@ const SensorRows = ({
   const live = new Map(
     rows.map((r) => [r.sensor.id, liveReading(r.sensor, frame, cal, thermalData, currFrameIndex)] as const),
   );
-  const emphasis = hoveredId ?? selectedId;
-  const emphasized = emphasis != null && rows.some((r) => r.sensor.id === emphasis) ? emphasis : null;
+  // (A sensor with nothing to draw has no row: pointing at it dims none of the others.)
+  const emphasized = emphasis && rows.some((r) => emphasis.has(r.sensor.id)) ? emphasis : null;
 
   const ownMax = table.length ? (table[table.length - 1].t as number) : 0;
   const maxTime = timeAxis?.max ?? ownMax;
@@ -234,7 +241,7 @@ const SensorRows = ({
     <div className="vsensor-log-strips">
       {rows.map((row, n) => {
         const { sensor, place } = row;
-        const dim = emphasized != null && emphasized !== sensor.id;
+        const dim = emphasized != null && !emphasized.has(sensor.id);
         const spec = SENSOR_SPECS[sensor.kind];
         const values = live.get(sensor.id)?.values;
         const drawn = new Set(loggedChannels(sensor).map((c) => c.key));
@@ -252,7 +259,7 @@ const SensorRows = ({
               className={`vsensor-hit vsensor-log-head${n === 0 && cornerRoom ? ' is-first' : ''}${dim ? ' is-dim' : ''}`}
               onPointerEnter={() => hover(sensor.id)}
               onPointerLeave={() => hover(null)}
-              onClick={() => select(sensor.id)}
+              onClick={(e) => selectSensor(sensor.id, isToggleClick(e) ? 'toggle' : 'only')}
             >
               <span
                 className="vsensor-log-name"
@@ -349,7 +356,7 @@ const SensorRows = ({
                         cursor={{ stroke: chrome.neutral ?? '#8c8c8c', strokeWidth: 1 }}
                       />
                       {strip.curves.map((curve) => {
-                        const strong = emphasized === curve.sensor.id;
+                        const strong = !!emphasized?.has(curve.sensor.id);
                         const faint = emphasized != null && !strong;
                         return (
                           <Line

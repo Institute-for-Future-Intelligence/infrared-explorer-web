@@ -172,23 +172,30 @@ const readInitialQaModel = (): QaModel => {
 };
 
 // ---- Analyzer frame selection ----
-// What's selected on the frame: any mix of thermometers, T(r) profile lines and annotation notes, by id.
+// What's selected on the frame: any mix of thermometers, T(r) profile lines, virtual sensors and annotation
+// notes, by id.
 // A plain click selects just the item clicked; Shift / Ctrl / ⌘-click adds or removes one, so several
 // can be deleted together (see frameItemSelection.ts).
 export interface FrameSelection {
   thermometers: string[];
   profileLines: string[];
+  sensors: string[];
   annotations: string[];
 }
 export type FrameItemKind = keyof FrameSelection;
-export const emptyFrameSelection = (): FrameSelection => ({ thermometers: [], profileLines: [], annotations: [] });
+export const emptyFrameSelection = (): FrameSelection => ({
+  thermometers: [],
+  profileLines: [],
+  sensors: [],
+  annotations: [],
+});
 export const frameSelectionSize = (sel: FrameSelection) =>
-  sel.thermometers.length + sel.profileLines.length + sel.annotations.length;
+  sel.thermometers.length + sel.profileLines.length + sel.sensors.length + sel.annotations.length;
 
 // What the player's right-click Hide submenu hides on the frame, kind by kind: thermometers, the three
-// line tools (a folded thermoruler is a thermoruler) and annotations. Hidden items are only not
-// drawn — they stay in the experiment, the charts and the AI's data.
-export type FrameHideKind = 'thermometers' | 'ruler' | 'arc' | 'flow' | 'annotations';
+// line tools (a folded thermoruler is a thermoruler), the virtual sensors and annotations. Hidden items are
+// only not drawn — they stay in the experiment, the charts and the AI's data.
+export type FrameHideKind = 'thermometers' | 'ruler' | 'arc' | 'flow' | 'sensors' | 'annotations';
 export const lineHideKind = (line: ProfileLine): FrameHideKind => {
   const kind = lineKind(line);
   return kind === 'path' ? 'ruler' : kind;
@@ -203,6 +210,7 @@ function showOrHideOnFrame(state: CommonStoreState, expId: string, kinds: FrameH
   state.hiddenOnFrame[expId] = next;
   if (!hidden) return;
   if (kinds.includes('thermometers')) state.frameSelection.thermometers = [];
+  if (kinds.includes('sensors')) state.frameSelection.sensors = [];
   if (kinds.includes('annotations')) state.frameSelection.annotations = [];
   const lines = state.experimentMap.get(expId)?.profileLines ?? [];
   const hiddenLines = new Set(lines.filter((l) => kinds.includes(lineHideKind(l))).map((l) => l.id));
@@ -266,6 +274,7 @@ export function buildAnalyzerSnapshot(state: CommonStoreState, expId: string): A
     selection: {
       thermometers: [...state.frameSelection.thermometers],
       profileLines: [...state.frameSelection.profileLines],
+      sensors: [...state.frameSelection.sensors],
       annotations: [...state.frameSelection.annotations],
     },
   };
@@ -336,9 +345,11 @@ function applyAnalyzerSnapshot(state: CommonStoreState, expId: string, snap: Ana
   // Drop any selection/hover whose target the restore removed.
   const lineIds = new Set(snap.profileLines.map((l) => l.id));
   const annotationIds = new Set(snap.annotations.map((a) => a.id));
+  const sensorIds = new Set((state.experimentMap.get(expId)?.sensors ?? []).map((s) => s.id));
   state.frameSelection = {
     thermometers: snap.selection.thermometers.filter((id) => state.thermometerMap.has(id)),
     profileLines: snap.selection.profileLines.filter((id) => lineIds.has(id)),
+    sensors: (snap.selection.sensors ?? []).filter((id) => sensorIds.has(id)),
     annotations: snap.selection.annotations.filter((id) => annotationIds.has(id)),
   };
   if (state.hoveredThermometerId && !state.thermometerMap.has(state.hoveredThermometerId))
@@ -433,7 +444,10 @@ interface CommonStoreState {
   clearFrameSelection: () => void;
   // Delete these thermometers and T(r) lines in a single store write, so with the notes deleted alongside
   // them the whole deletion is one undo step. The notes live in <Annotations>, which removes its own.
-  removeFrameItems: (expId: string, items: Pick<FrameSelection, 'thermometers' | 'profileLines'>) => void;
+  removeFrameItems: (
+    expId: string,
+    items: Pick<FrameSelection, 'thermometers' | 'profileLines'> & { sensors?: string[] },
+  ) => void;
 
   // Armed when the user clicks the toolbar "Add line" button: the image shows a crosshair and the next
   // press-drag-release on the frame draws the transect (see ProfileLineOverlay). Transient UI state, not
@@ -941,12 +955,13 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         if (frameSelectionSize(state.frameSelection) > 0) state.frameSelection = emptyFrameSelection();
       });
     },
-    removeFrameItems(expId, { thermometers, profileLines }) {
+    removeFrameItems(expId, { thermometers, profileLines, sensors = [] }) {
       immerSet((state) => {
         const exp = state.experimentMap.get(expId);
         if (!exp) return;
         const dropT = new Set(thermometers);
         const dropL = new Set(profileLines);
+        const dropS = new Set(sensors);
         // What stays keeps its label and colour (see removeThermometer / removeProfileLine).
         if (dropT.size) settleThermometersOf(state, expId);
         const lines = dropL.size ? settleLines(exp.profileLines ?? []) : (exp.profileLines ?? []);
@@ -955,9 +970,13 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
           ...exp,
           thermometersId: (exp.thermometersId ?? []).filter((id) => !dropT.has(id)),
           profileLines: lines.filter((l) => !dropL.has(l.id)),
+          // (The list as the document has it: an entry of a kind this version does not know is never one
+          // of those selected, and stays.)
+          ...(dropS.size && exp.sensors ? { sensors: exp.sensors.filter((s) => !dropS.has(s?.id)) } : {}),
         });
         dropFromFrameSelection(state, 'thermometers', dropT);
         dropFromFrameSelection(state, 'profileLines', dropL);
+        dropFromFrameSelection(state, 'sensors', dropS);
         if (state.hoveredThermometerId && dropT.has(state.hoveredThermometerId)) state.hoveredThermometerId = null;
         if (state.hoveredProfileLineId && dropL.has(state.hoveredProfileLineId)) state.hoveredProfileLineId = null;
       });

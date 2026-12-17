@@ -11,6 +11,7 @@ import { PATH_MAX_POINTS } from '../../../measure/core/probeShapes';
 import { framePointAt } from '../../../measure/framePointer';
 import { setArcRings, setFlowOption } from '../profileLine/addShapedLine';
 import { instrumentOf } from '../instruments/instruments';
+import { sensorsOf } from '../sensors/sensorStore';
 import {
   deleteItem,
   instrumentMenuItems,
@@ -64,12 +65,14 @@ export const confirmDeleteProfileLine = (expId: string, id: string) => {
 };
 
 // The kinds on the frame — what the Clear and Hide submenus list: thermometers, the three line tools (a
-// folded thermoruler is a thermoruler) and annotations — each with its plural and its icon.
+// folded thermoruler is a thermoruler), the virtual sensors and annotations — each with its plural and its
+// icon.
 const FRAME_KINDS: { kind: FrameHideKind; noun: string; icon: ReactNode }[] = [
   { kind: 'thermometers', noun: 'thermometers', icon: MENU_ICONS.thermometer },
   { kind: 'ruler', noun: 'thermorulers', icon: MENU_ICONS.line },
   { kind: 'arc', noun: 'thermoprotractors', icon: MENU_ICONS.protractor },
   { kind: 'flow', noun: 'heat flow arrows', icon: MENU_ICONS.heatFlow },
+  { kind: 'sensors', noun: 'sensors', icon: MENU_ICONS.sensorType },
   { kind: 'annotations', noun: 'annotations', icon: MENU_ICONS.annotation },
 ];
 
@@ -135,6 +138,18 @@ const confirmClearLineKind = (expId: string, kind: FrameHideKind, noun: string) 
   confirmDelete(
     `Clear all ${noun}?`,
     () => useCommonStore.getState().removeFrameItems(expId, { thermometers: [], profileLines: ids }),
+    undefined,
+    'Clear',
+  );
+};
+
+// Ask, then delete every virtual sensor (the length scale with them).
+const confirmClearSensors = (expId: string) => {
+  const ids = sensorsOf(expId).map((s) => s.id);
+  if (ids.length === 0) return;
+  confirmDelete(
+    'Clear all sensors?',
+    () => useCommonStore.getState().removeFrameItems(expId, { thermometers: [], profileLines: [], sensors: ids }),
     undefined,
     'Clear',
   );
@@ -365,7 +380,10 @@ export const buildPlayerContextMenu = ({
       ? thermometersId.length > 0
       : kind === 'annotations'
         ? annotationCount > 0
-        : (profileLines ?? []).some((l) => lineHideKind(l) === kind),
+        : kind === 'sensors'
+          ? // (Read as the menu is built: the player draws again whenever its experiment changes.)
+            sensorsOf(expId).length > 0
+          : (profileLines ?? []).some((l) => lineHideKind(l) === kind),
   );
   if (present.length > 0) {
     const clearItems: NonNullable<MenuProps['items']> = present.map(({ kind, noun, icon }) => ({
@@ -377,7 +395,9 @@ export const buildPlayerContextMenu = ({
           ? confirmDeleteAllThermometers(expId)
           : kind === 'annotations'
             ? onDeleteAllAnnotations()
-            : confirmClearLineKind(expId, kind, noun),
+            : kind === 'sensors'
+              ? confirmClearSensors(expId)
+              : confirmClearLineKind(expId, kind, noun),
     }));
     if (onDeleteEverything) {
       // Everything on the frame — thermometers, lines and notes, shown or hidden — behind one confirm.

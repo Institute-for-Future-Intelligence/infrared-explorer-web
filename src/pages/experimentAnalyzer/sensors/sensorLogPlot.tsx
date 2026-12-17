@@ -9,7 +9,8 @@ import ChartMenu, { ChartPlaceholder } from '../charts/chartMenu';
 import { useChartClose, useChartMaximize, useChartOverlay } from '../charts/useChartOverlay';
 import { calibrationOf, frameOf, isFahrenheit, liveReading, sampleTimes, sensorLog } from './sensorReadings';
 import SensorRows from './sensorRows';
-import { sensorLabel, useSensorUi, useSensors } from './sensorStore';
+import { isToggleClick } from '../frameItemSelection';
+import { selectSensor, sensorLabel, useEmphasizedSensors, useSensorUi, useSensors } from './sensorStore';
 
 interface Props {
   expId: string;
@@ -49,10 +50,8 @@ const SensorLogPlot = ({
   const sensors = useDeferredValue(liveSensors);
   const unit = useCommonStore((s) => s.temperatureUnit);
   const fahrenheit = isFahrenheit(unit);
-  const hoveredId = useSensorUi((s) => s.hoveredId);
-  const selectedId = useSensorUi((s) => s.selectedId);
+  const emphasis = useEmphasizedSensors();
   const hover = useSensorUi((s) => s.hover);
-  const select = useSensorUi((s) => s.select);
   const openLibrary = useSensorUi((s) => s.openLibrary);
   const overlay = useChartOverlay(expId, ExperimentGraphOption.sensorLog);
   const { maximized, toggle: toggleMaximize } = useChartMaximize(
@@ -91,8 +90,7 @@ const SensorLogPlot = ({
   const live = new Map(
     measuring.map((s) => [s.id, liveReading(s, frame, cal, timed ? thermalData : null, currFrameIndex)] as const),
   );
-  const emphasis = hoveredId ?? selectedId;
-  const emphasized = emphasis != null && measuring.some((s) => s.id === emphasis) ? emphasis : null;
+  const emphasized = emphasis && measuring.some((s) => emphasis.has(s.id)) ? emphasis : null;
   const menu = (onExportCSV: () => void) => (
     <ChartMenu
       onSavePNG={() =>
@@ -161,10 +159,10 @@ const SensorLogPlot = ({
                 return (
                   <tr
                     key={`${l.sensor.id}:${l.channel.key}`}
-                    className={`vsensor-hit${first ? ' vsensor-log-first' : ''}${emphasized === l.sensor.id ? ' is-emphasized' : ''}`}
+                    className={`vsensor-hit${first ? ' vsensor-log-first' : ''}${emphasized?.has(l.sensor.id) ? ' is-emphasized' : ''}`}
                     onPointerEnter={() => hover(l.sensor.id)}
                     onPointerLeave={() => hover(null)}
-                    onClick={() => select(l.sensor.id)}
+                    onClick={(e) => selectSensor(l.sensor.id, isToggleClick(e) ? 'toggle' : 'only')}
                   >
                     <td style={{ color: seriesColor(l.sensor, l.place), fontWeight: 600 }}>
                       {first ? sensorLabel(l.sensor, l.place) : ''}
