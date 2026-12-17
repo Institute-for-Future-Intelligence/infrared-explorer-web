@@ -17,10 +17,11 @@ import {
   VirtualSensor,
   cleanSensors,
   defaultThreshold,
+  isRegionKind,
   newSensorPoints,
+  sensorsToKeep,
 } from '../../../measure/core/virtualSensors';
 import { freeColorIndex, freeNumber } from '../../../utils/sensorIdentity';
-import { isRegionKind } from './regionTypes';
 
 /** How many sensors one recording carries: past this the picture is all instruments. */
 export const MAX_SENSORS = 12;
@@ -77,7 +78,9 @@ const write = (expId: string, sensors: VirtualSensor[]) => {
   const state = useCommonStore.getState();
   const exp = state.experimentMap.get(expId);
   if (!exp) return;
-  state.setExperiment(expId, { ...exp, sensors });
+  // What the list holds of kinds this version does not know (a later app's) stays in it, untouched and
+  // unseen: this page neither draws nor reads those, and they are not its to drop.
+  state.setExperiment(expId, { ...exp, sensors: sensorsToKeep(sensors, exp.sensors) as VirtualSensor[] });
 };
 
 const newId = () =>
@@ -126,7 +129,7 @@ export function addSensor(
     }
   }
   // Staggered a little, so a second sensor of a kind does not land exactly on the first.
-  // (A region sensor may be another kind by now than the one it was put down as: regionTypes.ts.)
+  // (A region sensor may be another kind by now than the one it was put down as: the core's asSensorType.)
   const same = list.filter((s) => s.kind === kind || (isRegionKind(kind) && isRegionKind(s.kind))).length;
   const shift = (same % 4) * 0.06 * Math.min(view.width, view.height);
   const points = newSensorPoints(kind, view.width / 2 + shift, view.height / 2 + shift, view.width, view.height);
@@ -152,6 +155,21 @@ export function updateSensor(expId: string, sensor: VirtualSensor): void {
     expId,
     sensorsOf(expId).map((s) => (s.id === sensor.id ? sensor : s)),
   );
+}
+
+/**
+ * Give a sensor a name — or, with nothing, take it off: it goes back to an S-number, the one it holds by
+ * its place where that is free, else the lowest one that is (as a thermometer's cleared name does).
+ */
+export function renameSensor(expId: string, id: string, name: string | undefined): void {
+  const list = sensorsOf(expId);
+  const place = list.findIndex((s) => s.id === id);
+  if (place < 0) return;
+  const others = list.filter((s) => s.id !== id);
+  const taken = (label: string) => others.some((s, i) => sensorLabel(s, i < place ? i : i + 1) === label);
+  const typed = name?.trim();
+  const next = typed || (taken(`S${place + 1}`) ? `S${freeNumber(others, SENSOR_LABEL)}` : `S${place + 1}`);
+  updateSensor(expId, { ...list[place], name: next });
 }
 
 export function removeSensor(expId: string, id: string): void {

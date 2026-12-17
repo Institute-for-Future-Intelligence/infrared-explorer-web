@@ -13,6 +13,7 @@ import {
   SensorParam,
   VirtualSensor,
   addSensorProbe,
+  asSensorType,
   defaultThreshold,
   formatSensorValue,
   loggedChannels,
@@ -21,11 +22,12 @@ import {
   sensorChannels,
   sensorParam,
   sensorProbes,
+  sensorTypeName,
+  sensorTypes,
   shapeSensorProbe,
 } from '../../../measure/core/virtualSensors';
 import { confirmDelete } from '../thermometers/playerContextMenu';
 import { calibrationOf, frameOf, isFahrenheit, lengthText, liveReading, probeReadouts } from './sensorReadings';
-import { REGION_KINDS, asRegionType, regionTypeName } from './regionTypes';
 import {
   MAX_SENSORS,
   REFERENCE_COLOR,
@@ -173,8 +175,8 @@ const SensorSettings = ({ expId, buffer, thermalData, currFrameIndex, view }: Pr
           <Select<SensorKind>
             id="vsensor-type"
             value={sensor.kind}
-            options={REGION_KINDS.map((kind) => ({ value: kind, label: regionTypeName(kind) }))}
-            onChange={(kind) => updateSensor(expId, asRegionType(sensor, kind, frame))}
+            options={sensorTypes(sensor.kind).map((kind) => ({ value: kind, label: sensorTypeName(kind) }))}
+            onChange={(kind) => updateSensor(expId, asSensorType(sensor, kind, frame))}
           />
         </div>
       )}

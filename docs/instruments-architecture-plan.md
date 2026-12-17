@@ -1,6 +1,6 @@
 # 画面上的仪器：统一模型的重构方案
 
-状态：**方案稿 v1，2026-12-17，未实施。** 起因是用户要求"从底层思考：基础仪器（温度计、thermoruler、thermoprotractor、heat flow arrow）和新加的 16 种虚拟传感器，应该怎么设计最合理"。本稿是讨论后的结论。标"待定"的地方写了默认做法，用户没有另说就按默认做。
+状态：**方案稿 v1，2026-12-17；实施进度见 §6（P0、P1 已完成）。** 起因是用户要求"从底层思考：基础仪器（温度计、thermoruler、thermoprotractor、heat flow arrow）和新加的 16 种虚拟传感器，应该怎么设计最合理"。本稿是讨论后的结论。标"待定"的地方写了默认做法，用户没有另说就按默认做。
 
 ## 0. 一句话结论
 
@@ -351,7 +351,7 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 | 期 | 内容 | 用户看得到的变化 |
 |---|---|---|
 | P0（已完成） | 基准测试：现有 20 种仪器在固定帧上的每个读数；改动前每种仪器的画面截图 | 无 |
-| P1 | 登记表（核心）、适配层、不认识的条目保留、`regionTypes` 搬进核心 | 无 |
+| P1（已完成） | 登记表（核心）、适配层、不认识的条目保留、`regionTypes` 搬进核心 | 无 |
 | P2 | 界面：工具栏三段加 Area、More 弹窗、菜单标题行、line 和 pair 两组的 Type、读数的选择（§4.5） | 有 |
 | P3 | 上层合一：传感器进 `frameSelection`（混合多选、Delete 键）、撤销 / 重做、开场快照、AI 读取 | 有 |
 | P4 | 图表：T(t) 和 Sensor log 并成一张时间图；每张图向所有有对应读数的仪器开放（§4.4） | 有 |
@@ -366,6 +366,12 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
   - 读数有意要变时：`UPDATE_BASELINE=1 npm test` 重写数值文件，提交前看它的 diff，每一行都是一个用户会看到变化的读数。
   - 截图脚本和图在 `instrument-shots.local/`（被 `*.local` 忽略，不进仓库）：`shots.mjs` 在 3010 的 dev server 上打开一段公开的录像、一段视频、一组照片，逐个放上仪器截图（未选中和选中各一张，另加一张多个仪器加图表的整页），`compare.mjs` 逐张比较两次运行。改动前的一套在 `before/`（225 张；同一份代码连拍两遍，224 张逐字节相同，另一张每个通道最多差 1/255）。P1 之后跑 `node instrument-shots.local/shots.mjs after`，再跑 `node instrument-shots.local/compare.mjs before after`。
 - **P1**：登记表在 app 仓库写，同步过来。还 CLAUDE.md 里记的那笔账：`REGION_KINDS`、`isRegionKind`、`regionTypeName`、`asRegionType` 及测试搬进核心，类型的菜单名成为登记表的字段，网站的 `regionTypes.ts` 删除。
+- **P1 已完成（2026-12-17）**：
+  - 登记表：app 的 `src/lib/instruments.ts`（同步到 `src/measure/core/instruments.ts`），`INSTRUMENT_SPECS` 20 行，传感器的行从 `SENSOR_SPECS` 读出，另加形态、读法、换算三列；`INSTRUMENT_KINDS` 按 Points / Lines / Areas 排。
+  - Type 进核心：`SensorSpec.typeName`、`typeGroup`，`sensorTypes`、`asSensorType`（原 `asRegionType`）、`sensorTypeName`；网站的 `regionTypes.ts` 已删，测试并入 `src/measure/instruments.test.ts`。
+  - 适配层：`src/pages/experimentAnalyzer/instruments/instruments.ts`。`listInstruments` 把三处合成一个列表（每项带种类、标签、颜色、登记表的行和存储里的原样），`renameInstrument`、`removeInstrument` 按存储分发到原有的 action。传感器清空名字时回到 S 编号（`renameSensor`）。
+  - 不认识的条目：`unknownSensors`、`sensorsToKeep`（核心）。网站写 `sensors` 的四处（store 的 `write`、owner 的保存、两处复制）都带上不认识的种类，排在认识的后面。`profileLines` 上不认识的字段经 `unknownLineFields` 原样写回；带不认识形状的线仍按两端之间的线段画（这是 app 定的退路），没有改成"不画"。
+  - 验收：`npm test` 1087 项全过，`tsc -b` 仍是原有的 2 条，`vite build` 通过。截图 225 张和 P0 的逐张对比：224 张逐字节相同，另一张（录像上选中的椭圆温度计）有 2 个像素差 4/255，和 P0 自己连拍两遍时的抖动同类。
 - **P2**：读数的选择单独一个提交。核心（app 仓库改，再同步）：`primary` 字段、读数的 `meaning`、`cleanSensor` 保留空的 `log`、Type 转换按 `meaning` 保留读数。网站：菜单加 `Reading ▸`，`sensorLogPlot.tsx` 的 chip 从"只画它"改成开关，`sensorSettings.tsx` 删 Readings 清单，`sensorReadings.ts` 的 `labelChannel` 改读 `primary`。
 - **P3**：四项各一个提交。`frameSelection` 加 `sensors`，`useSensorUi.selectedId` 删除；`AnalysisEditSnapshot` 加 `sensors`；`Presentation` 加可选的 `sensors`；AI 一项要动 `labProjects/cloudTake.ts` 和 app 的提示词，可以单独排后。
 - **P4**：一张图一个提交，顺序：时间图合并、Readings 表、T(r)、T(θ)、条带读数的曲线拟合。时间图合并是这一期最重的一项：`sensorLogPlot.tsx` 的表头和条带挂到 `linePlot.tsx` 下面，改用它的时间轴和播放线；传感器的温度读数进它的公共轴；CSV 合成一份；`chartManager.tsx`、`chartToggles.tsx`、`playerChartOverlay.tsx` 里录像上不再有单独的 Sensor log；Lab Assistant 的图表清单（`aiChat/agentTools.ts`）跟着改。动手前先读 `linePlot.tsx`（1400 多行）定挂接方式。T(r) 和 T(θ) 要画传感器取到的那条曲线，核心里的 `lineSamples` 和环上的取样现在没有导出，先在 app 仓库导出再同步。

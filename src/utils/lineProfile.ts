@@ -109,6 +109,27 @@ export const newLineIdentity = (
   colorIndex: freeColorIndex(lines),
 });
 
+// What a profile line is known to carry here. Anything else on one was put there by a later version — a
+// shape this page does not know, which it draws as the segment between its two ends — and is written back
+// as it came: it is not this version's to drop (docs/instruments-architecture-plan.md §5).
+const PROFILE_LINE_FIELDS = new Set([
+  'id',
+  'name',
+  'colorIndex',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'lengthCm',
+  'arc',
+  'flow',
+  'path',
+]);
+export const unknownLineFields = (line: object): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(line).filter(([key, value]) => !PROFILE_LINE_FIELDS.has(key) && value !== undefined),
+  );
+
 // What a line is called in a sentence ("Delete this …?").
 export const LINE_NOUN: Record<LineKind, string> = {
   ruler: 'thermoruler',

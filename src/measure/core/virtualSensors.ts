@@ -236,9 +236,20 @@ export const CONDUCTIVITIES: SensorPreset[] = [
   { name: 'Polystyrene foam', value: 0.03 },
 ];
 
+/**
+ * The kinds that are one instrument read in different ways: put on the picture, dragged and sized alike,
+ * so one of them is turned into another where it stands (asSensorType). `region`: the kinds that read a
+ * box.
+ */
+export type SensorTypeGroup = 'region';
+
 export interface SensorSpec {
   kind: SensorKind;
   name: string;
+  /** Its name as a "Type" menu lists it: without the word the kinds end in ("Heat Loss"). */
+  typeName: string;
+  /** The kinds it can be turned into in place are the others of this group; absent = none. */
+  typeGroup?: SensorTypeGroup;
   geometry: SensorGeometry;
   group: SensorGroup;
   /** One line: what it measures. */
@@ -311,6 +322,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   delta: {
     kind: 'delta',
     name: 'Differential thermometer',
+    typeName: 'Differential Thermometer',
     geometry: 'pair',
     group: 'difference',
     what: 'How much warmer one place is than another, B − A. More can be added, each a point or an area, and each read against A, the reference.',
@@ -337,6 +349,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   rate: {
     kind: 'rate',
     name: 'Rate sensor',
+    typeName: 'Rate',
     geometry: 'point',
     group: 'time',
     what: 'How fast a point is heating or cooling, dT/dt.',
@@ -357,6 +370,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   gradient: {
     kind: 'gradient',
     name: 'Gradient ruler',
+    typeName: 'Gradient Ruler',
     geometry: 'line',
     group: 'gradient',
     what: 'The slope of the temperature along a line, dT/dx, from A to B.',
@@ -382,6 +396,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   flux: {
     kind: 'flux',
     name: 'Heat flux sensor',
+    typeName: 'Heat Flux',
     geometry: 'ring',
     group: 'gradient',
     what: 'Which way heat runs across a small disc or rectangle, and how steeply the temperature falls there.',
@@ -414,6 +429,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   front: {
     kind: 'front',
     name: 'Front sensor',
+    typeName: 'Front',
     geometry: 'line',
     group: 'line',
     what: 'Where along a line the temperature crosses a set value, measured from A.',
@@ -439,6 +455,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   width: {
     kind: 'width',
     name: 'Width sensor',
+    typeName: 'Width',
     geometry: 'line',
     group: 'line',
     what: 'The width of a warm or cold spot across a line, at half its height.',
@@ -469,6 +486,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   edge: {
     kind: 'edge',
     name: 'Edge sensor',
+    typeName: 'Edge',
     geometry: 'line',
     group: 'line',
     what: 'Where along a line the temperature changes most sharply, and by how much.',
@@ -501,6 +519,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   ring: {
     kind: 'ring',
     name: 'Ring sensor',
+    typeName: 'Ring',
     geometry: 'ring',
     group: 'difference',
     what: 'Round a circle or an ellipse: where it is hottest and where coldest, and the spread between the two.',
@@ -543,6 +562,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   loss: {
     kind: 'loss',
     name: 'Heat loss sensor',
+    typeName: 'Heat Loss',
+    typeGroup: 'region',
     geometry: 'box',
     group: 'radiation',
     what: 'What a surface gives off to its surroundings, by radiation and by convection, per square meter.',
@@ -596,6 +617,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   area: {
     kind: 'area',
     name: 'Area sensor',
+    typeName: 'Area',
+    typeGroup: 'region',
     geometry: 'box',
     group: 'region',
     what: 'A region’s mean temperature, how uneven it is (σ), and its hottest and coldest points.',
@@ -626,6 +649,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   isoArea: {
     kind: 'isoArea',
     name: 'Isotherm area sensor',
+    typeName: 'Isotherm Area',
+    typeGroup: 'region',
     geometry: 'box',
     group: 'region',
     what: 'How much of a region is hotter (or colder) than a set temperature.',
@@ -651,6 +676,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   hotSpot: {
     kind: 'hotSpot',
     name: 'Hot-spot tracker',
+    typeName: 'Hot-spot Tracker',
+    typeGroup: 'region',
     geometry: 'box',
     group: 'region',
     what: 'The hottest (or coldest) point of a region: its temperature, and where it is.',
@@ -690,6 +717,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   calorimeter: {
     kind: 'calorimeter',
     name: 'Calorimeter sensor',
+    typeName: 'Calorimeter',
+    typeGroup: 'region',
     geometry: 'box',
     group: 'time',
     what: 'The heat a known mass has taken in since the start, Q = m·c·ΔT, and the power, m·c·dT/dt.',
@@ -743,6 +772,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   spread: {
     kind: 'spread',
     name: 'Distribution sensor',
+    typeName: 'Distribution',
+    typeGroup: 'region',
     geometry: 'box',
     group: 'region',
     what: 'How a region’s temperatures are spread: their median, and the range the middle 90% span.',
@@ -766,6 +797,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   emissivity: {
     kind: 'emissivity',
     name: 'Emissivity sensor',
+    typeName: 'Emissivity',
     geometry: 'pair',
     group: 'radiation',
     what: 'The emissivity of a surface (B), from a patch of known emissivity beside it (A) at the same temperature.',
@@ -798,6 +830,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   scale: {
     kind: 'scale',
     name: 'Length scale',
+    typeName: 'Length Scale',
     geometry: 'line',
     group: 'calibration',
     what: 'A known length on the picture: lay it along something you have measured, and say how long that is.',
@@ -1055,6 +1088,94 @@ export function cleanSensors(raw: unknown): VirtualSensor[] {
     }
   }
   return out;
+}
+
+/**
+ * What a document's list holds that this version does not know: the entries of a kind that is none of
+ * SENSOR_KINDS — a sensor a later version put there — as they are. cleanSensors leaves them out, so they
+ * are neither drawn nor read; they are not this version's to drop either, and a list written back carries
+ * them (sensorsToKeep). A broken entry of a kind that IS known is not one of them: it is left out for good.
+ */
+export function unknownSensors(raw: unknown): unknown[] {
+  if (!Array.isArray(raw)) return [];
+  const out: unknown[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const s = item as { id?: unknown; kind?: unknown } | null | undefined;
+    if (!s || typeof s !== 'object') continue;
+    if (typeof s.id !== 'string' || !s.id || seen.has(s.id)) continue;
+    if (typeof s.kind !== 'string' || !s.kind || isSensorKind(s.kind)) continue;
+    seen.add(s.id);
+    out.push(item);
+  }
+  return out;
+}
+
+/**
+ * The list a document keeps when `sensors` is what this version makes of it: those, then what the list
+ * it was read from (`raw`) held of kinds unknown here, untouched — unless one of `sensors` now has its id.
+ */
+export function sensorsToKeep(
+  sensors: readonly VirtualSensor[],
+  raw: unknown,
+): unknown[] {
+  const ids = new Set(sensors.map(s => s.id));
+  return [
+    ...sensors,
+    ...unknownSensors(raw).filter(u => !ids.has((u as { id: string }).id)),
+  ];
+}
+
+// ---- Types --------------------------------------------------------------------------------------------
+// Some kinds are one instrument read in different ways — every kind that reads a box is put on the
+// picture, dragged and sized the same way, and they differ in what they make of the pixels inside. One of
+// them is turned into another where it stands, without being drawn again. A library still has a card for
+// each: they are instruments to pick from. Which kinds go together is SensorSpec.typeGroup.
+
+/** The kinds a sensor of `kind` can be (itself among them), in the library's order; empty = only itself. */
+export function sensorTypes(kind: SensorKind): SensorKind[] {
+  const group = SENSOR_SPECS[kind].typeGroup;
+  return group
+    ? SENSOR_KINDS.filter(k => SENSOR_SPECS[k].typeGroup === group)
+    : [];
+}
+
+/** A region sensor: one that reads a box, or the ellipse that fills it. */
+export const isRegionKind = (kind: SensorKind) =>
+  SENSOR_SPECS[kind].typeGroup === 'region';
+
+/** The types a region sensor can be, in the library's order. */
+export const REGION_KINDS: SensorKind[] = SENSOR_KINDS.filter(isRegionKind);
+
+/** A kind as a "Type" menu names it ("Heat Loss"). */
+export const sensorTypeName = (kind: SensorKind) => SENSOR_SPECS[kind].typeName;
+
+/**
+ * A sensor read as another type of its group: the same place and shape under the same name and in the
+ * same color, and everything it was set up with kept (a mass typed in for a calorimeter is there when it
+ * is one again). The readings it logs are the new type's first: a key means something else from one type
+ * to the next (P is what a surface gives off, or what a mass takes in). A type that counts past a
+ * temperature and has none yet takes the middle of what is under it in `frame`, as a new one does. The
+ * sensor itself where `kind` is not one of its types, or it is that type already.
+ */
+export function asSensorType<T extends VirtualSensor>(
+  sensor: T,
+  kind: SensorKind,
+  frame?: SensorFrame | null,
+): T {
+  if (sensor.kind === kind || !sensorTypes(sensor.kind).includes(kind))
+    return sensor;
+  const next: T = { ...sensor, kind };
+  delete next.log;
+  if (
+    frame &&
+    next.threshold == null &&
+    SENSOR_SPECS[kind].params.some(p => p.key === 'threshold')
+  ) {
+    const threshold = defaultThreshold(next, frame);
+    if (threshold != null) next.threshold = threshold;
+  }
+  return next;
 }
 
 // ---- Geometry -----------------------------------------------------------------------------------------

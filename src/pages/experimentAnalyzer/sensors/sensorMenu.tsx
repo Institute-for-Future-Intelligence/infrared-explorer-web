@@ -13,13 +13,15 @@ import {
   SensorKind,
   VirtualSensor,
   addSensorProbe,
+  asSensorType,
   probeLetter,
   removeSensorProbe,
   sensorProbes,
+  sensorTypeName,
+  sensorTypes,
   shapeSensorProbe,
   shapeSensorRing,
 } from '../../../measure/core/virtualSensors';
-import { REGION_KINDS, asRegionType, regionTypeName } from './regionTypes';
 import { updateSensor, useSensorUi, useSensors } from './sensorStore';
 
 /** Where a sensor's menu was asked for: on which sensor, on which of its probes (if on one), and where. */
@@ -92,7 +94,7 @@ const radioSubmenu = <T extends string>(spec: {
  * A sensor's right-click menu — everything that is done to a sensor is here (user, 2026-12-15: no keys
  * beside its label). On a probe of a differential thermometer: that probe's measuring area, and taking it
  * off. On any part of one: one more probe. On a region sensor: its type — what it reads of its region
- * (regionTypes.ts) — and its outline. On a heat flux sensor,
+ * (the core's asSensorType) — and its outline. On a heat flux sensor,
  * whether it reads a disc or a rectangle, and which of its arrows are drawn — the large one across the
  * whole of it, the small ones of the flow inside (all here only, not in its settings: user, 2026-12-16).
  * On every sensor: its settings,
@@ -145,8 +147,8 @@ const SensorMenu = ({ expId, at, view, frame, onDelete, onClose }: Props) => {
         label: 'Type',
         icon: MENU_ICONS.sensorType,
         value: sensor.kind,
-        options: REGION_KINDS.map((kind) => ({ value: kind, label: regionTypeName(kind) })),
-        onPick: (kind) => updateSensor(expId, asRegionType(sensor, kind, frame)),
+        options: sensorTypes(sensor.kind).map((kind) => ({ value: kind, label: sensorTypeName(kind) })),
+        onPick: (kind) => updateSensor(expId, asSensorType(sensor, kind, frame)),
       }),
       radioSubmenu<'rect' | 'ellipse'>({
         key: 'region',

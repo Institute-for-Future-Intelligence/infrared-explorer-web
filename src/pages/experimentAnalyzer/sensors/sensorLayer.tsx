@@ -26,6 +26,7 @@ import {
   resizeSensorProbe,
   resizeSensorRing,
   sensorProbes,
+  sensorsToKeep,
 } from '../../../measure/core/virtualSensors';
 import { confirmDelete } from '../thermometers/playerContextMenu';
 import SensorMarker, { SensorGrip } from './sensorMarker';
@@ -79,11 +80,13 @@ function useSensorPersistence(expId: string): void {
   useEffect(() => {
     if (!userId || userId !== ownerId) return;
     const listOf = () => useCommonStore.getState().experimentMap.get(expId)?.sensors;
+    // (With what it holds of kinds this version does not know, as it came: sensorsToKeep.)
+    const kept = (raw: unknown) => sensorsToKeep(cleanSensors(raw), raw);
     let seen = listOf();
-    let saved = JSON.stringify(cleanSensors(seen));
+    let saved = JSON.stringify(kept(seen));
     // What the write sends is what was last SEEN on the experiment, not a re-read at the time: leaving
     // the page empties the store first, and a flush would then save an empty list over the real one.
-    let latest = cleanSensors(seen);
+    let latest = kept(seen);
     const save = debounce(() => {
       const next = JSON.stringify(latest);
       if (next === saved) return;
@@ -98,7 +101,7 @@ function useSensorPersistence(expId: string): void {
       const exp = state.experimentMap.get(expId);
       if (!exp || exp.sensors === seen) return;
       seen = exp.sensors;
-      latest = cleanSensors(seen);
+      latest = kept(seen);
       save();
     });
     return () => {
