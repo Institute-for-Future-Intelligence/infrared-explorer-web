@@ -23,6 +23,7 @@ import {
   sensorParam,
   sensorProbes,
   sensorSeries,
+  shownValue,
 } from '../../../measure/core/virtualSensors';
 
 /** A frame's temperatures, or null while it is not there (still loading, cut short, not a frame). */
@@ -111,6 +112,25 @@ export function sensorLog(sensor: VirtualSensor, data: LineplotData, cal: Sensor
   }
   return log;
 }
+
+/**
+ * One reading over the sampled frames as it is shown — in centimeters where the picture has a length
+ * scale, in the temperature unit in use — with null where the sensor has no reading: what a strip draws,
+ * and what a fit of that strip is a fit of.
+ */
+export function shownSeries(
+  sensor: VirtualSensor,
+  channel: SensorChannel,
+  data: LineplotData,
+  cal: SensorCalibration,
+  fahrenheit: boolean,
+): (number | null)[] {
+  const series = sensorLog(sensor, data, cal).series[channel.key] ?? [];
+  return series.map((v) => (Number.isFinite(v) ? shownValue(channel.quantity, v, cal, fahrenheit).value : null));
+}
+
+/** What one reading of one sensor is called among a chart's curves. */
+export const stripCurveId = (sensor: VirtualSensor, channel: SensorChannel) => sensor.id + ':' + channel.key;
 
 /** A series at a place between two samples (a player index ÷ the sampling step), read straight across. */
 export function valueAt(series: number[] | undefined, at: number): number {

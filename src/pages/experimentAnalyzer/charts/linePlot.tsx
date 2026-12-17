@@ -49,7 +49,6 @@ import {
   fitMeanRate,
   fitNetChange,
   minFitPoints,
-  sampleFit,
 } from '../../../utils/curveFit';
 import { formatDelta, referenceCsvRows, relativeToReference, steadyReference } from '../../../utils/referenceSeries';
 import { arcOf, lineMeanC, lineMeanCount, pathOf } from '../../../utils/lineProfile';
@@ -68,12 +67,14 @@ import {
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
+import FitCurves from './fitCurves';
 import {
   SENSOR_SPECS,
   SensorChannel,
   VirtualSensor,
   loggedChannels,
   sensorChannels,
+  sensorDecimals,
   shownValue,
 } from '../../../measure/core/virtualSensors';
 import {
@@ -83,9 +84,11 @@ import {
   readingDash,
   readingKey,
   sensorLog,
+  shownSeries,
   stripAxis,
+  stripCurveId,
 } from '../sensors/sensorReadings';
-import SensorRows, { StripTimeAxis } from '../sensors/sensorRows';
+import SensorRows, { StripFits, StripTimeAxis } from '../sensors/sensorRows';
 import { sensorLabel, useEmphasizedSensors, useSensorUi, useSensors } from '../sensors/sensorStore';
 
 interface WrapperProps {
@@ -380,10 +383,30 @@ interface FitSeries {
   fit: CurveFit | null;
   points: number;
 }
+// How a fitted quantity's numbers are written. A temperature's are in the chart's unit ("T∞ 23.4°C"); a
+// sensor's other reading's in that reading's own ("x∞ 41.2 px", "+3.1 px/√min").
+interface FitWriting {
+  /** The unit a rate is written per time in ("°C", "px"; "" for a plain number). */
+  unit: string;
+  /** What the value it settles to is called. */
+  asymptote: string;
+  /** A value of the quantity, with its unit. */
+  amount: (v: number) => string;
+  /** A change of it, signed, with its unit. */
+  change: (v: number) => string;
+  /** Which way a single exponential goes, in a word. */
+  toward: (direction: 'cooling' | 'heating') => string;
+}
+// A reading a sensor's own strip draws, fitted with the temperatures above it.
+interface StripFit extends FitSeries {
+  writing: FitWriting;
+}
 interface FitResult {
   lo: number; // window start (seconds) the curves + band span
   hi: number; // window end (seconds)
   perTherm: FitSeries[];
+  // The sensors' readings that are not temperatures, each in its strip under the plot.
+  perStrip: StripFit[];
 }
 
 // Adaptive time-constant formatting: τ can be sub-second or many minutes. Keep the primary read in seconds
@@ -412,8 +435,9 @@ const rateUnitFor = (windowSeconds: number): RateUnit =>
       : { per: 'h', seconds: 3600 };
 // A signed number to about three figures: "+0.19", "-12.4", "+0.004".
 const fmtSigned = (v: number): string => formatDelta(v, Math.abs(v) >= 10 ? 1 : Math.abs(v) >= 0.1 ? 2 : 3);
+// (A reading with no unit — an emissivity — is written "per min".)
 const fmtRate = (perSecond: number, ru: RateUnit, unitSym: string): string =>
-  `${fmtSigned(perSecond * ru.seconds)} ${unitSym}/${ru.per}`;
+  `${fmtSigned(perSecond * ru.seconds)} ${unitSym ? `${unitSym}/` : 'per '}${ru.per}`;
 
 // What Auto writes beside a curve: the law it kept for it.
 const MODEL_TAG: Record<FitModel, string> = {
@@ -442,50 +466,8 @@ const fitFormula = (choice: FitChoice, y: string): string => {
   }
 };
 
-// The fitted curves, drawn as dashed SVG paths over the plot through one <Customized> layer so they share
-// the chart's x/y scales. Each fit is sampled across the selected window and clipped to the plot area (a
-// weakly-constrained fit can extrapolate off-band). `fits` is threaded by the caller; the scale maps and
-// plot `offset` are injected by recharts.
+// The id of the plot's clip for its fitted curves (charts/fitCurves; each strip under it has its own).
 const FIT_CLIP_ID = 'tt-fit-clip';
-const FitCurves = ({ xAxisMap, yAxisMap, offset, fits, emphasis, hoveredRing }: any) => {
-  if (!xAxisMap || !yAxisMap || !offset || !fits) return null;
-  const xScale = xAxisMap[Object.keys(xAxisMap)[0]]?.scale;
-  const yScale = yAxisMap[Object.keys(yAxisMap)[0]]?.scale;
-  if (!xScale || !yScale) return null;
-  return (
-    <g style={{ pointerEvents: 'none' }}>
-      <defs>
-        <clipPath id={FIT_CLIP_ID}>
-          <rect x={offset.left} y={offset.top} width={offset.width} height={offset.height} />
-        </clipPath>
-      </defs>
-      <g clipPath={`url(#${FIT_CLIP_ID})`}>
-        {(fits.perTherm as FitSeries[]).map((p) => {
-          if (!p.fit) return null;
-          const pts = sampleFit(p.fit, fits.lo, fits.hi);
-          const d = pts
-            .map((q, i) => `${i === 0 ? 'M' : 'L'}${xScale(q.t).toFixed(1)},${yScale(q.T).toFixed(1)}`)
-            .join(' ');
-          // Track the data lines: the selected / hovered probes' fits are emphasized and the others' fade, so
-          // only those probes' curves + fits stand out.
-          const emphasized = curveEmphasized(emphasis, hoveredRing, p.sensorId, p.ring);
-          const faded = emphasis != null && !emphasized;
-          return (
-            <path
-              key={p.id}
-              d={d}
-              fill="none"
-              stroke={p.color}
-              strokeWidth={emphasized ? 3.25 : 2.5}
-              strokeDasharray="7 4"
-              opacity={faded ? 0.15 : 0.9}
-            />
-          );
-        })}
-      </g>
-    </g>
-  );
-};
 
 const Wrapper = ({
   expId,
@@ -605,16 +587,24 @@ const LinePlot = React.memo(
     // for each unit a sensor's other readings are in.
     const sensorRowCount = sensors.filter((s) => SENSOR_SPECS[s.kind].channels.length > 0).length;
     const fahrenheit = isFahrenheit(unit);
-    const stripCount = sensors.reduce(
-      (n, s) =>
-        n +
-        new Set(
-          loggedChannels(s)
-            .filter((c) => !onCommonAxis(c))
-            .map((c) => stripAxis(c, shownValue(c.quantity, 0, sensorCal, fahrenheit).unit)),
-        ).size,
-      0,
+    // The readings drawn in the sensors' own strips — every one switched on that is not a temperature —
+    // as the fit tool needs them: named and coloured as SensorRows draws them, in the unit they are shown in.
+    const stripCurves = sensors.flatMap((sensor, place) =>
+      loggedChannels(sensor)
+        .filter((c) => !onCommonAxis(c))
+        .map((channel) => ({
+          id: stripCurveId(sensor, channel),
+          sensor,
+          channel,
+          name: `${sensorLabel(sensor, place)} ${channel.label}`,
+          color: seriesColor(sensor, place),
+          unit: shownValue(channel.quantity, 0, sensorCal, fahrenheit).unit,
+        })),
     );
+    const stripsKey = stripCurves
+      .map((c) => `${c.id}:${c.name}:${c.color}:${c.unit}:${readingKey(c.sensor, sensorCal)}`)
+      .join('|');
+    const stripCount = new Set(stripCurves.map((c) => `${c.sensor.id}|${stripAxis(c.channel, c.unit)}`)).size;
     const sensorEmphasis = useEmphasizedSensors();
     const hoverSensor = useSensorUi((s) => s.hover);
     const sensorHover = (id: string) => ({
@@ -988,7 +978,7 @@ const LinePlot = React.memo(
     const thermoKey = thermometers.map((t, i) => `${t.id}:${t.name ?? ''}:${i}`).join('|');
     const fits: FitResult | null = useMemo(() => {
       if (!fitMode || !data?.length) return null;
-      if (thermometers.length === 0 && lineCurves.length === 0 && sensorCurves.length === 0) return null;
+      if (thermometers.length + lineCurves.length + sensorCurves.length + stripCurves.length === 0) return null;
       const fullHi = data[data.length - 1].time;
       const lo = fitRange ? Math.min(fitRange[0], fitRange[1]) : 0;
       const hi = fitRange ? Math.max(fitRange[0], fitRange[1]) : fullHi;
@@ -1041,9 +1031,37 @@ const LinePlot = React.memo(
           points: pts.length,
         };
       });
-      return { lo, hi, perTherm: [...perTherm, ...perLine, ...perSensor] };
+      // …and every other reading of one, in its own strip and its own unit, over the same window with the
+      // same law: where a front stands against √t, an area against time. (Never a difference from the
+      // reference thermometer: a strip's reading is not a temperature.)
+      const perStrip: StripFit[] = stripCurves.map((curve) => {
+        const series = shownSeries(curve.sensor, curve.channel, thermalData, sensorCal, fahrenheit);
+        const pts = (data as { time: number }[]).flatMap((r, i) => {
+          const v = series[i];
+          return v != null && r.time >= lo - 1e-9 && r.time <= hi + 1e-9 ? [{ t: r.time, T: v }] : [];
+        });
+        const { quantity, label } = curve.channel;
+        const withUnit = (text: string) => (curve.unit ? `${text} ${curve.unit}` : text);
+        return {
+          id: curve.id,
+          sensorId: curve.sensor.id,
+          ring: null,
+          name: curve.name,
+          color: curve.color,
+          fit: fitCurve(pts, fitModel),
+          points: pts.length,
+          writing: {
+            unit: curve.unit,
+            asymptote: `${label}∞`,
+            amount: (v) => withUnit(v.toFixed(sensorDecimals(quantity, v))),
+            change: (v) => withUnit(fmtSigned(v)),
+            toward: (direction) => (direction === 'heating' ? 'rising' : 'falling'),
+          },
+        };
+      });
+      return { lo, hi, perTherm: [...perTherm, ...perLine, ...perSensor], perStrip };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, fitMode, fitModel, fitRange, thermoKey, linesKey, sensorsKey, referenceIndex]);
+    }, [data, fitMode, fitModel, fitRange, thermoKey, linesKey, sensorsKey, stripsKey, referenceIndex]);
 
     // The CSV's rows. A line sensor's column is headed by its name ("R1", "P2 67%"), not by its row key —
     // its difference column too ("P2 67% - T1"); a name two columns would share is numbered.
@@ -1104,22 +1122,28 @@ const LinePlot = React.memo(
     // the window does not pin down is not written at all: an exponential whose τ is undetermined (`weak`)
     // reads as the mean rate it does show, and the slow half of two exponentials that is only a drift
     // (`slowUnresolved`) as that drift's rate. R² closes every row.
-    const fitNumbers = (fit: CurveFit, ru: RateUnit): React.ReactNode => {
+    // (A temperature's, as the plot's own axis writes them; a strip's reading brings its own, StripFit.)
+    const temperatureWriting: FitWriting = {
+      unit: unitSym,
+      asymptote: delta ? 'ΔT∞' : 'T∞',
+      amount: (v) => `${fmtValue(v)}${unitSym}`,
+      change: (v) => `${fmtSigned(v)}${unitSym}`,
+      toward: (direction) => (direction === 'heating' ? 'heat' : 'cool'),
+    };
+    const fitNumbers = (fit: CurveFit, ru: RateUnit, w: FitWriting = temperatureWriting): React.ReactNode => {
       const primary: React.CSSProperties = { fontVariantNumeric: 'tabular-nums', fontWeight: 600 };
       const secondary: React.CSSProperties = { color: '#555', fontVariantNumeric: 'tabular-nums' };
       const muted: React.CSSProperties = { color: '#888', fontSize: 11 };
-      const asymptote = (v: number) => (
-        <span style={secondary}>{`${delta ? 'ΔT∞' : 'T∞'} ${fmtValue(v)}${unitSym}`}</span>
-      );
+      const asymptote = (v: number) => <span style={secondary}>{`${w.asymptote} ${w.amount(v)}`}</span>;
       const approxRate = (note: string) => (
         <>
-          <span style={primary}>{`≈ ${fmtRate(fitMeanRate(fit), ru, unitSym)}`}</span>
+          <span style={primary}>{`≈ ${fmtRate(fitMeanRate(fit), ru, w.unit)}`}</span>
           <span style={muted}>{note}</span>
         </>
       );
       switch (fit.model) {
         case 'linear':
-          return <span style={primary}>{fmtRate(fit.rate, ru, unitSym)}</span>;
+          return <span style={primary}>{fmtRate(fit.rate, ru, w.unit)}</span>;
         case 'exp':
           return fit.weak ? (
             approxRate('time constant not determined in this window')
@@ -1127,7 +1151,7 @@ const LinePlot = React.memo(
             <>
               <span style={primary}>{`τ ${fmtTau(fit.tau, fit.tauErr)}`}</span>
               {asymptote(fit.tInf)}
-              <span style={muted}>{fit.direction === 'heating' ? 'heat' : 'cool'}</span>
+              <span style={muted}>{w.toward(fit.direction)}</span>
             </>
           );
         case 'exp2':
@@ -1135,7 +1159,7 @@ const LinePlot = React.memo(
           return fit.slowUnresolved ? (
             <>
               <span style={primary}>{`τ ${fmtTau(fit.fast.tau, fit.fast.tauErr)}`}</span>
-              <span style={secondary}>{`then ${fmtRate(fit.slowRate, ru, unitSym)}`}</span>
+              <span style={secondary}>{`then ${fmtRate(fit.slowRate, ru, w.unit)}`}</span>
             </>
           ) : (
             <>
@@ -1145,12 +1169,16 @@ const LinePlot = React.memo(
             </>
           );
         case 'sqrt':
-          return <span style={primary}>{`${fmtSigned(fit.coef * Math.sqrt(ru.seconds))} ${unitSym}/√${ru.per}`}</span>;
+          return (
+            <span
+              style={primary}
+            >{`${fmtSigned(fit.coef * Math.sqrt(ru.seconds))} ${w.unit ? `${w.unit}/` : 'per '}√${ru.per}`}</span>
+          );
         case 'smooth':
           return (
             <>
-              <span style={primary}>{`net ${fmtSigned(fitNetChange(fit))}${unitSym}`}</span>
-              <span style={secondary}>{`mean ${fmtRate(fitMeanRate(fit), ru, unitSym)}`}</span>
+              <span style={primary}>{`net ${w.change(fitNetChange(fit))}`}</span>
+              <span style={secondary}>{`mean ${fmtRate(fitMeanRate(fit), ru, w.unit)}`}</span>
             </>
           );
       }
@@ -1181,12 +1209,14 @@ const LinePlot = React.memo(
               {`Curve fit · ${FIT_CHOICES.find((c) => c.value === fitModel)?.label ?? ''}`}
             </span>
             <span style={{ color: '#999', marginLeft: 8, fontSize: 11 }}>
-              {fitFormula(fitModel, delta ? 'ΔT' : 'T')} · drag to select a time window (click to reset)
+              {/* (In T, or ΔT with a reference; in y where only the sensors' other readings are fitted.) */}
+              {fitFormula(fitModel, fits && fits.perTherm.length === 0 ? 'y' : delta ? 'ΔT' : 'T')} · drag to select a
+              time window (click to reset)
             </span>
           </div>
           {fits && (
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 24, rowGap: 3 }}>
-              {fits.perTherm.map((p) => (
+              {([...fits.perTherm, ...fits.perStrip] as (FitSeries & { writing?: FitWriting })[]).map((p) => (
                 <span
                   key={p.id}
                   style={{
@@ -1216,7 +1246,7 @@ const LinePlot = React.memo(
                           {MODEL_TAG[p.fit.model]}
                         </span>
                       )}
-                      {fitNumbers(p.fit, rateUnitFor(fits.hi - fits.lo))}
+                      {fitNumbers(p.fit, rateUnitFor(fits.hi - fits.lo), p.writing)}
                       <span style={{ color: '#999' }}>{`R² ${p.fit.r2.toFixed(2)}`}</span>
                     </>
                   ) : (
@@ -1230,6 +1260,49 @@ const LinePlot = React.memo(
           )}
         </div>
       ) : null;
+
+    // The drag that picks the fit's window: a press, the moves and a release, each with the instant under
+    // the pointer (a recharts activeLabel). The plot's own, and every strip's under it.
+    const fitPress = (instant: unknown, e?: { preventDefault?: () => void }) => {
+      const t = clampTime(instant);
+      if (t == null) return;
+      // Stop the browser starting a native text selection from this press as the drag sweeps.
+      e?.preventDefault?.();
+      fitDragStartRef.current = t;
+      setFitRange([t, t]);
+    };
+    const fitMove = (instant: unknown) => {
+      if (fitDragStartRef.current == null) return;
+      const t = clampTime(instant);
+      if (t != null) setFitRange([fitDragStartRef.current, t]);
+    };
+    const fitRelease = (instant: unknown) => {
+      if (fitDragStartRef.current == null) return;
+      const start = fitDragStartRef.current;
+      fitDragStartRef.current = null;
+      const end = clampTime(instant) ?? start;
+      // Too short a drag reads as a click → reset to the whole-clip fit; otherwise commit the window.
+      if (Math.abs(end - start) < maxTime * 0.02) setFitRange(null);
+      else setFitRange([Math.min(start, end), Math.max(start, end)]);
+    };
+    // (Leaving ends any in-progress drag; the last committed window stays.)
+    const fitLeave = () => {
+      fitDragStartRef.current = null;
+    };
+    // The strips' share of the fit: their readings' fits, the window, and the same drag.
+    const stripFits: StripFits | null =
+      fitMode && fits
+        ? {
+            lo: fits.lo,
+            hi: fits.hi,
+            windowed: fitRange != null,
+            byCurve: new Map(fits.perStrip.map((p) => [p.id, p.fit] as const)),
+            press: fitPress,
+            move: fitMove,
+            release: fitRelease,
+            leave: fitLeave,
+          }
+        : null;
 
     return (
       <div
@@ -1335,12 +1408,7 @@ const LinePlot = React.memo(
               onMouseDown={(s: any, e?: { preventDefault?: () => void }) => {
                 // In fit mode a press-drag defines the fit window; otherwise a plain press seeks the playhead.
                 if (fitMode) {
-                  const t = clampTime(s?.activeLabel);
-                  if (t == null) return;
-                  // Stop the browser starting a native text selection from this press as the drag sweeps.
-                  e?.preventDefault?.();
-                  fitDragStartRef.current = t;
-                  setFitRange([t, t]);
+                  fitPress(s?.activeLabel, e);
                   return;
                 }
                 if (s?.activeLabel) {
@@ -1354,23 +1422,12 @@ const LinePlot = React.memo(
               onMouseMove={(s: any) => {
                 const i = s?.activeTooltipIndex;
                 setHoverIndex(typeof i === 'number' && i >= 0 ? i : null);
-                if (fitMode && fitDragStartRef.current != null) {
-                  const t = clampTime(s?.activeLabel);
-                  if (t != null) setFitRange([fitDragStartRef.current, t]);
-                }
+                if (fitMode) fitMove(s?.activeLabel);
               }}
-              onMouseUp={(s: any) => {
-                if (fitDragStartRef.current == null) return;
-                const start = fitDragStartRef.current;
-                fitDragStartRef.current = null;
-                const end = clampTime(s?.activeLabel) ?? start;
-                // Too short a drag reads as a click → reset to the whole-clip fit; otherwise commit the window.
-                if (Math.abs(end - start) < maxTime * 0.02) setFitRange(null);
-                else setFitRange([Math.min(start, end), Math.max(start, end)]);
-              }}
+              onMouseUp={(s: any) => fitRelease(s?.activeLabel)}
               onMouseLeave={() => {
                 setHoverIndex(null);
-                fitDragStartRef.current = null; // end any in-progress drag; the last committed window stays
+                fitLeave();
               }}
             >
               <CartesianGrid horizontal={horizontalGrid} vertical={verticalGrid} {...chrome.grid} />
@@ -1598,7 +1655,16 @@ const LinePlot = React.memo(
               {data && fits && (
                 <Customized
                   component={(rc: any) => (
-                    <FitCurves {...rc} fits={fits} emphasis={emphasis} hoveredRing={hoveredRing} />
+                    <FitCurves
+                      {...rc}
+                      clipId={FIT_CLIP_ID}
+                      lo={fits.lo}
+                      hi={fits.hi}
+                      curves={fits.perTherm.map((p) => {
+                        const strong = curveEmphasized(emphasis, hoveredRing, p.sensorId, p.ring);
+                        return { id: p.id, fit: p.fit, color: p.color, strong, faded: emphasis != null && !strong };
+                      })}
+                    />
                   )}
                 />
               )}
@@ -1643,6 +1709,7 @@ const LinePlot = React.memo(
               syncId={syncId}
               playheadAt={refX}
               onHover={setHoverIndex}
+              fits={stripFits}
             />
           </div>
         )}
