@@ -1,0 +1,413 @@
+# 画面上的仪器：统一模型的重构方案
+
+状态：**方案稿 v1，2026-12-17，未实施。** 起因是用户要求"从底层思考：基础仪器（温度计、thermoruler、thermoprotractor、heat flow arrow）和新加的 16 种虚拟传感器，应该怎么设计最合理"。本稿是讨论后的结论。标"待定"的地方写了默认做法，用户没有另说就按默认做。
+
+## 0. 一句话结论
+
+**统一代码里的模型，不合并 Firestore 里的存储。**
+
+画面上现在有 20 种仪器，分存三处，各有一套选中、菜单、图表和绘制。它们其实是同一件事的不同组合：**形状**（取哪些像素）× **读法**（变成什么量）× **物理换算**（再乘上什么常数）。把这三个轴写进一张登记表，读入时把三处存储合成一个内存里的仪器列表，上层（选中、撤销、开场快照、AI 读取、Type 菜单、交互）只做一套。存储、存量实验和旧版 app 都不动。
+
+## 1. 现状和它带来的问题
+
+| | 温度计 | 线类（thermoruler、thermoprotractor、heat flow arrow） | 虚拟传感器（16 种） |
+|---|---|---|---|
+| 存储 | 子集合 `experiments/{id}/thermometers/{id}`，顺序在 `thermometersId` | 实验文档的 `profileLines` 数组 | 实验文档的 `sensors` 数组 |
+| 类型 | `Thermometer` | `ProfileLine`（`arc` / `flow` / `path`） | `VirtualSensor`（`kind`） |
+| 算术 | `utils/thermalFrame` | `measure/core/probeShapes.ts`、`regionSample.ts` | `measure/core/virtualSensors.ts` |
+| 选中 | `frameSelection`，可混合多选 | 同左 | `useSensorUi.selectedId`，单选 |
+| 撤销 / 重做 | 有 | 有 | 没有 |
+| 访客开场快照 `presentation` | 带 | 带 | 不带 |
+| AI 读取 | 有 | 只有直的 thermoruler | 没有 |
+| 图表 | T(t) | T(r)、T(θ) | Sensor log |
+| app 界面 | 有 | 有 | 没有（只有算术） |
+
+由此产生的问题：
+
+- Type 转换只在面类 6 种之间可用，规则写在网站单独的 `sensors/regionTypes.ts` 里。
+- 温度计带上测温区后和 Area sensor 读的是同一块像素，却不能互转。
+- Heat flow arrow 和 Heat flux sensor 读同一个量，两处实现。
+- 每加一种仪器，要在算术、绘制、菜单、设置、图表里各改一遍。
+- 读入 `sensors` 时不认识的 `kind` 被 `cleanSensors` 丢弃，之后整个数组写回。将来 app 有了传感器界面，旧版 app 保存一次就会删掉它不认识的新种类。
+
+## 2. 模型
+
+### 2.1 三个轴
+
+**形状**：两类。
+
+| 类 | 形态 | 取样结果 |
+|---|---|---|
+| 点面 | 点、矩形、椭圆（点是面的零尺寸形态） | 一组带坐标的像素 |
+| 线 | 线段、折线、弧、闭合环 | 沿路径排好序的一串温度 |
+
+差分温度计和 Emissivity sensor 是"多个点面"的组合，这是仪器的结构，不是第三类形状。
+
+**读法**：14 种，每种显式列出它支持的形态（白名单，不是"同类形状全部可用"）。
+
+| 形状类 | 读法 | 输出 |
+|---|---|---|
+| 点面 | temperature | 平均温度 |
+| 点面 | stats | σ、最高、最低 |
+| 点面 | distribution | 中位数、中间 90% 的范围，画直方图 |
+| 点面 | isotherm | 越过阈值的占比、面积 |
+| 点面 | hotSpot | 热点温度、位置 |
+| 点面 | flow | 梯度大小、方向，画箭头 |
+| 线 | profile | 整条温度曲线 |
+| 线 | gradient | 沿线斜率 |
+| 线 | front | 越过阈值的位置 |
+| 线 | edge | 最陡处的位置、阶跃 |
+| 线 | width | 半高宽、峰高、峰值 |
+| 线 | extremes | 最热最冷、差值、最热方向 |
+| 多点面 | difference | 各探针相对 A 的差 |
+| 多点面 | emissivity | B 处的发射率 |
+
+**物理换算**：套在读法输出上的一层，带参数。
+
+| 换算 | 公式 | 参数 |
+|---|---|---|
+| conduction | q = k·\|∇T\| | 导热系数 k，需要长度标尺 |
+| heatLoss | q = εσ(T⁴ − T₀⁴) + h(T − T₀)，P = q × 面积 | ε、T₀、h；P 需要长度标尺 |
+| calorimeter | Q = m·c·(T − T 起点)，P = m·c·dT/dt | 质量、比热 |
+
+**时间算子**：加在任何数值读数上，声明式。现在 `sensorSeries` 里 5 个种类在一个 switch 里各自调同一个求导函数，改成在读数上声明。
+
+- `ddt`：对时间求导（Rate 的 dT/dt、Front / Edge / Hot-spot 的速度、Calorimeter 的功率）。
+- `sinceStart`：减去第一帧的值（Calorimeter 的 Q）。
+
+### 2.2 登记表
+
+20 种仪器各占一行。用户看到的名字、卡片和工具栏按钮都来自这张表。
+
+| 仪器 | 形态 | 读法 | 换算 / 时间算子 | 存储 |
+|---|---|---|---|---|
+| Thermometer | 点 / 矩形 / 椭圆 | temperature | — | thermometers |
+| Rate sensor | 点 | temperature | ddt | sensors |
+| Differential thermometer | 2–6 个点面，A 为参考 | difference | — | sensors |
+| Emissivity sensor | 2 个点 | emissivity | — | sensors |
+| Area sensor | 矩形 / 椭圆 | stats | — | sensors |
+| Distribution sensor | 矩形 / 椭圆 | distribution | — | sensors |
+| Isotherm area sensor | 矩形 / 椭圆 | isotherm | — | sensors |
+| Hot-spot tracker | 矩形 / 椭圆 | hotSpot | ddt | sensors |
+| Calorimeter sensor | 矩形 / 椭圆 | temperature | calorimeter、sinceStart、ddt | sensors |
+| Heat loss sensor | 矩形 / 椭圆 | temperature | heatLoss | sensors |
+| Heat flux sensor | 圆盘 / 矩形 | flow | conduction | sensors |
+| Heat flow arrow | 椭圆 / 矩形 | flow | — | profileLines |
+| Thermoruler | 线段 / 折线 | profile | — | profileLines |
+| Thermoprotractor | 弧（1–5 圈） | profile | — | profileLines |
+| Ring sensor | 闭合环（圆 / 椭圆） | extremes | — | sensors |
+| Gradient ruler | 线段 | gradient | conduction | sensors |
+| Front sensor | 线段 | front | ddt | sensors |
+| Edge sensor | 线段 | edge | ddt | sensors |
+| Width sensor | 线段 | width | — | sensors |
+| Length scale | 线段 | 无（标定） | — | sensors |
+
+Length scale 在模型里是画面的标定，不是仪器；存储上仍是 `sensors` 里 `kind: 'scale'` 的一项，不动。
+
+### 2.3 类型（示意）
+
+```ts
+type ShapeForm = 'point' | 'rect' | 'ellipse' | 'segment' | 'polyline' | 'arc' | 'ring';
+
+interface InstrumentSpec {
+  kind: InstrumentKind;            // 'thermometer' | 'ruler' | 'protractor' | 'heatFlow' | SensorKind
+  name: string;
+  shapeClass: 'spot' | 'path';
+  forms: ShapeForm[];              // 白名单
+  probes?: { min: number; max: number };   // 多点面的仪器
+  reading: ReadingKind;
+  conversion?: ConversionKind;
+  channels: ChannelSpec[];         // 每个可带 derive: { op: 'ddt' | 'sinceStart'; of: string }
+                                   // 和 meaning：跨类型同义的读数用同一个标识（§4.5）
+  typeGroup?: string;              // 同组的仪器可以原地互换（§4.3）
+  store: 'thermometers' | 'profileLines' | 'sensors';
+  labelPrefix: 'T' | 'R' | 'P' | 'H' | 'S';
+}
+
+interface Instrument {             // 只在内存里
+  id: string;
+  kind: InstrumentKind;
+  name?: string;
+  colorIndex?: number;
+  shape: Shape;                    // 归一化坐标
+  params: Record<string, number | boolean>;
+  source: Thermometer | ProfileLine | VirtualSensor;   // 它在存储里的原样，写回用
+}
+```
+
+## 3. 分层
+
+| 层 | 内容 | 位置 | 这次动不动 |
+|---|---|---|---|
+| 1 存储 | 三处，字段不变 | Firestore | 不动 |
+| 2 适配 | 三处 ↔ `Instrument[]`；增删改按 `store` 分发到现有的 store action | 网站 `src/pages/experimentAnalyzer/instruments/` | 新写 |
+| 3 核心 | 登记表、形状取样、读法、换算、时间算子 | app 仓库 `src/lib/`，`npm run sync:lab-core` 同步到 `src/measure/core/` | 登记表新写；算术分层放最后一期 |
+| 4 上层共用 | 选中、撤销、开场快照、AI 读取、Type 菜单、拖拽和命中 | 网站 | 逐项并入 |
+| 5 各自保留 | 每种仪器的外观；各张图表（T(t) 和 Sensor log 并成一张时间图，其余各是各的图；每张都向所有仪器开放，§4.4） | 网站 | 外观不合并 |
+
+第 5 层不合并的理由：
+
+- **外观**：每种仪器画成它自己的样子（Charles 要量角器像真的量角器）。`sensorMarker.tsx` 和 `shapedLine.tsx` 各一千多行，大部分是外观，拆不成"几套手柄加一小段装饰"。
+- **图表**：图表按横轴分，一种横轴一张图。T(t) 和 Sensor log 横轴都是时间，并成一张；用户 2026-12-15 定的"每个传感器一条带、不按单位并轴"在合并后的图里照旧。谁能进哪张图不再按仪器存在哪里分，见 §4.4。
+- **菜单和设置**：由登记表生成默认项，每种仪器可以覆盖。Settings 只放参数，不放读数的选择（§4.5），所以差分温度计的设置窗没有 Readings 列表不再是例外。用户已定的其他例外照旧：Heat flux 的 Arrows 只在右键菜单；Heat flux 按对角缩放，Ring 按中心缩放；参考探针永远是 A。
+
+## 4. 界面
+
+### 4.1 工具栏弹出条
+
+按点、线、面分三段，细分隔线隔开。面类加一个 Area，作为面类 6 种的入口。
+
+```
+│ Thermometer │ Thermoruler  Protractor │ Area  Heat flow │ More │
+```
+
+### 4.2 More 弹窗
+
+- 分组从 7 个物理主题改成 3 个几何组：Points、Lines、Areas。顶部一排筛选：All / Points / Lines / Areas。
+- 四种基础仪器也有卡片，弹窗是全部仪器的目录。
+- Length scale 不占卡片，放顶部一行状态条：未设置时给 Add，设置后显示换算比例。
+- 卡片只留缩略图、名字、读数符号、一句 what；use 那段挪到悬停。
+- 卡片上两个标记：需要录像、需要长度标尺。照片集上只有时间读数的卡片置灰。
+- 面类 6 种仍各占一张卡片（用户 2026-12-16 定）。
+
+### 4.3 仪器自己的右键菜单
+
+现在是两个组件、三种写法：温度计和线类的菜单在 `thermometers/playerContextMenu.tsx`（Rename、各自的子菜单、Delete），传感器的在 `sensors/sensorMenu.tsx`（没有 Rename，有 Settings，Delete 是红色）。新版是一个组件，20 种仪器同一个骨架，五段，顺序固定，没有的项不出现（不置灰）。
+
+```
+● S3 · Area sensor              标题行：色点、标签、类型全名，不可点
+──────────────────────
+Type            ▸               ① 读什么
+Reading         ▸
+──────────────────────
+Measuring Area  ▸               ② 形状
+Rings           ▸
+Add Point
+Delete Point B
+──────────────────────
+Arrows          ▸               ③ 画面上怎么画
+──────────────────────
+Rename                          ④ 这个仪器本身
+Settings
+──────────────────────
+Delete                          ⑤ 红色
+```
+
+各段在每种仪器上有什么：
+
+| 仪器 | ① Type | ② 形状 | ③ 显示 | ④ |
+|---|---|---|---|---|
+| Thermometer | P5 起 | Measuring Area：Point / Rectangle / Ellipse | — | Rename |
+| Rate sensor | P5 起 | — | — | Rename、Settings |
+| Differential thermometer | pair 组（仅两个探针时） | Measuring Area (B)、Add Point、Delete Point B | — | Rename、Settings |
+| Emissivity sensor | pair 组 | — | — | Rename、Settings |
+| 面类 6 种 | region 组 | Measuring Area：Rectangle / Ellipse | — | Rename、Settings |
+| Heat flux sensor | — | Measuring Area：Circle / Rectangle | Arrows：Large and Small / Large Only / Small Only | Rename、Settings |
+| Heat flow arrow | — | Measuring Area：Ellipse / Rectangle | Arrows ▸ Style、Density、Size | Rename |
+| Thermoruler | — | Add Point、Delete Point | — | Rename |
+| Thermoprotractor | — | Rings：1–5 | — | Rename |
+| Ring sensor | — | Measuring Area：Circle / Ellipse | — | Rename、Settings |
+| Gradient / Front / Edge / Width | line 组 | — | — | Rename、Settings |
+| Length scale | — | — | — | Settings |
+
+规则：
+
+- **Type 子菜单**：单选，当前项打勾，每行右侧写该类型的读数符号，照片集上没有读数的标"需要录像"。选完菜单不关（现有单选子菜单的做法），画面立即变。
+- **Reading 子菜单**：标签显示哪个读数，单选，每行带当前值。有两个以上读数的仪器才有（上表没有单列这一项）。细则在 §4.5。
+- **右键的位置决定针对谁**：点在差分温度计的某个探针上，② 里是这个探针的 Measuring Area (B) 和 Delete Point B；点在折叠 thermoruler 的拐点上是 Delete Point，点在线身上是 Add Point（加在右键的位置）。标题行始终写整个仪器。
+- **Heat flow arrow 的三项**（Arrow Style、Arrow Density、Arrow Size）收进一个 Arrows 子菜单，和 Heat flux sensor 的 Arrows 同名同位。
+- **Rename 所有仪器都有**：传感器现在只能进 Settings 改名。
+- **Settings 只放参数，只在有可设参数时出现**。读数的选择不在里面（§4.5）。用户定过只留在右键菜单的项（Heat flux 的 Measuring Area 和 Arrows）不进 Settings。
+- **多选时**：标题行写 "3 selected"，下面只有 Delete 3 items。P3 之后传感器可以和温度计、线、注释一起多选。
+- **画面空白处的右键菜单不变**：它的 Add 子菜单仍只有四种基础仪器和 Annotation，传感器从工具栏和 More 进（新入口不进播放器右键菜单）。
+
+Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置、形状、名字、颜色、填过的参数保留。标签回到新类型的默认读数；图上打开的读数里，和新类型同义的保留，其余回到默认（§4.5）。
+
+| typeGroup | 成员 | 哪一期 |
+|---|---|---|
+| region | Area、Distribution、Isotherm area、Hot-spot、Calorimeter、Heat loss | 已有 |
+| line | Gradient ruler、Front、Edge、Width | P2 |
+| pair | Differential thermometer（只有 A、B 两个探针时）、Emissivity | P2 |
+| region（跨存储） | 加入带测温区的 Thermometer | P5 |
+| point（跨存储） | 点 Thermometer、Rate | P5 |
+
+跨存储的转换实际是"在原位删一个、建一个"：标签换编号系列（T ↔ S）。曲线仍在同一张时间图里（§4.4），温度读数留在公共温度轴上。
+
+### 4.4 图表
+
+现在哪张图画哪些仪器，是按仪器存在哪里定的：T(t) 画温度计，T(r) 画 thermoruler，T(θ) 画 thermoprotractor，Sensor log 画 `sensors`。改成按**读数的类型**定：图表按横轴分，任何仪器只要有这种读数就能进。
+
+| 图表 | 横轴 | 现在收 | 改成 |
+|---|---|---|---|
+| T(t) | 时间 | 温度计；Show 菜单勾选后加 thermoruler、thermoprotractor 的平均 | 和 Sensor log 并成一张时间图，见下面"时间图" |
+| Sensor log | 时间 | `sensors` 里勾选的读数，单独一张图 | 不再是单独的图，并入 T(t) |
+| T(r) | 沿线位置 | thermoruler（直和折） | 加上 Gradient ruler、Front、Edge、Width：画它们线下的温度曲线，并在曲线上标出它读到的东西（拟合的斜线、前沿位置、边缘位置、半高宽） |
+| T(θ) | 角度 | thermoprotractor | 加上 Ring sensor：画环上一圈的温度，标出最热和最冷 |
+| T(ρ) | 半径 | thermoprotractor | 不变 |
+| N(T) | 温度 | 整帧 | 不变（以后可选：只统计某个面类仪器的区域） |
+| Color、Hue | — | 温度计 | 不变 |
+| 读数表（照片集，没有时钟） | — | Sensor log 在照片集上的样子，只列 `sensors` | 单独一张表，改名 Readings，列所有仪器在当前照片上的读数 |
+
+各图共同的规则：
+
+- **颜色和标签**：一条曲线用它的仪器的颜色和标签，在哪张图里都一样。
+- **高亮**：画面上选中或悬停的仪器，在它出现的每张图里高亮。温度计和线已经如此（`chartEmphasis.ts`），P3 之后传感器走同一套。
+- **画哪些读数**：在时间图里每个传感器的表头上开关（§4.5）。
+
+**时间图：T(t) 和 Sensor log 并成一张**（用户 2026-12-17 采纳）。
+
+理由：
+
+- 两张图横轴都是时间，区别只是画的是不是 `sensors` 里的东西，是按存储分出来的。
+- 分开时，传感器的温度读数要在两张图里各画一遍；Sensor log 没打开时，T(t) 里传感器的读数没有地方开关。
+- Sensor log 没有 T(t) 的曲线拟合和 film / real / clock 三档时间轴。
+- 图表格子有上限（`MAX_VISIBLE_CHARTS`），合并后少占一格。
+
+```
+┌ T(t) ───────────────────────────────┐
+│ 温度：T1 T2 T3、S2 的平均、S4 的热点   │  公共温度轴
+├─────────────────────────────────────┤
+│ S1 Rate sensor       dT/dt  T       │  每个传感器一行表头，
+│ ～～～～～～～～～～～～～～～～～～～  │  下面是它自己的条带
+├─────────────────────────────────────┤
+│ S2 Area sensor       T̄  σ  Max  Min │  只开了温度读数：只有表头
+├─────────────────────────────────────┤
+│ S3 Front sensor      x  v           │
+│ ～～～～～～～～～～～～～～～～～～～  │
+└─────────────────── 时间（共用）──────┘
+```
+
+- **公共温度轴**：温度计（Show 菜单的 thermometers / rulers / protractors 三项照旧），加上每个传感器打开的温度类读数（平均、最高、最低、热点温度、A 的温度等，`quantity` 为 `temp`）。原先打算加的 Show › Sensors 不需要了。
+- **表头**：每个传感器在温度区下面有一行，写名字、类型和读数的 chip（§4.5）。
+- **条带**：打开了非温度读数（ΔT、dT/dt、位置、速度、热流等）的传感器，表头下面画它自己的条带；单位不同的读数再分一条（现状）。只开了温度读数或全关的，只有表头这一行。
+- **不同仪器不共用条带的轴**（用户 2026-12-15：ΔT 在差分温度计、Ring、Edge 上不是同一个东西）。
+- **时间轴、播放线、film / real / clock 三档**都用 T(t) 的，条带跟着。
+- **曲线拟合**向条带里的读数开放（比如前沿位置对 √t），合并之后单独一步做。
+- **温度计不进条带**。要看它的 dT/dt，用 P5 的 Type 转成 Rate sensor。
+- **CSV** 一份：温度计的曲线，加所有传感器的全部读数。
+- **没有传感器的录像**，T(t) 和现在完全一样。
+- **照片集**没有时钟，T(t) 本来就不提供。Sensor log 在那里的读数表单独留下，Charts 标签里的 chip 从 "Sensors log" 改成 "Readings"；录像上这个 chip 去掉。
+- **名字**：合并后的图仍叫 T(t)，界面上不再有 "Sensor log"。Charles 要的 data logger 就是这张图加它的 CSV。
+
+已知的重叠，这次不处理：T(r) 的梯度工具用 thermoruler 自己的 `lengthCm`，Gradient ruler 用画面的 Length scale，是两套长度标定。
+
+### 4.5 读数：标签显示哪个、图上画哪些
+
+用户 2026-12-17 采纳。
+
+原则：**仪器总是读出它的全部读数；看哪个，由显示它的地方决定。** Settings 只放输入（阈值、导热系数这些参数），不放输出。
+
+下面说的"表头"和"chip"，P4 之前在 Sensor log 里，P4 合并之后在时间图里（§4.4）。
+
+现在一份清单（`VirtualSensor.log`）同时决定两件事：图上画哪些，标签显示哪个（清单里按登记顺序的第一个）。入口有两个，行为不同：Settings 的 Readings 复选框能多选，Sensor log 表头的 chip 点一下是"只画它"。后果：
+
+- 在图上点 chip 会改掉画面上的标签。
+- 标签不能单独选。Area sensor 想让标签显示 Max、图上画 Mean 和 Max，做不到。
+- 多选只能进 Settings 弹窗。
+- 靠特例维持：差分温度计没有清单；清单至少留一个；换 Type 清空清单。
+
+改成两个互不影响的选择：
+
+| 问题 | 选法 | 在哪里选 | 默认 |
+|---|---|---|---|
+| 标签显示哪个读数 | 单选 | 仪器右键菜单 `Reading ▸` | 登记表里的第一个读数，即该仪器以之命名的量 |
+| 图上画哪些读数 | 多选 | 时间图里每个传感器表头的 chip | 和现在一样：第一个读数；差分温度计是各探针的差值 |
+| CSV、照片集的读数表 | 不选 | — | 全部读数（现状） |
+
+规则：
+
+- **`Reading ▸`**：在 Type 下面。每行写读数的符号、名称和当前值，所以它也是在画面上看全部读数的地方。选完菜单不关。
+- **读不出的读数**（缺 Length scale、缺导热系数、照片集没有时钟）在菜单和 chip 上都灰掉并写原因。缺 Length scale 的那一行点了就加一个（Settings 里现有的做法搬过来）。
+- **没有 `Reading ▸` 的仪器**：只有一个读数的（Emissivity sensor、四种基础仪器），以及差分温度计，它的每个探针各自写自己的读数。
+- **chip 是开关**：点一下画或不画。全关时只剩一行表头，还能再打开；"至少留一个"取消。打开的读数画在哪里由它的类型定：温度类上公共温度轴，其他进这个传感器自己的条带（§4.4）。
+- **差分温度计的 chip**：每个探针的差值各一个，加上 A 的温度。
+- **Settings 的 Readings 清单删除。**
+- **换 Type**：标签回到新类型的默认。图上打开的读数里，和新类型同义的保留，其余回到新类型的默认。
+- **同义怎么认**：登记表里读数可带一个 `meaning` 标识，两个类型里标识相同的算同一个读数。不靠 key：现有 key 在不同类型里含义不同（`P` 在 Heat loss 是散出的功率，在 Calorimeter 是吸收的功率；`T` 在 Hot-spot 是热点温度，在另两种是区域平均），而 `log` 里存的就是 key，改 key 等于改数据。现在真正同义的只有面类的区域平均温度（Area 的 `mean`、Heat loss 和 Calorimeter 的 `T`）。
+
+存储：
+
+- **新增可选字段 `VirtualSensor.primary`**（读数的 key）：标签显示哪个。缺省时取 `log` 的第一个，`log` 也缺省就是登记表的第一个，所以存量数据的标签不变。
+- **`log` 只管图上画哪些。** 空数组表示一个都不画。现在 `cleanSensor` 会丢掉空数组（等于回到默认），要改成保留。旧代码读到空数组会画默认的那个读数，不会出错。
+- **只动 `sensors`。** 温度计和线类不加字段（§5 第 1 条）。
+
+## 5. 兼容规则
+
+存储不动，所以没有迁移，也没有双写。实施时守住这几条：
+
+1. **温度计子文档的字段是封闭集合**，网页保存是整份覆盖，app 的 `probeSync.ts` 也只写这些字段。不往上加新字段。
+2. **不认识的条目原样保留。** 读 `sensors` 和 `profileLines` 时，不认识的 `kind` 或形状不画、不读，但写回时带上。改 `cleanSensors` 及其调用方。
+3. **新字段一律可选，缺省等于旧行为。** `presentation.sensors` 缺省就是没有；`VirtualSensor.primary` 缺省就是 `log` 的第一个（§4.5）。
+4. **不需要登记 `requires`**（app 的 `compat.ts`）：新读法或新形态不会让旧版显示错误的画面，只是看不到。
+5. **跨存储的 Type 转换**之后旧版 app 看不到该仪器，这是固有的；转换时提示一句。
+6. **读数不能变。** 合并取样代码之前，先把现有读数锁进基准测试（P0）。
+7. 真要合并存储，等旧版 app 被服务端的最低版本要求淘汰之后另起方案。
+8. **`ExperimentGraphOption.sensorLog`（17）不删、不改号。** 已保存的图表选项（`graphsOptions`、叠在播放器上的 `chartSettings.onPlayer`、`presentation` 里的那份）里有 17 的：录像上读入时当作打开 T(t)，照片集上是 Readings 表。不迁移。
+
+## 6. 分期
+
+每一期独立可提交、可上线，都不改数据。
+
+| 期 | 内容 | 用户看得到的变化 |
+|---|---|---|
+| P0（已完成） | 基准测试：现有 20 种仪器在固定帧上的每个读数；改动前每种仪器的画面截图 | 无 |
+| P1 | 登记表（核心）、适配层、不认识的条目保留、`regionTypes` 搬进核心 | 无 |
+| P2 | 界面：工具栏三段加 Area、More 弹窗、菜单标题行、line 和 pair 两组的 Type、读数的选择（§4.5） | 有 |
+| P3 | 上层合一：传感器进 `frameSelection`（混合多选、Delete 键）、撤销 / 重做、开场快照、AI 读取 | 有 |
+| P4 | 图表：T(t) 和 Sensor log 并成一张时间图；每张图向所有有对应读数的仪器开放（§4.4） | 有 |
+| P5 | 跨存储的 Type：带测温区的温度计 ↔ 面类，点温度计 ↔ Rate | 有 |
+| P6 | 核心算术分层：读法函数、换算、声明式时间算子，两套取样合一 | 无 |
+
+各期要点：
+
+- **P0**：用例放 `src/measure/`，仿 `virtualSensors.test.ts`。覆盖温度计的三种测温区、thermoruler（直和折）、protractor（单圈和多圈）、heat flow arrow、16 种传感器的每个读数，以及靠多帧才有的读数。带一条自检：哪种仪器或哪个读数没有基准，测试报错。做完后故意改一行算术，确认测试变红再改回。基准锁的是"现在读出多少"，不是"读得对不对"；数值能手算的已知答案用例在现有的 `virtualSensors.test.ts` 和 `lineProfile.test.ts` 里。基准只管数字，所以另外在改动前给每种仪器截图存档，P1 之后逐张对比。
+- **P0 已完成（2026-12-17，未提交）**：
+  - 基准测试 `src/measure/instrumentBaseline.test.ts`，数值在同目录的 `instrumentBaseline.golden.json`。一段合成录像（9 帧：移动并升温的热点、斜坡背景、上移的暖带边缘、噪声，其中一帧有一块无读数的像素），上面放 8 个温度计、9 条线、27 个传感器，共约 3900 个数。随 `npm test` 跑。
+  - 读数有意要变时：`UPDATE_BASELINE=1 npm test` 重写数值文件，提交前看它的 diff，每一行都是一个用户会看到变化的读数。
+  - 截图脚本和图在 `instrument-shots.local/`（被 `*.local` 忽略，不进仓库）：`shots.mjs` 在 3010 的 dev server 上打开一段公开的录像、一段视频、一组照片，逐个放上仪器截图（未选中和选中各一张，另加一张多个仪器加图表的整页），`compare.mjs` 逐张比较两次运行。改动前的一套在 `before/`（225 张；同一份代码连拍两遍，224 张逐字节相同，另一张每个通道最多差 1/255）。P1 之后跑 `node instrument-shots.local/shots.mjs after`，再跑 `node instrument-shots.local/compare.mjs before after`。
+- **P1**：登记表在 app 仓库写，同步过来。还 CLAUDE.md 里记的那笔账：`REGION_KINDS`、`isRegionKind`、`regionTypeName`、`asRegionType` 及测试搬进核心，类型的菜单名成为登记表的字段，网站的 `regionTypes.ts` 删除。
+- **P2**：读数的选择单独一个提交。核心（app 仓库改，再同步）：`primary` 字段、读数的 `meaning`、`cleanSensor` 保留空的 `log`、Type 转换按 `meaning` 保留读数。网站：菜单加 `Reading ▸`，`sensorLogPlot.tsx` 的 chip 从"只画它"改成开关，`sensorSettings.tsx` 删 Readings 清单，`sensorReadings.ts` 的 `labelChannel` 改读 `primary`。
+- **P3**：四项各一个提交。`frameSelection` 加 `sensors`，`useSensorUi.selectedId` 删除；`AnalysisEditSnapshot` 加 `sensors`；`Presentation` 加可选的 `sensors`；AI 一项要动 `labProjects/cloudTake.ts` 和 app 的提示词，可以单独排后。
+- **P4**：一张图一个提交，顺序：时间图合并、Readings 表、T(r)、T(θ)、条带读数的曲线拟合。时间图合并是这一期最重的一项：`sensorLogPlot.tsx` 的表头和条带挂到 `linePlot.tsx` 下面，改用它的时间轴和播放线；传感器的温度读数进它的公共轴；CSV 合成一份；`chartManager.tsx`、`chartToggles.tsx`、`playerChartOverlay.tsx` 里录像上不再有单独的 Sensor log；Lab Assistant 的图表清单（`aiChat/agentTools.ts`）跟着改。动手前先读 `linePlot.tsx`（1400 多行）定挂接方式。T(r) 和 T(θ) 要画传感器取到的那条曲线，核心里的 `lineSamples` 和环上的取样现在没有导出，先在 app 仓库导出再同步。
+- **P5**：温度计转出去要删子文档、改 `thermometersId`，转回来反之；撤销要能整步退回。
+- **P6**：只在 P0 的基准全绿的前提下做。做完后新增一种读法是一个函数加一行登记。
+
+部署：P1–P5 只动前端，只需 hosting；AI 读取那一项另需 app 的 labprojects 和网站 functions。
+
+## 7. 扩展预留（现在不做）
+
+| 将来的功能 | 落在模型的哪里 | 现在要留什么 |
+|---|---|---|
+| 物体分割 | 新形态"掩膜"，点面类读法都能用 | 取样接口收"一组像素"，不收矩形 |
+| 频率传感器 | 新时间算子；瓶颈是抽样帧数 | 无 |
+| 时间差（time of flight） | 跨探针又跨时间的算子 | 时间算子的输入可以是多个读数 |
+| 跟随移动物体的仪器 | 形状随时间变，或引用另一个仪器的输出 | `Instrument.shape` 将来可以是关键帧序列；读数可被别的仪器引用 |
+| 颜色–温度 | 读可见光图，第二个数据源 | 取样接口带数据源参数 |
+
+## 8. 不做的事
+
+- 不合并三处存储，不迁移存量实验。
+- 不把 T(r) 和 T(θ) 合成一张图：横轴不同。（T(t) 和 Sensor log 横轴相同，合并，见 §4.4。）
+- 不让不同仪器共用一条带的轴。
+- 不把面类 6 张卡片并成一张。
+- 不做自由公式或"任意两个仪器相减"。
+- 不把形状 × 读法的组合矩阵直接给用户；用户看到的始终是有名字的仪器。
+- 不动 app 的界面。app 这次只收核心文件的改动。
+
+## 9. 待定
+
+| # | 问题 | 默认 |
+|---|---|---|
+| 1 | 工具栏加 Area 后是 6 个按钮 | 加 |
+| 2 | More 弹窗去掉物理主题分组 | 去掉，只按几何分 |
+| 3 | 线类基础仪器的菜单加 "Add sensor on this line ▸"（原位再放一个 Gradient ruler / Front 等，原仪器保留） | 先不做 |
+| 4 | Heat flux sensor 并入 region 这组的 Type | 不并（用户 2026-12-16 定过），旧 Heat flow 工具等 app 有传感器界面后再退 |
+| 5 | Rate 是否改成温度计上的一个读数 | 不改，Rate 仍是一张卡片；P5 提供互转 |
+| 6 | 核心改动在哪个仓库做 | app 仓库，再同步（CLAUDE.md 的规则） |
+
+## 10. 验证
+
+- 每期：`tsc -b`、`vite build`、`npm test`，以现有基线为准。
+- P1：验收标准是看不到任何变化，和 P0 存的截图逐张对比。
+- P2–P5：无头 Chrome 在 3010 上实测录像、视频、照片集三种播放器。
+- P6：P0 的基准测试逐项不变。
