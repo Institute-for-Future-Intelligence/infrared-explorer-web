@@ -467,7 +467,7 @@ service cloud.firestore {
     match /users/{userId} {
       // Owner reads their own profile; staff get read-only access for the Admin user list.
       //
-      // Owner WRITES are an allowlist: only the five keys the clients' own screens save. Everything
+      // Owner WRITES are an allowlist: only the six keys the clients' own screens save. Everything
       // else on this doc is stamped by the server (onUserSignIn, suspendAuthor, the report reviewers,
       // joinClass — Admin SDK, which bypasses these rules) and the server decides things from it:
       //  • uploadsSuspendedAt / suspendedReason / suspendedBy: uploadsNotSuspended() above and the AI
@@ -488,14 +488,15 @@ service cloud.firestore {
       //   prefs          web Settings (replaces the whole map; the owner's own notification opt-out)
       //   lastSignIn     web recordSignIn (staff All Users "last activity", marked Web)
       //   lastAppSignIn  app recordAppSignIn (the same, marked App)
+      //   lastAppClient  app recordAppSignIn, in the same commit: the version, build and platform that stamped it
       //   joinedClasses  web + app "Leave class" (joinClass adds through the Admin SDK)
       // The allowed keys are bounded in VALUE as well (ownerProfileValuesOk). Unbounded, any one of them
       // could pad the doc up to Firestore's 1 MiB document limit, and then every Admin write that grows
       // it fails with "maximum entity size": suspendAuthor's update (the account can no longer be
       // suspended), joinClass, the first falseReports increment. So the bounds are what the clients
       // actually send: a name of at most 120 characters (the app's MAX_DISPLAY_NAME, the web profile
-      // form's maxLength, the usersPublic rule), the three boolean prefs, the server clock, and a class
-      // list that only ever shrinks.
+      // form's maxLength, the usersPublic rule), the three boolean prefs, the server clock, three short
+      // strings naming the app build, and a class list that only ever shrinks.
       allow read: if isOwner(userId) || isStaff();
 
       // Only the keys this write changes are checked, so a doc whose server-written values fall outside
@@ -503,6 +504,7 @@ service cloud.firestore {
       //  • displayName    a string of at most 120 characters
       //  • lastSignIn     serverTimestamp() only
       //  • lastAppSignIn  serverTimestamp() only (the app's REST commit transform REQUEST_TIME)
+      //  • lastAppClient  a map of version, platform and (when the binary can say) build, each a short string
       //  • prefs          a map in which only the three boolean switches change; any other key already
       //                   in it rides along untouched (Settings writes the whole map back)
       //  • joinedClasses  a list drawn from the stored one and no longer than it: "Leave class" removes
@@ -514,6 +516,7 @@ service cloud.firestore {
                  || (after.get('displayName', null) is string && after.displayName.size() <= 120))
             && (!('lastSignIn' in changed) || after.get('lastSignIn', null) == request.time)
             && (!('lastAppSignIn' in changed) || after.get('lastAppSignIn', null) == request.time)
+            && (!('lastAppClient' in changed) || appClientOk(after.get('lastAppClient', null)))
             && (!('prefs' in changed)
                  || (after.get('prefs', null) is map
                      && ownerPrefsChangeOk(after.prefs, before.get('prefs', null) is map ? before.prefs : {})))
@@ -521,6 +524,13 @@ service cloud.firestore {
                  || (after.get('joinedClasses', null) is list
                      && after.joinedClasses.size() <= oldClasses.size()
                      && after.joinedClasses.hasOnly(oldClasses)));
+      }
+      function appClientOk(c) {
+        return c is map
+            && c.keys().hasOnly(['version', 'build', 'platform'])
+            && c.get('version', null) is string && c.version.size() <= 32
+            && c.get('platform', null) is string && c.platform.size() <= 16
+            && c.get('build', '') is string && c.get('build', '').size() <= 32;
       }
       function ownerPrefsChangeOk(newPrefs, oldPrefs) {
         let changed = newPrefs.diff(oldPrefs).affectedKeys();
@@ -532,17 +542,17 @@ service cloud.firestore {
 
       // Create is narrower still. The only client writes that can meet a missing doc are one-key upserts:
       // recordSignIn {lastSignIn} and ensureDisplayName {displayName} (setDoc merge), the app's
-      // recordAppSignIn {lastAppSignIn} (a commit with no precondition), and the app's profile
+      // recordAppSignIn {lastAppSignIn, lastAppClient} (a commit with no precondition), and the app's profile
       // PATCH {displayName} (no exists precondition). Settings (prefs) and Leave class (joinedClasses) are
       // updates that need the doc to exist. A doc created that way holds none of the server keys, so it is
       // unsuspended — which a missing doc already was — and it gives suspendAuthor (update-only, not-found
       // on a missing doc) something to write.
       allow create: if isOwner(userId)
-                    && request.resource.data.keys().hasOnly(['displayName', 'lastSignIn', 'lastAppSignIn'])
+                    && request.resource.data.keys().hasOnly(['displayName', 'lastSignIn', 'lastAppSignIn', 'lastAppClient'])
                     && ownerProfileValuesOk(request.resource.data.keys(), {});
       allow update: if isOwner(userId)
                     && request.resource.data.diff(resource.data).affectedKeys()
-                         .hasOnly(['displayName', 'prefs', 'lastSignIn', 'lastAppSignIn', 'joinedClasses'])
+                         .hasOnly(['displayName', 'prefs', 'lastSignIn', 'lastAppSignIn', 'lastAppClient', 'joinedClasses'])
                     && ownerProfileValuesOk(request.resource.data.diff(resource.data).affectedKeys(), resource.data);
       // No client delete: account deletion is the deleteAccount callable (recursiveDelete, Admin SDK).
       // A claim holder can still be without a doc, though. onUserSignIn writes the doc before minting the

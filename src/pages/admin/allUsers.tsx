@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import type { HTMLAttributes, ThHTMLAttributes } from 'react';
 import { Button, Checkbox, Dropdown, Input, Spin, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType, SortOrder } from 'antd/es/table/interface';
 import { FilterOutlined } from '@ant-design/icons';
@@ -9,7 +10,7 @@ import { useIsMobile } from '../../hooks/useIsMobile';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { isStaff } from '../../utils/staff';
 import { StaffOnlyState } from '../../components/listStates';
-import { AdminUserRow, AdminUsersResult, listAllUsers } from '../../services/admin';
+import { AdminAppClient, AdminUserRow, AdminUsersResult, listAllUsers } from '../../services/admin';
 import { dateTimeWhen, dateWhen } from '../../utils/when';
 
 // Admin → "List All Users" (telelab parity: client/src/pages/home/users.tsx). The live-mode
@@ -19,6 +20,55 @@ import { dateTimeWhen, dateWhen } from '../../utils/when';
 // Keep the copy affordances quiet: neutral gray (not antd's primary blue) and revealed only
 // when the row is hovered, so the table reads cleanly at rest.
 const TableWrapper = styled.div`
+  .copy-cell {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .copy-cell-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .copy-cell > .ant-typography {
+    flex-shrink: 0;
+  }
+
+  /* The empty last column that takes the spare width once Email has a dragged one. */
+  .ant-table .spare-col {
+    padding: 0 !important;
+  }
+
+  /* A column's right edge drags its width (ResizableTitle). */
+  .ant-table-thead > tr > th.resizable-th {
+    position: relative;
+  }
+  .col-resize-handle {
+    position: absolute;
+    top: 0;
+    right: -5px;
+    width: 10px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 1;
+    touch-action: none;
+  }
+  .col-resize-handle::after {
+    content: '';
+    position: absolute;
+    top: 25%;
+    bottom: 25%;
+    left: 4px;
+    width: 2px;
+    border-radius: 1px;
+    background: transparent;
+    transition: background-color 0.15s;
+  }
+  .col-resize-handle:hover::after,
+  .col-resize-handle.dragging::after {
+    background: var(--ifi-teal);
+  }
   .ant-typography-copy {
     color: rgba(0, 0, 0, 0.35);
     opacity: 0;
@@ -50,6 +100,31 @@ const TableWrapper = styled.div`
   }
 `;
 
+// A text cell with its copy button: the text takes the column's width and is cut with an ellipsis only
+// when it does not fit, the button always after it. CSS rather than Typography's `ellipsis`, which with
+// `copyable` measures in script against the text's own box and so stays cut after the column is
+// dragged wider. forwardRef, because the name cell sits inside a Tooltip.
+const CopyCell = forwardRef<HTMLSpanElement, { text: string } & HTMLAttributes<HTMLSpanElement>>(
+  ({ text, ...rest }, ref) => (
+    <span ref={ref} className="copy-cell" {...rest}>
+      <span className="copy-cell-text">{text}</span>
+      <Typography.Text copyable={{ text }} />
+    </span>
+  ),
+);
+CopyCell.displayName = 'CopyCell';
+
+// The name cell's tooltip: the account's System ID, copyable. A light tooltip, so the copy icon and the
+// monospace id read as they do on the page.
+const SystemIdTip = ({ id }: { id: string }) => (
+  <div style={{ color: 'rgba(0, 0, 0, 0.88)' }}>
+    <div style={{ fontSize: 11, color: 'rgba(0, 0, 0, 0.45)' }}>System ID</div>
+    <Typography.Text copyable={{ text: id }} style={{ fontFamily: 'monospace', fontSize: 12 }}>
+      {id}
+    </Typography.Text>
+  </div>
+);
+
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 // A user's clip count, clickable when non-zero: navigates to that owner's experiment list. Its own
@@ -77,6 +152,63 @@ const ClipsCell = ({ row }: { row: AdminUserRow }) => {
   );
 };
 
+// A header cell whose right edge drags the column's width. The table's own header cell, plus a handle;
+// columns without onResize (none here) render as they were. A drag that ends over the header would
+// otherwise arrive there as a click and flip the sort, so the click right after a drag is swallowed.
+const MIN_COL_WIDTH = 60;
+// The column that takes the page's spare width (see sortedColumns).
+const SPARE_ROOM_KEY = 'email';
+// A drag starts from the width the column is drawn at, which for the column that takes the spare room
+// is not a number the column carries. A double-click on the edge gives the column its default back.
+type ResizableTitleProps = ThHTMLAttributes<HTMLTableCellElement> & {
+  onResize?: (width: number) => void;
+  onResetWidth?: () => void;
+};
+const ResizableTitle = ({ onResize, onResetWidth, className, children, ...rest }: ResizableTitleProps) => {
+  const [dragging, setDragging] = useState(false);
+  const start = useRef<{ x: number; width: number } | null>(null);
+  if (!onResize) {
+    return (
+      <th className={className} {...rest}>
+        {children}
+      </th>
+    );
+  }
+  return (
+    <th className={`${className ?? ''} resizable-th`} {...rest}>
+      {children}
+      <span
+        className={`col-resize-handle${dragging ? ' dragging' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onResetWidth?.();
+        }}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const th = e.currentTarget.parentElement;
+          start.current = { x: e.clientX, width: th ? th.getBoundingClientRect().width : MIN_COL_WIDTH };
+          setDragging(true);
+        }}
+        onPointerMove={(e) => {
+          if (!start.current) return;
+          onResize(Math.max(MIN_COL_WIDTH, Math.round(start.current.width + e.clientX - start.current.x)));
+        }}
+        onPointerUp={() => {
+          if (!start.current) return;
+          start.current = null;
+          setDragging(false);
+          const swallow = (ev: MouseEvent) => ev.stopPropagation();
+          window.addEventListener('click', swallow, { capture: true, once: true });
+          setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+        }}
+      />
+    </th>
+  );
+};
+
 // The page's working state, kept for as long as the tab lives (not across reloads): opening a user's
 // recordings and coming back finds the same sort, search, page and page size, and the table drawn at
 // once from the last load (refreshed quietly behind it), so ScrollMemory can put the scroll back where
@@ -94,15 +226,6 @@ const memory: {
 // "1 student" / "3 students" — naive +s plural is fine for these role nouns ('other' -> 'others').
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
-const ROLE_COLORS: Record<string, string> = {
-  student: 'blue',
-  teacher: 'green',
-  admin: 'red',
-  host: 'purple',
-  researcher: 'gold',
-  other: 'default',
-};
-
 const stampText = (ms: number | null) => (ms ? dateTimeWhen(ms) : 'never');
 
 function signInTooltip(row: AdminUserRow) {
@@ -117,18 +240,21 @@ function signInTooltip(row: AdminUserRow) {
   );
 }
 
+const PLATFORM_NAMES: Record<string, string> = { android: 'Android', ios: 'iOS' };
+
+// "3.2.0" < "3.10.0": numeric part by part. A row with no recorded version sorts below every version.
+function compareVersions(a: AdminAppClient | null, b: AdminAppClient | null): number {
+  if (!a || !b) return (a ? 1 : 0) - (b ? 1 : 0);
+  const pa = a.version.split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.version.split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d;
+  }
+  return (parseInt(a.build ?? '', 10) || 0) - (parseInt(b.build ?? '', 10) || 0);
+}
+
 const columns: ColumnsType<AdminUserRow> = [
-  {
-    title: 'System ID',
-    dataIndex: 'id',
-    key: 'id',
-    width: 200,
-    render: (id: string) => (
-      <Typography.Text type="secondary" copyable={{ text: id }} style={{ fontFamily: 'monospace', fontSize: 12 }}>
-        {id}
-      </Typography.Text>
-    ),
-  },
   {
     title: 'Name',
     dataIndex: 'displayName',
@@ -136,14 +262,13 @@ const columns: ColumnsType<AdminUserRow> = [
     width: 150,
     sorter: (a, b) => a.displayName.localeCompare(b.displayName),
     ellipsis: true,
-    render: (name: string) =>
-      name ? (
-        <Typography.Text copyable={{ text: name }} ellipsis>
-          {name}
-        </Typography.Text>
-      ) : (
-        <Typography.Text type="secondary">—</Typography.Text>
-      ),
+    // The System ID (users/{id}.id, the mongoId) has no column of its own: hovering the name shows it,
+    // copyable — the tooltip stays open while the pointer moves onto it.
+    render: (name: string, row) => (
+      <Tooltip color="#fff" title={<SystemIdTip id={row.id} />} placement="topLeft">
+        {name ? <CopyCell text={name} /> : <Typography.Text type="secondary">—</Typography.Text>}
+      </Tooltip>
+    ),
   },
   {
     title: 'Email',
@@ -152,21 +277,7 @@ const columns: ColumnsType<AdminUserRow> = [
     width: 220,
     ellipsis: true,
     render: (email: string) =>
-      email ? (
-        <Typography.Text copyable={{ text: email }} ellipsis>
-          {email}
-        </Typography.Text>
-      ) : (
-        <Typography.Text type="secondary">—</Typography.Text>
-      ),
-  },
-  {
-    title: 'Role',
-    dataIndex: 'role',
-    key: 'role',
-    width: 110,
-    render: (r: string) => <Tag color={ROLE_COLORS[r] ?? 'default'}>{cap(r)}</Tag>,
-    sorter: (a, b) => a.role.localeCompare(b.role),
+      email ? <CopyCell text={email} /> : <Typography.Text type="secondary">—</Typography.Text>,
   },
   {
     title: 'Join Date',
@@ -207,6 +318,32 @@ const columns: ColumnsType<AdminUserRow> = [
     sorter: (a, b) => (a.lastActivityMillis ?? 0) - (b.lastActivityMillis ?? 0),
   },
   {
+    title: 'App Version',
+    dataIndex: 'lastAppClient',
+    key: 'lastAppClient',
+    width: 130,
+    // The app build that last stamped users/{id}.lastAppSignIn (users/{id}.lastAppClient), written
+    // since 2026-12-17: an account last seen on an older build, or never in the app, shows a dash.
+    // The build number is in the tooltip.
+    render: (client: AdminAppClient | null) =>
+      client ? (
+        <Tooltip title={client.build ? `Build ${client.build}` : 'Build not recorded'}>
+          <span>
+            {client.version}
+            {client.platform && (
+              <Typography.Text type="secondary">
+                {' '}
+                · {PLATFORM_NAMES[client.platform] ?? client.platform}
+              </Typography.Text>
+            )}
+          </span>
+        </Tooltip>
+      ) : (
+        <Typography.Text type="secondary">—</Typography.Text>
+      ),
+    sorter: (a, b) => compareVersions(a.lastAppClient, b.lastAppClient),
+  },
+  {
     title: 'Clips',
     dataIndex: 'clips',
     key: 'clips',
@@ -225,14 +362,12 @@ const columns: ColumnsType<AdminUserRow> = [
   },
 ];
 
-// Phone subset: keep the identity + headline-activity columns (Name, Email, Role, Clips) and drop the
-// low-priority ones (System ID, Join Date, Last Activity, Comments) so the table fits without a forced
-// 1175px horizontal scroll. Picked by key from the full set above so every render fn / sorter / copy
+// Phone subset: keep the identity + headline-activity columns (Name, Email, Clips) and drop the
+// low-priority ones (Join Date, Last Activity, App Version, Comments) so the table fits without a
+// long horizontal scroll. Picked by key from the full set above so every render fn / sorter / copy
 // affordance is reused unchanged.
-const MOBILE_COLUMN_KEYS = ['displayName', 'email', 'role', 'clips'];
+const MOBILE_COLUMN_KEYS = ['displayName', 'email', 'clips'];
 const mobileColumns: ColumnsType<AdminUserRow> = columns.filter((c) => MOBILE_COLUMN_KEYS.includes(c.key as string));
-// scroll.x for the phone table = sum of the visible columns' widths (150 + 220 + 110 + 90).
-const MOBILE_SCROLL_X = 570;
 
 const AllUsers = () => {
   const user = useCommonStore((state) => state.user);
@@ -245,6 +380,8 @@ const AllUsers = () => {
   const [pageSize, setPageSize] = useState(memory.pageSize);
   // Role filter persists across visits (localStorage); the rest lives in `memory` above.
   const [roleFilter, setRoleFilter] = usePersistentState<string[]>('admin.users.roleFilter', []);
+  // Column widths the user dragged, by column key; a column not in here keeps its default width.
+  const [colWidths, setColWidths] = usePersistentState<Record<string, number>>('admin.users.colWidths', {});
 
   useEffect(() => {
     memory.term = term;
@@ -266,14 +403,39 @@ const AllUsers = () => {
   }, [user]);
 
   // The sort is the table's, held here so it can come back; the column whose key it names shows it.
-  const sortedColumns = useMemo(
-    () =>
-      (isMobile ? mobileColumns : columns).map((c) => ({
+  //
+  // Spare room: when the page is wider than the columns, a table whose every column has a width
+  // stretches all of them in proportion, and a date column ends up twice as wide as its date. So one
+  // column takes all of it instead: Email, which has no width until it is dragged; once it has one, an
+  // empty last column does. A double-click on a column's edge forgets its dragged width.
+  const { sortedColumns, scrollX } = useMemo(() => {
+    const emailSized = colWidths[SPARE_ROOM_KEY] != null;
+    let scrollX = 0;
+    const cols: ColumnsType<AdminUserRow> = (isMobile ? mobileColumns : columns).map((c) => {
+      const key = c.key as string;
+      const width = colWidths[key] ?? (c.width as number);
+      scrollX += width;
+      return {
         ...c,
+        width: key === SPARE_ROOM_KEY && !emailSized ? undefined : width,
         sortOrder: c.key === sort.key ? sort.order : null,
-      })),
-    [isMobile, sort],
-  );
+        onHeaderCell: () =>
+          ({
+            onResize: (w: number) => setColWidths((prev) => ({ ...prev, [key]: w })),
+            onResetWidth: () =>
+              setColWidths((prev) => {
+                const { [key]: _gone, ...rest } = prev;
+                return rest;
+              }),
+          }) as ResizableTitleProps,
+      };
+    });
+    if (emailSized) cols.push({ key: '_spare', className: 'spare-col' });
+    // Numeric min-width (sum of column widths, Email at its default or dragged width) so antd confines
+    // horizontal scrolling to the table's own container on narrow screens, instead of letting the table
+    // overflow the page; it follows the drags.
+    return { sortedColumns: cols, scrollX };
+  }, [isMobile, sort, colWidths, setColWidths]);
 
   // "594 users (541 students, 34 teachers) have registered." — generalized over whatever roles
   // are actually present so admins/researchers/etc. also show up.
@@ -380,14 +542,12 @@ const AllUsers = () => {
       <TableWrapper>
         <Table
           rowKey="id"
-          // Phones get the reduced 4-column set; desktop keeps the full 8 columns.
+          // Phones get the reduced 3-column set; desktop keeps all 7 columns.
           columns={sortedColumns}
           dataSource={rows}
           size="middle"
-          // Numeric min-width (sum of column widths) so antd confines horizontal scrolling to the
-          // table's own container on narrow screens, instead of letting the table overflow the page.
-          // Phones use the narrower sum of the visible columns so there's no forced 1175px scroll.
-          scroll={{ x: isMobile ? MOBILE_SCROLL_X : 1175 }}
+          components={{ header: { cell: ResizableTitle } }}
+          scroll={{ x: scrollX }}
           sortDirections={['descend', 'ascend']}
           onChange={(p, _filters, sorter, { action }) => {
             if (action === 'sort') {

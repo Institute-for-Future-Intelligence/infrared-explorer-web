@@ -22,8 +22,28 @@ export interface AdminUserRow {
   lastActivityVia: 'web' | 'app' | null;
   lastWebSignInMillis: number | null; // users/{id}.lastSignIn
   lastAppSignInMillis: number | null; // users/{id}.lastAppSignIn
+  // users/{id}.lastAppClient: the app build that wrote lastAppSignIn. Null before the app wrote it
+  // (builds from before 2026-12-17, or a user who never opened the app).
+  lastAppClient: AdminAppClient | null;
   clips: number; // non-trashed experiments the user owns
   comments: number; // comments authored across all experiments
+}
+
+export interface AdminAppClient {
+  version: string; // "3.2.0"
+  build: string | null; // the binary's build number
+  platform: string; // "android" | "ios"
+}
+
+function readAppClient(raw: unknown): AdminAppClient | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  if (typeof c.version !== 'string') return null;
+  return {
+    version: c.version,
+    build: typeof c.build === 'string' ? c.build : null,
+    platform: typeof c.platform === 'string' ? c.platform : '',
+  };
 }
 
 export interface AdminUsersResult {
@@ -108,6 +128,7 @@ export async function listAllUsers(): Promise<AdminUsersResult> {
         data.lastAppSignIn?.toMillis?.() ?? null,
         lastActivityByUser.get(id) ?? null,
       ),
+      lastAppClient: readAppClient(data.lastAppClient),
       clips: clipsByOwner.get(id) ?? 0,
       comments: commentsBySender.get(id) ?? 0,
     };
