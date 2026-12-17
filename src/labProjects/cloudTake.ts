@@ -49,6 +49,8 @@ import { loadFrameIndex } from '../utils/frameIndexLoader';
 import { isCameraTimed, playerClock, type PlayerClock } from '../utils/frameTime';
 import { getTemperatureAtPosition, getThermometerValue } from '../utils/temperatureReader';
 import { getDecodedFrame } from '../utils/thermalFrame';
+import { cleanSensors, type VirtualSensor } from '../measure/core/virtualSensors';
+import { virtualSensorMarks } from './virtualSensorReadings';
 import { parseFrameStats, type FrameStatsFile } from './core/frameSelection';
 import type { Take } from './core/types';
 import { turnPicture, type Mark } from './render';
@@ -254,6 +256,12 @@ export class CloudTake {
   /** The same sensors, one for one, where the document keeps them: in the stored frame, for `sensorValue`. */
   readonly storedSensors: CloudSensor[];
   /**
+   * The experiment's virtual sensors — the other instruments the analyzer puts on the frame (a difference,
+   * a gradient, a region's statistics, heat loss…) — where the document keeps them: in the stored frame.
+   * Told and read by virtualSensorReadings.ts.
+   */
+  readonly virtualSensors: VirtualSensor[];
+  /**
    * For a photo that does not fill the 120 × 160 grid (ExperimentDoc.photoGridRects — a picture of another
    * shape, uploaded from the website): the cells that are the photo, by photo (index 0 = photo 1; null =
    * the whole grid) — cells of the UPRIGHT grid. Null when every photo fills it.
@@ -337,6 +345,7 @@ export class CloudTake {
     this.photoTurns = shape.photoTurns;
     this.storedSensors = sensors;
     this.sensors = sensors.map((s) => uprightSensor(s, shape.rotation));
+    this.virtualSensors = cleanSensors(d.sensors);
     const whole = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
     const rects =
       photos && Array.isArray(d.photoGridRects)
@@ -701,11 +710,12 @@ export async function readUserNotes(d: CloudTake): Promise<CloudNote[]> {
 
 /** The sensors as marks for the pictures (render.ts): where they stand on the upright picture. */
 export function marksOf(d: CloudTake): Mark[] {
-  return d.sensors.map((s) =>
+  const marks: Mark[] = d.sensors.map((s) =>
     s.kind === 'line'
       ? { label: s.label, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }
       : { label: s.label, x: s.x, y: s.y, shape: s.area?.kind ?? 'point', w: s.area?.w, h: s.area?.h },
   );
+  return [...marks, ...virtualSensorMarks(d.virtualSensors, d.rotation)];
 }
 
 /** Where a sensor reads, rounded, for the overview's JSON. */

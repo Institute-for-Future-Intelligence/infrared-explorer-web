@@ -353,7 +353,7 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 | P0（已完成） | 基准测试：现有 20 种仪器在固定帧上的每个读数；改动前每种仪器的画面截图 | 无 |
 | P1（已完成） | 登记表（核心）、适配层、不认识的条目保留、`regionTypes` 搬进核心 | 无 |
 | P2（已完成） | 界面：工具栏三段加 Area、More 弹窗、菜单标题行、line 和 pair 两组的 Type、读数的选择（§4.5） | 有 |
-| P3 | 上层合一：传感器进 `frameSelection`（混合多选、Delete 键）、撤销 / 重做、开场快照、AI 读取 | 有 |
+| P3（已完成） | 上层合一：传感器进 `frameSelection`（混合多选、Delete 键）、撤销 / 重做、开场快照、AI 读取 | 有 |
 | P4 | 图表：T(t) 和 Sensor log 并成一张时间图；每张图向所有有对应读数的仪器开放（§4.4） | 有 |
 | P5 | 跨存储的 Type：带测温区的温度计 ↔ 面类，点温度计 ↔ Rate | 有 |
 | P6 | 核心算术分层：读法函数、换算、声明式时间算子，两套取样合一 | 无 |
@@ -384,11 +384,18 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
   - 验收：`npm test` 1096 项全过，`tsc -b`、lint 仍是原有基线，`vite build` 通过；无头 Chrome 在录像、视频、照片集上逐个打开了菜单和子菜单、Settings、图里的 chip、工具栏弹出条和目录（脚本 `instrument-shots.local/menus.mjs`、`catalog.mjs`）。
   - 留给 P3：从目录或工具栏放一个温度计或线之后，之前选中的传感器仍是选中的（两套选择还没合一）。
 - **P3**：四项各一个提交。`frameSelection` 加 `sensors`，`useSensorUi.selectedId` 删除；`AnalysisEditSnapshot` 加 `sensors`；`Presentation` 加可选的 `sensors`；AI 一项要动 `labProjects/cloudTake.ts` 和 app 的提示词，可以单独排后。
+- **P3 已完成（2026-12-17）**，四项各一个提交：
+  - 选中：`FrameSelection` 加 `sensors`，`useSensorUi.selectedId` 删除。传感器和温度计、线、注释一起 Shift / Ctrl / ⌘ 多选；多选时右键任何一个都是 "N selected"；Delete 键和菜单一次删掉全部，确认框写清各有几个。传感器层自己的"点别处取消选中"和 Delete 处理删掉，改用 `frameItemSelection.ts` 的那一套。Escape 取消选中（原来只对传感器有效，现在对所有仪器有效；菜单开着时只关菜单）。播放器空白处右键菜单的 Clear 和 Hide 两个子菜单里多一行 All sensors，Clear all 和 Hide all 也带上传感器（方案里没写；不加的话 "Hide all" 之后传感器还留在画面上）。
+  - 撤销：`AnalysisEditSnapshot` 加 `sensors`（文档里的原样，不认识的种类跟着走）。拖动、改 Type、改参数、开关读数、删除（单个或和别的仪器一起）都是一步。没有传感器的录像签名不变。
+  - 开场快照：`Presentation.sensors`（可选）。Set as thumbnail 时钉住；访客打开看到钉住的那份，访客另存的副本也从它开始。之前钉的快照没有这个字段，仍显示实验当前的传感器（旧行为）。
+  - AI 读取：overview 多一个 `virtualSensors`（`src/labProjects/virtualSensorReadings.ts`）：每个传感器的标签、仪器名、测什么、在哪、参数、每个读数（符号、含义、单位；照片上是值，照片集上每张一个值，录像上是起点 / 终点 / 最小 / 最大，图上打开的读数另给曲线）。按分析页图表的抽样帧读（`LINEPLOT_POINTS_RECORDING`），所以 dT/dt 这类跨帧读数和用户在图上看到的一致。给 AI 的图上也标出传感器的位置和标签。分析页的 Ask AI / AI Report、Experiments 页、Lab Assistant 的 `read_experiment_data` 都走这一份。
+  - 和原方案不同：**没有改 app 的提示词**。提示词由 app 的测试按行数锁定（"网站端只改四行"），而且 app 没有这些仪器；改成在 overview 里带一句 `virtualSensorsNote` 说明这个列表是什么。所以这一项也只需要 hosting，不需要部署任何 functions。
+  - 验收：`select.mjs`、`undo.mjs`、`ai-read.mjs`（都在 `instrument-shots.local/`）在 3010 上实测通过；`virtualSensorReadings.test.ts` 6 项。开场快照这一项没有实测（要 owner 登录才能钉），只过了类型检查。
 - **P4**：一张图一个提交，顺序：时间图合并、Readings 表、T(r)、T(θ)、条带读数的曲线拟合。时间图合并是这一期最重的一项：`sensorLogPlot.tsx` 的表头和条带挂到 `linePlot.tsx` 下面，改用它的时间轴和播放线；传感器的温度读数进它的公共轴；CSV 合成一份；`chartManager.tsx`、`chartToggles.tsx`、`playerChartOverlay.tsx` 里录像上不再有单独的 Sensor log；Lab Assistant 的图表清单（`aiChat/agentTools.ts`）跟着改。动手前先读 `linePlot.tsx`（1400 多行）定挂接方式。T(r) 和 T(θ) 要画传感器取到的那条曲线，核心里的 `lineSamples` 和环上的取样现在没有导出，先在 app 仓库导出再同步。
 - **P5**：温度计转出去要删子文档、改 `thermometersId`，转回来反之；撤销要能整步退回。
 - **P6**：只在 P0 的基准全绿的前提下做。做完后新增一种读法是一个函数加一行登记。
 
-部署：P1–P5 只动前端，只需 hosting；AI 读取那一项另需 app 的 labprojects 和网站 functions。
+部署：P1–P5 只动前端，只需 hosting（AI 读取那一项最后没有改提示词，也只需 hosting）。
 
 ## 7. 扩展预留（现在不做）
 

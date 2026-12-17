@@ -1,0 +1,127 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { SensorFrame, VirtualSensor, readSensor, scaleOf } from '../measure/core/virtualSensors';
+import {
+  virtualSensorMarks,
+  virtualSensorPlace,
+  virtualSensorsOnFrames,
+  virtualSensorsOverTake,
+} from './virtualSensorReadings';
+
+const W = 120;
+const H = 160;
+// A picture that warms to the right by 0.1 °C a pixel, and all of it by `lift`.
+const frame = (lift = 0): SensorFrame => {
+  const temps = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) temps[y * W + x] = 20 + 0.1 * x + lift;
+  return { temps, width: W, height: H };
+};
+const rows = (sensors: VirtualSensor[], frames: SensorFrame[]) => {
+  const cal = scaleOf(sensors, W, H);
+  return frames.map((f) => sensors.map((s) => readSensor(s, f, cal)));
+};
+type Told = {
+  label: string;
+  instrument: string;
+  setUp?: Record<string, unknown>;
+  readings: Record<string, unknown>[];
+} & Record<string, unknown>;
+const reading = (told: Told, symbol: string) => told.readings.find((r) => r.symbol === symbol)!;
+
+const delta: VirtualSensor = { id: 'd', kind: 'delta', x1: 0.25, y1: 0.5, x2: 0.75, y2: 0.5 };
+const gradient: VirtualSensor = { id: 'g', kind: 'gradient', x1: 0.25, y1: 0.5, x2: 0.75, y2: 0.5, name: 'Rod' };
+const area: VirtualSensor = { id: 'a', kind: 'area', x1: 0.2, y1: 0.3, x2: 0.6, y2: 0.5 };
+const rate: VirtualSensor = { id: 'r', kind: 'rate', x1: 0.5, y1: 0.5, x2: 0.5, y2: 0.5 };
+const scale: VirtualSensor = { id: 's', kind: 'scale', x1: 0.25, y1: 0.9, x2: 0.75, y2: 0.9, lengthCm: 12 };
+
+describe('what the AI is told of the virtual sensors', () => {
+  test('a photo: each reading with its symbol, its unit and its value', () => {
+    const sensors = [delta, gradient, area];
+    const told = virtualSensorsOnFrames(sensors, rows(sensors, [frame()]), 0) as Told[];
+    assert.deepEqual(
+      told.map((t) => [t.label, t.instrument]),
+      [
+        ['S1', 'Differential thermometer'],
+        ['Rod', 'Gradient ruler'],
+        ['S3', 'Area sensor'],
+      ],
+    );
+    // B is 60 px to the right of A: 6 °C warmer.
+    const dT = reading(told[0], 'ΔT');
+    assert.equal(dT.unit, '°C');
+    assert.ok(Math.abs((dT.value as number) - 6) < 0.05);
+    // Without a length scale a gradient is in °C/px, and the flux that needs one waits.
+    const slope = reading(told[1], 'dT/dx');
+    assert.equal(slope.unit, '°C/px');
+    assert.ok(Math.abs((slope.value as number) - 0.1) < 0.005);
+    const q = reading(told[1], 'q');
+    assert.equal(q.value, null);
+    assert.equal(q.note, 'needs a length scale on the picture');
+  });
+
+  test('with a length scale the same gradient is in °C/cm, and the flux has a number', () => {
+    // (A flux also needs the material's conductivity.)
+    const sensors = [{ ...gradient, k: 205 }, scale];
+    const told = virtualSensorsOnFrames(sensors, rows(sensors, [frame()]), 0) as Told[];
+    // 60 px are 12 cm: 0.2 cm a pixel, so 0.1 °C/px is 0.5 °C/cm.
+    const slope = reading(told[0], 'dT/dx');
+    assert.equal(slope.unit, '°C/cm');
+    assert.ok(Math.abs((slope.value as number) - 0.5) < 0.02);
+    assert.ok(Number.isFinite(reading(told[0], 'q').value as number));
+    assert.equal(told[1].instrument, 'Length scale');
+    assert.deepEqual(told[1].readings, []);
+    assert.ok(Object.keys(told[1].setUp ?? {}).some((k) => /cm/.test(k)));
+  });
+
+  test('a set of photos: one value a photo, and what needs a clock says so', () => {
+    const sensors = [area, rate];
+    const told = virtualSensorsOnFrames(sensors, rows(sensors, [frame(), frame(2)]), 0) as Told[];
+    const mean = reading(told[0], 'T̄').valuePerPhoto as number[];
+    assert.equal(mean.length, 2);
+    assert.ok(Math.abs(mean[1] - mean[0] - 2) < 0.01);
+    const dTdt = reading(told[1], 'dT/dt');
+    assert.deepEqual(dTdt.valuePerPhoto, [null, null]);
+    assert.equal(dTdt.note, 'needs a recording: it is read against time');
+  });
+
+  test('a recording: where each reading starts and ends, and the curve of those on the chart', () => {
+    const sensors = [rate, area];
+    const times = [0, 1, 2, 3, 4, 5, 6, 7];
+    const frames = times.map((t) => frame(0.5 * t));
+    const told = virtualSensorsOverTake(sensors, times, rows(sensors, frames), 0) as Told[];
+    // The whole picture warms by half a degree a second.
+    const dTdt = reading(told[0], 'dT/dt');
+    assert.equal(dTdt.unit, '°C/s');
+    assert.ok(Math.abs((dTdt.end as number[])[1] - 0.5) < 0.01);
+    assert.ok(Array.isArray(dTdt.curve));
+    // The area's mean is on the chart (its first reading); its spread is told without a curve.
+    const mean = reading(told[1], 'T̄');
+    assert.equal((mean.start as number[])[0], 0);
+    assert.ok(Math.abs((mean.end as number[])[1] - (mean.start as number[])[1] - 3.5) < 0.01);
+    assert.equal((mean.curve as unknown[]).length, times.length);
+    assert.equal(reading(told[1], 'σ').curve, undefined);
+  });
+
+  test('a sensor is placed on the upright picture', () => {
+    assert.deepEqual(virtualSensorPlace(gradient, 0), { line: [0.25, 0.5, 0.75, 0.5], from: 'A', to: 'B' });
+    assert.deepEqual(virtualSensorPlace(area, 0), { at: [0.4, 0.4], area: { kind: 'rect', w: 0.4, h: 0.2 } });
+    // Turned a quarter: a region's width and height change places.
+    const turned = virtualSensorPlace(area, 90) as { area: { w: number; h: number } };
+    assert.deepEqual([turned.area.w, turned.area.h], [0.2, 0.4]);
+    const probes = (virtualSensorPlace(delta, 0) as { probes: { name: string; at: number[] }[] }).probes;
+    assert.deepEqual(
+      probes.map((p) => p.name),
+      ['A', 'B'],
+    );
+  });
+
+  test('its marks on the pictures carry its label', () => {
+    const marks = virtualSensorMarks([delta, gradient, area], 0);
+    assert.deepEqual(
+      marks.map((m) => m.label),
+      ['S1 A', 'S1 B', 'Rod', 'S3'],
+    );
+    assert.equal(marks[2].x1, 0.25);
+    assert.equal(marks[3].shape, 'rect');
+  });
+});

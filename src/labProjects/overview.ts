@@ -6,8 +6,11 @@
  * (`repeatedFrames`, the info.json fields beyond the camera and emissivity)
  * is left out, not made up; `recordedAt` comes from the experiment's
  * startedAt. The user's sensors are the experiment's thermometers and
- * temperature lines in the analyzer, and their notes (`userNotes`, the app's
- * field) are its annotations — what the user wrote on the picture, where,
+ * temperature lines in the analyzer; the other instruments put on the frame
+ * there — a differential thermometer, a gradient ruler, a region's statistics,
+ * heat loss and the rest — are told under `virtualSensors`, a field the app's
+ * overview does not have (virtualSensorReadings.ts); and their notes
+ * (`userNotes`, the app's field) are its annotations — what the user wrote on the picture, where,
  * and for which stretch of the take.
  *
  * A take made with the camera turned is told upright, as the phone tells it
@@ -18,6 +21,8 @@
  */
 
 import { compressSeries, seriesStats, type SeriesPoint } from './core/compress';
+import { LINEPLOT_POINTS_RECORDING } from '../utils/constants';
+import { sampleFrameIndices } from '../utils/sampleFrames';
 import { detectCamera } from './core/frameSelection';
 import { MAX_TILES, sheetsOf, tileFrames } from './core/overviewTiles';
 import type { OutImage, Take } from './core/types';
@@ -33,6 +38,12 @@ import {
 } from './cloudTake';
 import { renderContactSheet, renderThermalJpeg, renderVisibleJpeg, type SheetTile } from './render';
 import { photoTurnsNote, turnedFrameNote } from './takeShape';
+import {
+  VIRTUAL_SENSORS_NOTE,
+  readVirtualSensors,
+  virtualSensorsOnFrames,
+  virtualSensorsOverTake,
+} from './virtualSensorReadings';
 
 type Json = Record<string, unknown>;
 
@@ -150,6 +161,8 @@ export async function takeOverview(
   };
   // (As they stand on the upright picture; sensor k is read by its number: d.sensorValue(k, frame).)
   const sensors = d.sensors;
+  // The other instruments on the frame (virtualSensorReadings.ts): told under a field of their own.
+  const virtual = d.virtualSensors;
   const notes = await readUserNotes(d);
   const images: OutImage[] = [];
   // a take wider than tall gets sheets whose cells are (render.ts)
@@ -188,6 +201,11 @@ export async function takeOverview(
           ...(s.kind === 'line' ? { maxC: r2(await d.sensorValue(k, 0)) } : { valueC: r2(await d.sensorValue(k, 0)) }),
         })),
       );
+      if (virtual.length > 0) {
+        const row = readVirtualSensors(virtual, await d.deflated(0).catch(() => null));
+        out.virtualSensors = virtualSensorsOnFrames(virtual, [row], d.rotation);
+        out.virtualSensorsNote = VIRTUAL_SENSORS_NOTE;
+      }
       const span = await takeSpan(d);
       images.push({
         mime: 'image/jpeg',
@@ -226,6 +244,11 @@ export async function takeOverview(
           ),
         })),
       );
+      if (virtual.length > 0) {
+        const rows = await readFrames(d, all, (_i, _c, buf) => readVirtualSensors(virtual, buf));
+        out.virtualSensors = virtualSensorsOnFrames(virtual, rows, d.rotation);
+        out.virtualSensorsNote = VIRTUAL_SENSORS_NOTE;
+      }
       const span = await takeSpan(d);
       // every photo, up to a full set of sheets (MAX_TILES of overviewTiles.ts)
       const moments = all.slice(0, MAX_TILES);
@@ -343,6 +366,25 @@ export async function takeOverview(
     });
   } else {
     out.sensors = [];
+  }
+  // The other instruments the user put on the frame — read at the frames the analyzer's own chart samples
+  // (LINEPLOT_POINTS_RECORDING), so a reading worked out over time (a rate, a speed, an energy) is the
+  // number the user sees there, not one from a finer run of frames.
+  if (virtual.length > 0 && d.hasData) {
+    onStatus?.('sensors');
+    const { indices } = sampleFrameIndices(d.frameCount, LINEPLOT_POINTS_RECORDING);
+    const rows = await readFrames(d, indices, (_i, _c, buf) => readVirtualSensors(virtual, buf));
+    out.virtualSensors = virtualSensorsOverTake(
+      virtual,
+      indices.map((i) => d.timeOf(i)),
+      rows,
+      d.rotation,
+    );
+    out.virtualSensorsNote =
+      VIRTUAL_SENSORS_NOTE +
+      ' Over the recording each reading is given where it starts, ends, is least and is most, as [seconds, value]; the ones the user has on the chart also as a curve. They are read at the ' +
+      indices.length +
+      " frames the analyzer's chart samples.";
   }
   // what the user wrote on the picture, and when each note shows
   if (notes.length > 0) {
