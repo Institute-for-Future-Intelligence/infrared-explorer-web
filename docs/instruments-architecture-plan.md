@@ -355,7 +355,7 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 | P2（已完成） | 界面：工具栏三段加 Area、More 弹窗、菜单标题行、line 和 pair 两组的 Type、读数的选择（§4.5） | 有 |
 | P3（已完成） | 上层合一：传感器进 `frameSelection`（混合多选、Delete 键）、撤销 / 重做、开场快照、AI 读取 | 有 |
 | P4（已完成） | 图表：T(t) 和 Sensor log 并成一张时间图；每张图向所有有对应读数的仪器开放（§4.4） | 有 |
-| P5 | 跨存储的 Type：带测温区的温度计 ↔ 面类，点温度计 ↔ Rate | 有 |
+| P5（已完成） | 跨存储的 Type：带测温区的温度计 ↔ 面类，点温度计 ↔ Rate | 有 |
 | P6 | 核心算术分层：读法函数、换算、声明式时间算子，两套取样合一 | 无 |
 
 各期要点：
@@ -403,6 +403,15 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
   - 没做的：T(r) 的 Traces、梯度工具、"整段录像的 Y 范围"仍只对 thermoruler；传感器的曲线悬停时画面上不画对应的位置点；叠在播放器上的 T(r) / T(θ) 里传感器曲线没有图例；图表格子很矮时条带区滚动（滚动条隐藏以保持对齐），最大化后全部可见。
   - 验收：`npm test` 1127 项全过，`tsc -b`、lint 仍是原有基线，`vite build` 通过；无头 Chrome 在录像和视频上实测了时间图（脚本 `timechart.mjs`、`timecsv.mjs`、`fit.mjs`），在照片集上实测了 Readings 表（`readings.mjs`），在录像上实测了 T(r) / T(θ)（`profiles.mjs`）。存量实验里保存的 17 只过了单元测试（`chartOptions.test.ts`），没有在真实录像上验证。
 - **P5**：温度计转出去要删子文档、改 `thermometersId`，转回来反之；撤销要能整步退回。
+- **P5 已完成（2026-12-17）**（网站 `7c60989`，核心 app `6a18a54`）：
+  - 核心（`instruments.ts`）：`thermometerTypes(area)`（点 → Rate；矩形或椭圆 → 面类 6 种）、`becomesThermometer(kind)`、`sensorOfThermometer(spot, kind, frame)`、`thermometerOfSensor(sensor)`。只管谁能变成谁、形状怎么对应；两处存储的增删由调用方做。
+  - 网站：`instruments/instrumentType.ts`。`instrumentTypes(instrument)` 给出 Type 菜单的清单（Thermometer 排第一，后面是传感器，按目录的顺序）；`turnInto` 做转换；`pickType` 是菜单用的那一层（转换加提示）。Type 子菜单由 `instrumentMenu.tsx` 的 `typeItem` 统一生成，温度计和传感器的菜单都用它。
+  - 转换规则：位置和形状不变（温度计的测温区 ↔ 传感器的矩形 / 椭圆；超出画面的部分裁掉）；颜色不变；用户起过名字的保留名字，只有编号的换成另一系列的下一个空号（T3 → S1，S2 → T1）。温度计转成传感器后，原来的温度读数仍画在 T(t) 的公共温度轴上（Rate 的 T、Heat loss 和 Calorimeter 的区域平均；Area 的默认读数本来就是平均）。带阈值的类型（Isotherm area）用当前帧给一个初始阈值。
+  - 转回温度计时传感器的参数（阈值、质量等）、标签读数和图上的读数选择不保留：温度计的文档不加字段（§5 第 1 条）。Ctrl+Z 可以整步退回。
+  - 跨存储的转换之后菜单关闭（原菜单属于已经不存在的那个条目），新仪器处于选中状态，顶部提示一句现在是什么、叫什么；温度计转成传感器时另加一句 app 目前不显示虚拟传感器。同组内的转换（面类之间等）和以前一样，菜单不关。
+  - 传感器已满 12 个时温度计不能转成传感器，提示画面已满，温度计保留。
+  - 撤销：两处存储的改动落在撤销记录的同一步里（记录本来就按 300 ms 合并），撤销 / 重做各一步。
+  - 验收：`instrumentType.test.ts` 8 项、`src/measure/instruments.test.ts` 新增 6 项；无头 Chrome 在录像、视频、照片集上实测（`instrument-shots.local/type.mjs`）：点温度计 → Rate → 撤销 → 重做 → 转回；椭圆温度计 → Heat loss → Isotherm area → 转回，位置、形状、颜色、编号都对。
 - **P6**：只在 P0 的基准全绿的前提下做。做完后新增一种读法是一个函数加一行登记。
 
 部署：P1–P5 只动前端，只需 hosting（AI 读取那一项最后没有改提示词，也只需 hosting）。
