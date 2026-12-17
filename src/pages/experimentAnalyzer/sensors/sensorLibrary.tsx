@@ -1,10 +1,24 @@
-import { RefObject } from 'react';
-import { Modal, message } from 'antd';
-import { SENSOR_GROUPS, SENSOR_KINDS, SENSOR_SPECS, SensorKind } from '../../../measure/core/virtualSensors';
+import { RefObject, useState } from 'react';
+import { Modal, Segmented } from 'antd';
+import { Clock, Plus, Ruler } from 'lucide-react';
+import useCommonStore from '../../../stores/common';
+import {
+  BasicInstrumentKind,
+  INSTRUMENT_GROUPS,
+  INSTRUMENT_KINDS,
+  INSTRUMENT_SPECS,
+  InstrumentGroup,
+  InstrumentKind,
+  firstReadingNeedsClock,
+  usesLengthScale,
+} from '../../../measure/core/instruments';
+import { SensorKind } from '../../../measure/core/virtualSensors';
 import { frameSizeOf } from '../../../measure/framePointer';
+import { addShapedLine } from '../profileLine/addShapedLine';
+import { HeatFlowIcon, IconSVG, ProtractorIcon, RulerIcon, ThermometerIcon } from '../instruments/instrumentIcons';
 import { SensorGlyph } from './sensorMarker';
-import { frameOf } from './sensorReadings';
-import { MAX_SENSORS, addSensor, useSensorUi, useSensors } from './sensorStore';
+import { calibrationOf, frameOf } from './sensorReadings';
+import { MAX_SENSORS, addLengthScale, addSensor, sayPictureFull, useSensorUi, useSensors } from './sensorStore';
 
 interface Props {
   expId: string;
@@ -12,28 +26,166 @@ interface Props {
   layerRef: RefObject<SVGSVGElement>;
   /** The frame on screen: a front or an isotherm sensor starts at the middle of what it has under it. */
   buffer?: ArrayBuffer;
+  /** Put a thermometer on the frame (the player's own: it reads the place at once). */
+  onAddThermometer?: () => void;
+  /** The picture has no clock (a set of photos, a single frame): what reads only against time waits. */
+  noClock?: boolean;
 }
 
+const BASIC_ICONS: Record<BasicInstrumentKind, IconSVG> = {
+  thermometer: ThermometerIcon,
+  ruler: RulerIcon,
+  protractor: ProtractorIcon,
+  heatFlow: HeatFlowIcon,
+};
+const isBasic = (kind: InstrumentKind): kind is BasicInstrumentKind => kind in BASIC_ICONS;
+
+/** A basic instrument's picture: its toolbar glyph on the patch of warm and cold the sensors' are drawn on. */
+const BasicGlyph = ({ kind }: { kind: BasicInstrumentKind }) => {
+  const Icon = BASIC_ICONS[kind];
+  const gradient = `vsensor-glyph-${kind}`;
+  return (
+    <svg className="vsensor-glyph" viewBox="0 0 72 52" width={72} height={52} aria-hidden>
+      <defs>
+        <radialGradient id={gradient} cx="0.62" cy="0.42" r="0.75">
+          <stop offset="0" stopColor="#f6c544" />
+          <stop offset="0.3" stopColor="#e0552f" />
+          <stop offset="0.65" stopColor="#7a1f6b" />
+          <stop offset="1" stopColor="#1b1040" />
+        </radialGradient>
+      </defs>
+      <rect width={72} height={52} rx={6} fill={`url(#${gradient})`} />
+      <Icon x={19} y={9} width={34} height={34} fill="#fff" stroke="#fff" />
+    </svg>
+  );
+};
+
+type Filter = 'all' | InstrumentGroup;
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  ...INSTRUMENT_GROUPS.map(({ group, title }) => ({ value: group as Filter, label: title })),
+];
+
 /**
- * The sensor library: every kind of virtual sensor, grouped by what it reads, each with its picture, what
- * it measures and what it is for. A click puts one on the middle of the frame, selected, to be dragged
- * where it belongs. Opened from "More" in the toolbar's sensor row and from the Sensor log.
+ * The catalog of every instrument that can be put on the picture — the four basic ones and the virtual
+ * sensors — sorted by what is put down: a point, a line, an area (measure/core/instruments.ts). A click
+ * puts one on the middle of the frame, selected, to be dragged where it belongs (a thermoruler is drawn
+ * instead: the picture waits for the drag). The length scale is not one of the cards: the picture has one
+ * or none, and the row at the top says which. Opened from "More" in the toolbar's sensor row and from the
+ * charts.
  */
-const SensorLibrary = ({ expId, layerRef, buffer }: Props) => {
+const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = false }: Props) => {
   const open = useSensorUi((s) => s.libraryOpen);
   const openLibrary = useSensorUi((s) => s.openLibrary);
+  const select = useSensorUi((s) => s.select);
   const sensors = useSensors(expId);
+  const setProfileLineDrawMode = useCommonStore((s) => s.setProfileLineDrawMode);
+  const [filter, setFilter] = useState<Filter>('all');
   const full = sensors.length >= MAX_SENSORS;
-  const hasScale = sensors.some((s) => s.kind === 'scale');
+  const bar = sensors.find((s) => s.kind === 'scale');
+  const { cmPerPx } = calibrationOf(sensors);
+  const view = () => frameSizeOf(layerRef.current) ?? { width: 360, height: 480 };
 
-  const pick = (kind: SensorKind) => {
-    if (full) {
-      message.info(`A picture carries up to ${MAX_SENSORS} sensors — delete one first.`);
+  const pick = (kind: InstrumentKind) => {
+    if (kind === 'thermometer') onAddThermometer?.();
+    else if (kind === 'ruler') setProfileLineDrawMode(true);
+    else if (kind === 'protractor') addShapedLine(expId, 'arc');
+    else if (kind === 'heatFlow') addShapedLine(expId, 'flow');
+    else if (!addSensor(expId, kind, view(), frameOf(buffer))) {
+      sayPictureFull();
       return;
     }
-    const view = frameSizeOf(layerRef.current) ?? { width: 360, height: 480 };
-    addSensor(expId, kind, view, frameOf(buffer));
     openLibrary(false);
+  };
+
+  // What the picture's length scale says, or that it has none.
+  const scaleRow = (
+    <div className="vsensor-library-scale">
+      <Ruler size={16} aria-hidden />
+      <span className="vsensor-library-scale-text">
+        <b>Length scale</b>
+        {bar
+          ? cmPerPx
+            ? ` — 1 px of the thermal image is ${Number(cmPerPx.toPrecision(3))} cm.`
+            : ' — on the picture, without a length yet: double-click it to enter one.'
+          : ' — none yet: lengths read in pixels of the thermal image.'}
+      </span>
+      <button
+        type="button"
+        className="vsensor-library-scale-key"
+        onClick={() => {
+          if (bar) select(bar.id);
+          else if (!addLengthScale(expId, view(), frameOf(buffer))) return;
+          openLibrary(false);
+        }}
+      >
+        {bar ? (
+          'Show'
+        ) : (
+          <>
+            <Plus size={14} aria-hidden /> Add
+          </>
+        )}
+      </button>
+    </div>
+  );
+
+  const card = (kind: InstrumentKind) => {
+    const spec = INSTRUMENT_SPECS[kind];
+    const timed = firstReadingNeedsClock(kind);
+    const scaled = usesLengthScale(kind);
+    const waits = timed && noClock;
+    const noRoom = spec.store === 'sensors' && full;
+    const off = waits || noRoom;
+    // What it reads, by symbol; the same symbol twice (an area as a share and as cm²) once.
+    const reads = [...new Set(spec.channels.map((c) => c.label))].join(' · ');
+    const waiting = spec.channels.filter((c) => c.scale).map((c) => c.label);
+    return (
+      <button
+        key={kind}
+        type="button"
+        className="vsensor-card"
+        // What it is for, on pointing at it — or why it cannot be had.
+        title={
+          waits
+            ? 'It reads against time: it needs a recording, and these pictures have no clock.'
+            : noRoom
+              ? `A picture carries up to ${MAX_SENSORS} sensors — delete one first.`
+              : spec.use
+        }
+        aria-disabled={off}
+        onClick={() => {
+          if (waits) return;
+          pick(kind);
+        }}
+      >
+        {isBasic(kind) ? <BasicGlyph kind={kind} /> : <SensorGlyph kind={kind as SensorKind} />}
+        <span className="vsensor-card-text">
+          <span className="vsensor-card-name">
+            {spec.name}
+            {reads && <span className="vsensor-card-reads">{reads}</span>}
+          </span>
+          <span className="vsensor-card-what">{spec.what}</span>
+          {(timed || scaled) && (
+            <span className="vsensor-card-marks">
+              {timed && (
+                <span className="vsensor-card-mark" title="It reads against time: it needs a recording.">
+                  <Clock size={11} aria-hidden /> Recording
+                </span>
+              )}
+              {scaled && (
+                <span
+                  className="vsensor-card-mark"
+                  title={`${waiting.join(', ')} ${waiting.length > 1 ? 'wait' : 'waits'} for a length scale on the picture.`}
+                >
+                  <Ruler size={11} aria-hidden /> Length scale
+                </span>
+              )}
+            </span>
+          )}
+        </span>
+      </button>
+    );
   };
 
   return (
@@ -47,57 +199,26 @@ const SensorLibrary = ({ expId, layerRef, buffer }: Props) => {
       title="Sensors"
       className="vsensor-library"
     >
-      <p className="vsensor-library-lead">
-        Instruments you put on the picture. Each turns the pixels under it into a quantity a thermometer cannot read —
-        on this frame, and in a recording at every frame: the Sensor log chart plots it against time and saves it as a
-        table.
-      </p>
-      {SENSOR_GROUPS.map(({ group, title }) => {
-        const kinds = SENSOR_KINDS.filter((k) => SENSOR_SPECS[k].group === group);
+      <div className="vsensor-library-top">
+        <Segmented<Filter> size="small" options={FILTERS} value={filter} onChange={setFilter} />
+        <span className="vsensor-library-count">
+          {sensors.length} of {MAX_SENSORS} sensors on the picture
+        </span>
+      </div>
+      {scaleRow}
+      {INSTRUMENT_GROUPS.filter(({ group }) => filter === 'all' || filter === group).map(({ group, title }) => {
+        // (The length scale has the row above; a thermometer needs the player's own way of adding one.)
+        const kinds = INSTRUMENT_KINDS.filter(
+          (k) => INSTRUMENT_SPECS[k].group === group && k !== 'scale' && (k !== 'thermometer' || !!onAddThermometer),
+        );
         if (!kinds.length) return null;
         return (
           <section key={group} className="vsensor-library-group">
             <h4>{title}</h4>
-            <div className="vsensor-library-grid">
-              {kinds.map((kind) => {
-                const spec = SENSOR_SPECS[kind];
-                const placed = kind === 'scale' && hasScale;
-                return (
-                  <button
-                    key={kind}
-                    type="button"
-                    className="vsensor-card"
-                    onClick={() => pick(kind)}
-                    title={spec.use}
-                    aria-disabled={full && !placed}
-                  >
-                    <SensorGlyph kind={kind} />
-                    <span className="vsensor-card-text">
-                      <span className="vsensor-card-name">
-                        {spec.name}
-                        {spec.channels.length > 0 && (
-                          <span className="vsensor-card-reads">
-                            {/* What it logs, by symbol; the same symbol twice (an area as a share and as cm²) once. */}
-                            {[...new Set(spec.channels.map((c) => c.label))].join(' · ')}
-                          </span>
-                        )}
-                      </span>
-                      <span className="vsensor-card-what">{spec.what}</span>
-                      <span className="vsensor-card-use">
-                        {placed ? 'Already on the picture — click to select it.' : spec.use}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <div className="vsensor-library-grid">{kinds.map(card)}</div>
           </section>
         );
       })}
-      <p className="vsensor-library-foot">
-        {sensors.length} of {MAX_SENSORS} on the picture. Lengths read in pixels of the thermal image until a length
-        scale says how long something in the picture really is.
-      </p>
     </Modal>
   );
 };

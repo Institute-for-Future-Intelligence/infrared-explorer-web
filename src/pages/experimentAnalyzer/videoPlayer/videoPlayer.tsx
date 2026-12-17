@@ -1023,6 +1023,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
               buffer={thermalData?.[currFrameIndex]}
               thermalData={lineplotData}
               currFrameIndex={currFrameIndex}
+              onAddThermometer={() => addThermometerAt()}
             />
 
             {/* Charts sent to the player, over everything else on the frame (it stops short of the native

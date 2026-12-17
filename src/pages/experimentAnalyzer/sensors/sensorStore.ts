@@ -37,10 +37,16 @@ interface SensorUiState {
   libraryOpen: boolean;
   /** The sensor whose settings are open. */
   settingsId: string | null;
+  /**
+   * A sensor asked for from where the frame is not at hand (a key of the toolbar): the layer over the
+   * frame, which knows its size and what it shows, puts it on (SensorLayer).
+   */
+  pendingAdd: SensorKind | null;
   select: (id: string | null) => void;
   hover: (id: string | null) => void;
   openLibrary: (open?: boolean) => void;
   openSettings: (id: string | null) => void;
+  requestAdd: (kind: SensorKind | null) => void;
 }
 
 export const useSensorUi = create<SensorUiState>((set) => ({
@@ -48,10 +54,12 @@ export const useSensorUi = create<SensorUiState>((set) => ({
   hoveredId: null,
   libraryOpen: false,
   settingsId: null,
+  pendingAdd: null,
   select: (id) => set((s) => (s.selectedId === id ? s : { selectedId: id })),
   hover: (id) => set((s) => (s.hoveredId === id ? s : { hoveredId: id })),
   openLibrary: (open = true) => set({ libraryOpen: open }),
   openSettings: (id) => set({ settingsId: id }),
+  requestAdd: (kind) => set({ pendingAdd: kind }),
 }));
 
 // What the document carries is read through cleanSensors — it is not validated on the way in, and one
@@ -150,6 +158,9 @@ export function addSensor(
   return sensor;
 }
 
+/** Said where a sensor is asked for and the picture has no room for one. */
+export const sayPictureFull = () => message.info(`A picture carries up to ${MAX_SENSORS} sensors — delete one first.`);
+
 /**
  * Put the picture's length scale on it (the one it has is selected instead): what the readings that wait
  * for one are sent to — a heat flux, an area in cm². Says what to do with it, or why there is none.
@@ -160,7 +171,7 @@ export function addLengthScale(
   frame?: SensorFrame | null,
 ): VirtualSensor | null {
   const bar = addSensor(expId, 'scale', view, frame);
-  if (!bar) message.info(`A picture carries up to ${MAX_SENSORS} sensors — delete one first.`);
+  if (!bar) sayPictureFull();
   else
     message.info(
       'Length scale added. Lay it along something whose length you know, then double-click it to enter that length.',

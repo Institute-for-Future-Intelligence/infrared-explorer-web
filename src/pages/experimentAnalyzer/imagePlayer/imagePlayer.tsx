@@ -3136,6 +3136,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                   buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
                   thermalData={isPhotoSet ? null : lineplotThermoData}
                   currFrameIndex={currFrameIdxRef.current}
+                  onAddThermometer={() => addThermometerAt()}
+                  still={isPhotoSet}
                 />
               </FrameTurn>
 

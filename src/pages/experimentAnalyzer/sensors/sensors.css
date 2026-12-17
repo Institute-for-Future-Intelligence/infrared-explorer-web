@@ -17,15 +17,65 @@
   overflow-y: auto;
   padding-right: 4px;
 }
-.vsensor-library-lead {
-  margin: 0 0 12px;
-  color: #475569;
-  line-height: 1.5;
+/* The top of the catalog: which stretch of it is shown, and how many sensors the picture carries. */
+.vsensor-library-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  margin-bottom: 10px;
 }
-.vsensor-library-foot {
-  margin: 14px 0 0;
+.vsensor-library-count {
   color: #64748b;
   font-size: 12.5px;
+}
+/* The picture's length scale: one row, not a card — there is one or none. */
+.vsensor-library-scale {
+  display: flex;
+  align-items: center;
+  padding: 7px 8px 7px 10px;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.4;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.vsensor-library-scale > svg {
+  flex: none;
+  margin-right: 8px;
+  color: #137c7c;
+}
+.vsensor-library-scale-text {
+  flex: 1;
+  min-width: 0;
+}
+.vsensor-library-scale-text b {
+  font-weight: 600;
+  color: #0f172a;
+}
+.vsensor-library-scale-key {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 10px;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #137c7c;
+  background: #fff;
+  border: 1px solid #b6d9d9;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.vsensor-library-scale-key svg {
+  margin-right: 3px;
+}
+.vsensor-library-scale-key:hover {
+  border-color: #137c7c;
+  background: #f0f9f9;
 }
 .vsensor-library-group h4 {
   margin: 14px 0 8px;
@@ -68,7 +118,15 @@
   outline-offset: 2px;
 }
 .vsensor-card[aria-disabled='true'] {
-  opacity: 0.55;
+  opacity: 0.5;
+  cursor: default;
+}
+.vsensor-card[aria-disabled='true']:hover {
+  border-color: #e2e8f0;
+  box-shadow: none;
+}
+.vsensor-card[aria-disabled='true']:active {
+  transform: none;
 }
 .vsensor-glyph {
   flex: none;
@@ -104,10 +162,26 @@
   font-size: 13px;
   color: #334155;
 }
-.vsensor-card-use {
-  margin-top: 2px;
-  font-size: 12px;
+/* What a kind needs that not every picture has: a recording's clock, a length scale. */
+.vsensor-card-marks {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.vsensor-card-mark {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
   color: #64748b;
+  background: #f1f5f9;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.vsensor-card-mark svg {
+  margin-right: 3px;
 }
 
 /* ---- A sensor's settings ---- */

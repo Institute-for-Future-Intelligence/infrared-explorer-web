@@ -13,7 +13,7 @@ import useCommonStore from '../../../stores/common';
 import { firebaseDatabase } from '../../../services/firebase';
 import { LineplotData } from '../../../types';
 import { seriesColor } from '../../../utils/constants';
-import { FRAME_TURN_ATTR, framePointAt, frameTurnOf } from '../../../measure/framePointer';
+import { FRAME_TURN_ATTR, framePointAt, frameSizeOf, frameTurnOf } from '../../../measure/framePointer';
 import type { PictureRotation } from '../../../measure/core/pictureRotation';
 import {
   SENSOR_SPECS,
@@ -35,8 +35,10 @@ import SensorSettings from './sensorSettings';
 import SensorMenu, { SensorMenuAt } from './sensorMenu';
 import { calibrationOf, frameOf, labelReading, liveReading, probeReadouts, ringReadouts } from './sensorReadings';
 import {
+  addSensor,
   hasSettings,
   removeSensor,
+  sayPictureFull,
   sensorLabel,
   sensorsOf,
   updateSensor,
@@ -53,6 +55,10 @@ interface Props {
    *  speed or an energy is read from. Leave both out where the frames have no clock (a set of photos). */
   thermalData?: LineplotData | null;
   currFrameIndex?: number;
+  /** Put a thermometer on the frame: the catalog lists every instrument, the four basic ones among them. */
+  onAddThermometer?: () => void;
+  /** The frames have no clock (a set of photos): what reads only against time cannot be had here. */
+  still?: boolean;
 }
 
 const layerStyle: CSSProperties = {
@@ -129,7 +135,7 @@ function useSensorPersistence(expId: string): void {
  * probes each have their own handle — eight more on one that reads an area. Always mounted by both players — it also
  * holds the two windows sensors are added and set up in, which the toolbar and the log chart open.
  */
-const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
+const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermometer, still }: Props) => {
   const sensors = useSensors(expId);
   const unit = useCommonStore((s) => s.temperatureUnit);
   const selectedId = useSensorUi((s) => s.selectedId);
@@ -169,6 +175,15 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
     };
   }, []);
 
+  // A sensor asked for by a key of the toolbar, which has neither the frame's size nor what it shows.
+  const pendingAdd = useSensorUi((s) => s.pendingAdd);
+  useEffect(() => {
+    if (!pendingAdd) return;
+    useSensorUi.getState().requestAdd(null);
+    const view = frameSizeOf(svgRef.current) ?? { width: 360, height: 480 };
+    if (!addSensor(expId, pendingAdd, view, frameOf(buffer))) sayPictureFull();
+  }, [pendingAdd, expId, buffer]);
+
   // Another recording: nothing of the last one's stays selected or open.
   useEffect(() => {
     const ui = useSensorUi.getState();
@@ -176,6 +191,7 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
     ui.hover(null);
     ui.openSettings(null);
     ui.openLibrary(false);
+    ui.requestAdd(null);
     setMenuAt(null);
   }, [expId]);
 
@@ -386,7 +402,13 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex }: Props) => {
         onDelete={askDelete}
         onClose={closeMenu}
       />
-      <SensorLibrary expId={expId} layerRef={svgRef} buffer={buffer} />
+      <SensorLibrary
+        expId={expId}
+        layerRef={svgRef}
+        buffer={buffer}
+        onAddThermometer={onAddThermometer}
+        noClock={still || (!!thermalData && thermalData.arrayBuffer.length < 2)}
+      />
       <SensorSettings expId={expId} buffer={buffer} view={size} />
     </>
   );

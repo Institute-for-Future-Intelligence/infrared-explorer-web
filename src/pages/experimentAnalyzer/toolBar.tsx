@@ -1,4 +1,3 @@
-import ThermometerSVG from '../../assets/thermometer.svg?react';
 import ClipSVG from '../../assets/clip.svg?react';
 import UndoSVG from '../../assets/undo.svg?react';
 import ResetSVG from '../../assets/reset.svg?react';
@@ -6,17 +5,24 @@ import SaveSVG from '../../assets/save.svg?react';
 import CelsiusSVG from '../../assets/celsius.svg?react';
 import FahrenheitSVG from '../../assets/fahrenheit.svg?react';
 import RewordAnnotationSVG from '../../assets/rewordAnnotation.svg?react';
-import { forwardRef, useState } from 'react';
+import { Fragment, forwardRef, useState } from 'react';
 import { Popover, Tooltip } from 'antd';
 import { DND_ADD_THERMOMETER } from './thermometers/thermometers';
 import { addShapedLine } from './profileLine/addShapedLine';
+import {
+  AreaIcon,
+  HeatFlowIcon,
+  IconSVG,
+  MoreInstrumentsIcon,
+  ProtractorIcon,
+  RulerIcon,
+  ThermometerIcon,
+} from './instruments/instrumentIcons';
 import { useSensorUi } from './sensors/sensorStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import useCommonStore, { scaleBarShown } from '../../stores/common';
 import { readViewerPref, writeViewerPref } from '../../utils/viewerPrefs';
 import { ExperimentGraphOption, TemperatureUnit, ToolPage, ViewMode } from '../../types';
-
-type IconSVG = React.FunctionComponent<React.SVGProps<SVGSVGElement> & { title?: string }>;
 
 // Inline "thermal relief" glyph for the 3D-surface button (no asset file needed).
 const Surface3DSVG: IconSVG = (props) => (
@@ -103,66 +109,6 @@ const IsothermsLineSVG: IconSVG = (props) => (
 const DiffSVG: IconSVG = (props) => (
   <svg viewBox="0 0 24 24" {...props}>
     <path d="M12 4 L21 20 L3 20 Z" fill="none" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-  </svg>
-);
-
-// Inline glyph for the "add line profile" button: the marker it draws — the app's thermoruler (a band with
-// inward ticks on both edges and a row of holes down the middle, see profileLine.tsx) laid diagonally.
-const AddLineSVG: IconSVG = (props) => (
-  <svg viewBox="0 0 24 24" {...props}>
-    <g transform="rotate(-45 12 12)">
-      <rect x="2.5" y="8.75" width="19" height="6.5" rx="1" fill="none" strokeWidth="1.5" />
-      <path
-        d="M6.3 8.75v1.6M10.1 8.75v1.6M13.9 8.75v1.6M17.7 8.75v1.6M6.3 15.25v-1.6M10.1 15.25v-1.6M13.9 15.25v-1.6M17.7 15.25v-1.6"
-        fill="none"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-      />
-      <circle cx="6.3" cy="12" r="0.95" stroke="none" />
-      <circle cx="10.1" cy="12" r="0.95" stroke="none" />
-      <circle cx="13.9" cy="12" r="0.95" stroke="none" />
-      <circle cx="17.7" cy="12" r="0.95" stroke="none" />
-    </g>
-  </svg>
-);
-
-// The thermoprotractor's glyph: the marker it adds — a half ring with ticks along it and the arms down to
-// its centre.
-const ProtractorSVG: IconSVG = (props) => (
-  <svg viewBox="0 0 24 24" {...props}>
-    <path d="M2.5 17a9.5 9.5 0 0 1 19 0" fill="none" strokeWidth="1.6" strokeLinecap="round" />
-    <path d="M7 17a5 5 0 0 1 10 0" fill="none" strokeWidth="1.6" strokeLinecap="round" />
-    <path d="M2.5 17h4.5M17 17h4.5" fill="none" strokeWidth="1.6" strokeLinecap="round" />
-    <path
-      d="M12 7.5v2.2M5.3 10.3l1.6 1.6M18.7 10.3l-1.6 1.6M8.1 8.2l.9 1.9M15.9 8.2l-.9 1.9"
-      fill="none"
-      strokeWidth="1.2"
-      strokeLinecap="round"
-    />
-    <circle cx="12" cy="17" r="1.1" stroke="none" />
-  </svg>
-);
-
-// The heat flow arrow's glyph: the region it reads, and the arrow through it from the hot side to the cold.
-const HeatFlowSVG: IconSVG = (props) => (
-  <svg viewBox="0 0 24 24" {...props}>
-    <circle cx="12" cy="12" r="9" fill="none" strokeWidth="1.5" strokeDasharray="2.6 2.4" />
-    <path d="M7 17 L15.5 8.5" fill="none" strokeWidth="2" strokeLinecap="round" />
-    <path d="M17.5 6.5 L16.6 11.6 L12.4 7.4 Z" strokeWidth="1" strokeLinejoin="round" />
-  </svg>
-);
-
-// The sensor library's glyph (sensors/sensorLibrary.tsx): three instruments of different kinds — two probes
-// on a lead, a ring with its hand, a region.
-const SensorLibrarySVG: IconSVG = (props) => (
-  <svg viewBox="0 0 24 24" {...props}>
-    <path d="M4.5 8.5 L11 4.5" fill="none" strokeWidth="1.5" strokeLinecap="round" />
-    <circle cx="4.5" cy="8.5" r="2.2" strokeWidth="1" />
-    <circle cx="11" cy="4.5" r="2.2" strokeWidth="1" />
-    <circle cx="17.5" cy="9" r="4.5" fill="none" strokeWidth="1.5" />
-    <path d="M17.5 9 L20.2 6.3" fill="none" strokeWidth="1.5" strokeLinecap="round" />
-    <rect x="3.5" y="14" width="10" height="7" rx="1" fill="none" strokeWidth="1.5" strokeDasharray="2.4 1.8" />
-    <path d="M17 15.5 v6 M14 18.5 h6" fill="none" strokeWidth="1.8" strokeLinecap="round" />
   </svg>
 );
 
@@ -355,6 +301,9 @@ interface Sensor {
   active?: boolean;
   // Can also be dragged onto the image (the thermometer).
   draggable?: boolean;
+  // Which stretch of the row it stands in — what it puts on the picture: a point, a line, an area (as the
+  // catalog sorts them: measure/core/instruments.ts) — or the catalog itself. A thin rule parts them.
+  group: 'points' | 'lines' | 'areas' | 'more';
 }
 const SENSOR_KEY_PREF = 'sensorKey';
 
@@ -526,48 +475,63 @@ const ToolBar = ({
       ? [
           {
             kind: 'thermometer',
-            Img: ThermometerSVG,
+            Img: ThermometerIcon,
             name: 'Thermometer',
             hint: 'Click to add a thermometer at the center, or drag it onto the image',
             add: onAddThermometer,
             draggable: true,
+            group: 'points' as const,
           },
         ]
       : []),
     {
       kind: 'ruler',
-      Img: AddLineSVG,
+      Img: RulerIcon,
       name: 'Thermoruler',
       hint: profileLineDrawMode
         ? 'Waiting for you to press and drag on the image — click to cancel (or press Esc)'
         : 'Temperature along a line you draw on the image',
       add: onAddLine,
       active: profileLineDrawMode,
+      group: 'lines',
     },
-    // The thermoruler's two relatives: dropped at the centre of the frame, then dragged into place.
+    // The rest are dropped at the centre of the frame, then dragged into place.
     {
       kind: 'arc',
-      Img: ProtractorSVG,
+      Img: ProtractorIcon,
       name: 'Protractor',
       hint: 'Add a thermoprotractor: temperature along an arc, read against its angle — T(θ) plots it',
       add: () => addShapedLine(expId, 'arc'),
+      group: 'lines',
+    },
+    // The way in to the six instruments a region is read by: put down as an area sensor, and turned into
+    // any of the others by Type in its menu.
+    {
+      kind: 'area',
+      Img: AreaIcon,
+      name: 'Area',
+      hint: 'Add an area sensor: the mean, spread, hottest and coldest of a region — its menu turns it into an isotherm area, a hot-spot tracker, a calorimeter…',
+      add: () => useSensorUi.getState().requestAdd('area'),
+      group: 'areas',
     },
     {
       kind: 'flow',
-      Img: HeatFlowSVG,
+      Img: HeatFlowIcon,
       name: 'Heat flow',
       hint: 'Add a heat flow arrow: it points from hot to cold across its area, and reads the drop',
       add: () => addShapedLine(expId, 'flow'),
+      group: 'areas',
     },
-    // Every other instrument — differences, gradients, fronts, areas, heat loss — is picked from the
-    // library (sensors/sensorLibrary.tsx), which puts it on the frame; the Sensor log chart plots it.
+    // Every instrument there is — these, and the differences, gradients, fronts, heat loss… — is in the
+    // catalog (sensors/sensorLibrary.tsx), which puts the one picked on the frame.
     // "More" only reads as "more sensors" in the row, so it never becomes the key (MORE_SENSORS below).
     {
       kind: MORE_SENSORS,
-      Img: SensorLibrarySVG,
+      Img: MoreInstrumentsIcon,
       name: 'More',
-      hint: 'More sensors: a temperature difference, a gradient, a front, an area, heat loss… each read on the image and logged over time',
+      hint: 'Every instrument: a temperature difference, a gradient, a front, heat loss… each read on the image and logged over time',
       add: () => useSensorUi.getState().openLibrary(true),
+      group: 'more',
     },
   ];
   const sensorKey = sensors.find((s) => s.kind === lastSensor && s.kind !== MORE_SENSORS) ?? sensors[0];
@@ -591,18 +555,20 @@ const ToolBar = ({
       : undefined;
   const sensorTools = (
     <div className="tool-flyout">
-      {sensors.map((sensor) => (
-        <ToolBarIcon
-          key={sensor.kind}
-          flyout
-          Img={sensor.Img}
-          name={sensor.name}
-          hint={sensor.hint}
-          active={sensor.active}
-          onClick={pickSensor(sensor)}
-          draggable={sensor.draggable}
-          onDragStart={dragSensor(sensor)}
-        />
+      {sensors.map((sensor, i) => (
+        <Fragment key={sensor.kind}>
+          {i > 0 && sensors[i - 1].group !== sensor.group && <span className="tool-flyout-rule" aria-hidden />}
+          <ToolBarIcon
+            flyout
+            Img={sensor.Img}
+            name={sensor.name}
+            hint={sensor.hint}
+            active={sensor.active}
+            onClick={pickSensor(sensor)}
+            draggable={sensor.draggable}
+            onDragStart={dragSensor(sensor)}
+          />
+        </Fragment>
       ))}
     </div>
   );

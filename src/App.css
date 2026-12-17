@@ -4422,6 +4422,14 @@ body {
   display: flex;
   gap: 2px;
 }
+/* Between the stretches of the sensors' row: what is put on a point, along a line, over an area. */
+.tool-flyout-rule {
+  flex: none;
+  align-self: stretch;
+  width: 1px;
+  margin: 6px 2px;
+  background: rgba(255, 255, 255, 0.18);
+}
 .tool-flyout .tool-bar-icon {
   flex: none;
   width: calc(var(--tool-rail-w) - 4px);

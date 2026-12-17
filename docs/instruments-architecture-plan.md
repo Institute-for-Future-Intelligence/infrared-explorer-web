@@ -352,7 +352,7 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 |---|---|---|
 | P0（已完成） | 基准测试：现有 20 种仪器在固定帧上的每个读数；改动前每种仪器的画面截图 | 无 |
 | P1（已完成） | 登记表（核心）、适配层、不认识的条目保留、`regionTypes` 搬进核心 | 无 |
-| P2 | 界面：工具栏三段加 Area、More 弹窗、菜单标题行、line 和 pair 两组的 Type、读数的选择（§4.5） | 有 |
+| P2（已完成） | 界面：工具栏三段加 Area、More 弹窗、菜单标题行、line 和 pair 两组的 Type、读数的选择（§4.5） | 有 |
 | P3 | 上层合一：传感器进 `frameSelection`（混合多选、Delete 键）、撤销 / 重做、开场快照、AI 读取 | 有 |
 | P4 | 图表：T(t) 和 Sensor log 并成一张时间图；每张图向所有有对应读数的仪器开放（§4.4） | 有 |
 | P5 | 跨存储的 Type：带测温区的温度计 ↔ 面类，点温度计 ↔ Rate | 有 |
@@ -373,6 +373,16 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
   - 不认识的条目：`unknownSensors`、`sensorsToKeep`（核心）。网站写 `sensors` 的四处（store 的 `write`、owner 的保存、两处复制）都带上不认识的种类，排在认识的后面。`profileLines` 上不认识的字段经 `unknownLineFields` 原样写回；带不认识形状的线仍按两端之间的线段画（这是 app 定的退路），没有改成"不画"。
   - 验收：`npm test` 1087 项全过，`tsc -b` 仍是原有的 2 条，`vite build` 通过。截图 225 张和 P0 的逐张对比：224 张逐字节相同，另一张（录像上选中的椭圆温度计）有 2 个像素差 4/255，和 P0 自己连拍两遍时的抖动同类。
 - **P2**：读数的选择单独一个提交。核心（app 仓库改，再同步）：`primary` 字段、读数的 `meaning`、`cleanSensor` 保留空的 `log`、Type 转换按 `meaning` 保留读数。网站：菜单加 `Reading ▸`，`sensorLogPlot.tsx` 的 chip 从"只画它"改成开关，`sensorSettings.tsx` 删 Readings 清单，`sensorReadings.ts` 的 `labelChannel` 改读 `primary`。
+- **P2 已完成（2026-12-17）**：
+  - 核心（app `321e074`、`dfd42e8`）：`primary`、读数的 `meaning`、`cleanSensor` 保留空的 `log`、`withPrimary` / `withLogged` / `primaryChannel`；`typeGroup` 加 `line`（gradient、front、edge、width）和 `pair`（delta、emissivity；带额外探针的差分温度计不给 Type）；`shapeSensorRing` 让 Ring 在圆和椭圆之间切换；Isotherm area 的面积没有标尺时读 px²，不再标成"等标尺"。
+  - 菜单：`instruments/instrumentMenu.tsx` 按 §4.3 的五段拼菜单，温度计、线、传感器三种菜单都由它拼；多选是 "N selected" 加一个 Delete。传感器菜单加 Type、Reading（每个读数后面带当前值；等标尺或等录像的读数置灰，底部给 "Add a length scale"）、形状、Rename。
+  - 读数：标签显示哪个由菜单的 Reading 定（`primary`），图上画哪些由图里每个传感器表头上的 chip 开关（`log`，可以全关），两者互不影响。表头和条带抽成 `sensors/sensorRows.tsx`，P4 挂到 T(t) 下面时原样用。
+  - Settings 只剩参数：Name、Type、Shape、Points、Readings 都搬进了菜单。没有参数的种类（delta、area、spread、rate、ring）没有 Settings，菜单里不出现这一项，双击也不开窗。
+  - 工具栏：弹出条分三段（细线隔开），加 Area（放一个 area 传感器，再用菜单的 Type 转成其他面类）。图标搬到 `instruments/instrumentIcons.tsx`，工具栏和目录共用。
+  - More 弹窗：`sensorLibrary.tsx` 改成全部仪器的目录，按 Points / Lines / Areas 分组，顶部 All / Points / Lines / Areas 筛选；四种基础仪器各有卡片（Thermoruler 的卡片进入画线状态）；Length scale 是顶部一行（没有时给 Add，有了显示 1 px 合多少 cm 和 Show）；卡片留缩略图、名字、读数符号、一句 what，use 在悬停提示里；两个标记 Recording、Length scale；照片集上 Rate 和 Calorimeter 置灰。
+  - 和原方案不同的地方：没有参数的种类不给 Settings（原方案每种都有）；注释自己的菜单仍写 "Delete N selected items"。
+  - 验收：`npm test` 1096 项全过，`tsc -b`、lint 仍是原有基线，`vite build` 通过；无头 Chrome 在录像、视频、照片集上逐个打开了菜单和子菜单、Settings、图里的 chip、工具栏弹出条和目录（脚本 `instrument-shots.local/menus.mjs`、`catalog.mjs`）。
+  - 留给 P3：从目录或工具栏放一个温度计或线之后，之前选中的传感器仍是选中的（两套选择还没合一）。
 - **P3**：四项各一个提交。`frameSelection` 加 `sensors`，`useSensorUi.selectedId` 删除；`AnalysisEditSnapshot` 加 `sensors`；`Presentation` 加可选的 `sensors`；AI 一项要动 `labProjects/cloudTake.ts` 和 app 的提示词，可以单独排后。
 - **P4**：一张图一个提交，顺序：时间图合并、Readings 表、T(r)、T(θ)、条带读数的曲线拟合。时间图合并是这一期最重的一项：`sensorLogPlot.tsx` 的表头和条带挂到 `linePlot.tsx` 下面，改用它的时间轴和播放线；传感器的温度读数进它的公共轴；CSV 合成一份；`chartManager.tsx`、`chartToggles.tsx`、`playerChartOverlay.tsx` 里录像上不再有单独的 Sensor log；Lab Assistant 的图表清单（`aiChat/agentTools.ts`）跟着改。动手前先读 `linePlot.tsx`（1400 多行）定挂接方式。T(r) 和 T(θ) 要画传感器取到的那条曲线，核心里的 `lineSamples` 和环上的取样现在没有导出，先在 app 仓库导出再同步。
 - **P5**：温度计转出去要删子文档、改 `thermometersId`，转回来反之；撤销要能整步退回。
