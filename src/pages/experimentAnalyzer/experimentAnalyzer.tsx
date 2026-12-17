@@ -118,7 +118,7 @@ const ExperimentAnalyzer = () => {
       const data = docSnap.data() as ExperimentDoc;
       const comments = await fetchComments(expId);
       // Everyone but the owner opens on the view the owner pinned with "Set as thumbnail", when there is
-      // one (ExperimentDoc.presentation): its frame / surface / unit, charts and overlays, transects and
+      // one (ExperimentDoc.presentation): its frame / surface / unit, charts and overlays, transects, sensors and
       // thermometers stand in for the owner's working state here, so every reader of the experiment —
       // the players, the charts, the saved-view hooks — sees the pinned view without knowing. The notes
       // are the one part read elsewhere (<Annotations>, off experiment.presentation). The owner opens on
@@ -144,6 +144,8 @@ const ExperimentAnalyzer = () => {
               graphsOptions: pinned.graphsOptions ?? [],
               chartSettings: pinned.chartSettings,
               profileLines: pinned.profileLines ?? [],
+              // (A view pinned before the sensors were part of it shows the experiment's own, as it did.)
+              ...(pinned.sensors ? { sensors: pinned.sensors } : {}),
               savedView: { frame: pinned.frame, surface3d: pinned.surface3d, unit: pinned.unit },
             }
           : {}),

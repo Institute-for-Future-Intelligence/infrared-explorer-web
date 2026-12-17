@@ -11,7 +11,7 @@ const MESSAGE_KEY = 'set-thumbnail';
  * current frame with its overlays — the picture the experiment's cards show, AND the view the experiment
  * opens on for visitors (ExperimentDoc.presentation): the same frame, the 3D surface and unit (`view`,
  * from the player), the charts and overlays, the chart appearance and image view, the workspace tab that
- * is open, and the thermometers, transects and notes as they stand right now, all read off the store. The owner's work goes on as the
+ * is open, and the thermometers, transects, virtual sensors and notes as they stand right now, all read off the store. The owner's work goes on as the
  * working state after this; the pinned view holds until the next "Set as thumbnail". `capture` is the
  * player's own (the image player captures its wrapper directly; the video player may have to swap a
  * cross-origin <video> for a render of the frame) and resolves to a data URL.
@@ -69,6 +69,8 @@ const pinCurrentView = (expId: string, view: Required<Pick<SavedView, 'frame' | 
     graphsOptions: exp?.graphsOptions ?? [],
     chartSettings: exp?.chartSettings,
     profileLines: exp?.profileLines ?? [],
+    // (The list as the experiment has it: what a later version put in it is pinned with the rest.)
+    sensors: exp?.sensors ?? [],
     thermometers,
     annotations: store.analyzerAnnotations.get(expId) ?? [],
     tab: store.workspaceMode,

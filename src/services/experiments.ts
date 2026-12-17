@@ -216,6 +216,8 @@ const presentationAsWorkingState = (src: ExperimentDoc, userId: string) => {
     chartSettings: p.chartSettings,
     savedView,
     profileLines: p.profileLines ?? [],
+    // (Absent on a view pinned before the sensors were part of it: the copy takes the source's own.)
+    sensors: p.sensors,
     thermometers: p.thermometers ?? [],
     annotations: p.annotations ?? [],
   };
@@ -705,8 +707,11 @@ export async function cloneExperimentById(
   // else the pinned view's, else the source doc's. Serialized on write (name → null) below.
   const clonedProfileLines = live?.profileLines ?? pinned?.profileLines ?? src.profileLines;
   const clonedChartSettings = pinned ? pinned.chartSettings : src.chartSettings;
+  // The sensors as the analyzer has them when it is what asked (the viewer's own changes, on top of the
+  // pinned view it opened on), else the pinned view's, else the source's.
   // (With what the list holds of kinds this version does not know, as it came: sensorsToKeep.)
-  const rawSensors = useCommonStore.getState().experimentMap.get(sourceExpId)?.sensors ?? src.sensors;
+  const storeSensors = useCommonStore.getState().experimentMap.get(sourceExpId)?.sensors;
+  const rawSensors = (live ? storeSensors : undefined) ?? pinned?.sensors ?? storeSensors ?? src.sensors;
   const clonedSensors = sensorsToKeep(cleanSensors(rawSensors), rawSensors);
   // A video clone keeps its thermometers in the subcollection — and is flagged so load reads them
   // instead of re-deriving the defaults from the .wrk preset — whenever the analyzer hands over its

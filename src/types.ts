@@ -176,7 +176,7 @@ export const WORKSPACE_MODES: readonly WorkspaceMode[] = ['info', 'charts', 'ask
  * The opening view the owner pinned for visitors — the whole look of the analyzer at the moment they
  * set the thumbnail (ExperimentDoc.presentation): the frame, the 3D surface and unit, which charts and
  * overlays are on, the chart appearance and image view, the workspace tab that was open, and the
- * thermometers, transects and notes as they stood. A visitor opens the experiment on this, not on the
+ * thermometers, transects, virtual sensors and notes as they stood. A visitor opens the experiment on this, not on the
  * owner's working state — so the owner keeps analysing (moving probes, toggling charts, and all of that keeps auto-saving as the working
  * state, savedView / graphsOptions / chartSettings / the subcollections) without changing what the
  * link shows. The owner themself opens on the working state. The AI report, key moments, description
@@ -193,6 +193,10 @@ export interface Presentation {
   graphsOptions: ExperimentGraphOption[];
   chartSettings?: ChartSettings;
   profileLines: ProfileLine[];
+  // The virtual sensors as they stood (the experiment's `sensors`, entries of a kind this version does
+  // not know included). Absent — pinned before 2026-12-17 — → the experiment's own, as visitors saw them
+  // then; an empty list is "none were on the frame".
+  sensors?: VirtualSensor[];
   // The same fields the thermometer subcollection keeps — never the frame-dependent `value`.
   thermometers: Omit<Thermometer, 'value'>[];
   annotations: Annotation[];
