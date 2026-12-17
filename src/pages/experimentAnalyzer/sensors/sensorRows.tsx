@@ -2,7 +2,7 @@ import { ReactNode, useDeferredValue, useMemo } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import useCommonStore from '../../../stores/common';
 import { LineplotData } from '../../../types';
-import { Y_AXIS_WIDTH, seriesColor } from '../../../utils/constants';
+import { seriesColor } from '../../../utils/constants';
 import { formatTransportTime } from '../../../utils/frameTime';
 import {
   SENSOR_SPECS,
@@ -16,7 +16,17 @@ import {
   withLogged,
 } from '../../../measure/core/virtualSensors';
 import { chartChrome, TOOLTIP_BG } from '../charts/chartLabels';
-import { calibrationOf, frameOf, isFahrenheit, liveReading, sensorLog, stripAxis, waitsFor } from './sensorReadings';
+import {
+  STRIP_Y_AXIS_WIDTH,
+  calibrationOf,
+  frameOf,
+  isFahrenheit,
+  liveReading,
+  readingDash,
+  sensorLog,
+  stripAxis,
+  waitsFor,
+} from './sensorReadings';
 import { isToggleClick } from '../frameItemSelection';
 import {
   onDark,
@@ -49,9 +59,6 @@ interface Row {
   place: number;
   strips: { axis: string; curves: Curve[] }[];
 }
-
-// A sensor's readings share its colour; those in one strip are told apart by their dash.
-const DASHES = [undefined, '6 3', '2 3', '8 3 2 3', '12 4', '2 2 6 2'];
 
 // An axis tick: to four figures, so two ticks a twentieth of a degree apart are not written alike.
 const tidy = (v: number) => String(Number(v.toPrecision(4)));
@@ -93,6 +100,8 @@ const StripTooltip = ({
 export interface StripTimeAxis {
   /** The last instant, in the recording's seconds: the axis runs from 0 to it. */
   max: number;
+  /** The sampled frames' instants as that chart writes them, so a strip's points stand on its columns. */
+  times?: number[];
   ticks?: number[];
   tickFormatter?: (t: number) => string;
   /** An instant written out, for the hover readout. */
@@ -124,6 +133,10 @@ interface Props {
   firstHeadEnd?: ReactNode;
   /** The id the strips' hover is synced by (recharts syncId), where another chart shares it. */
   syncId?: string;
+  /** Where the orange line stands, in seconds, when the chart above has its own way of placing it. */
+  playheadAt?: number;
+  /** The sampled frame the pointer is over in a strip (null: none), for the chart above to follow. */
+  onHover?: (index: number | null) => void;
 }
 
 /**
@@ -151,6 +164,8 @@ const SensorRows = ({
   cornerRoom = false,
   firstHeadEnd,
   syncId,
+  playheadAt,
+  onHover,
 }: Props) => {
   const liveSensors = useSensors(expId);
   // A drag changes a sensor at every move; the curves follow a beat behind so the drag itself stays smooth.
@@ -173,7 +188,7 @@ const SensorRows = ({
       const channels = loggedChannels(sensor).filter((c) => !elsewhere?.(c));
       if (!channels.length) return;
       const log = sensorLog(sensor, thermalData, cal);
-      if (!table.length) log.times.forEach((t) => table.push({ t: Number(t.toFixed(2)) }));
+      if (!table.length) log.times.forEach((t, i) => table.push({ t: timeAxis?.times?.[i] ?? Number(t.toFixed(2)) }));
       channels.forEach((channel) => {
         const id = `${sensor.id}:${channel.key}`;
         const shownUnit = shownValue(channel.quantity, 0, cal, fahrenheit).unit;
@@ -190,7 +205,7 @@ const SensorRows = ({
           channel,
           name: `${sensorLabel(sensor, place)} ${channel.label}`,
           color: seriesColor(sensor, place),
-          dash: DASHES[strip.curves.length % DASHES.length],
+          dash: readingDash(strip.curves.length),
           unit: shownUnit,
           axis,
         });
@@ -204,7 +219,7 @@ const SensorRows = ({
     return { rows, table };
     // (`elsewhere` is a rule, not data: the chart that gives it gives the same one every time.)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sensors, thermalData, cal, fahrenheit]);
+  }, [sensors, thermalData, cal, fahrenheit, timeAxis?.times]);
 
   const { rows, table } = built;
   if (rows.length === 0) return null;
@@ -221,9 +236,9 @@ const SensorRows = ({
   const long = maxTime >= 600;
   const timeTick = timeAxis?.tickFormatter ?? ((t: number) => (long ? formatTransportTime(t) : tidy(t)));
   const timeLabel = timeAxis?.label ?? ((t: number) => (long ? formatTransportTime(t) : `${t.toFixed(1)} s`));
-  const playhead = thermalData.timeOf
-    ? thermalData.timeOf(currFrameIndex)
-    : currFrameIndex * thermalData.secondPerFrame;
+  const playhead =
+    playheadAt ??
+    (thermalData.timeOf ? thermalData.timeOf(currFrameIndex) : currFrameIndex * thermalData.secondPerFrame);
   const seek = (s: { activeLabel?: string | number } | null) => {
     const t = Number(s?.activeLabel);
     if (!Number.isFinite(t)) return;
@@ -250,7 +265,8 @@ const SensorRows = ({
           <div
             key={sensor.id}
             className={`vsensor-log-sensor${row.strips.length ? '' : ' is-bare'}`}
-            style={{ flexGrow: Math.max(1, row.strips.length) }}
+            // (A row that is its heading alone takes the heading's height and no more.)
+            style={{ flexGrow: row.strips.length }}
           >
             {/* Whose row this is: the sensor's name in its colour, the instrument it is, and each of its
                 readings with what it reads on the frame on screen — lit while the chart draws it. Pointing
@@ -276,7 +292,16 @@ const SensorRows = ({
                 const value = values?.[channel.key] ?? NaN;
                 const waits = waitsFor(sensor, channel, cal);
                 const curve = curveOf(channel.key);
-                const where = elsewhere?.(channel) ? ' with the temperatures above' : '';
+                const above = !!elsewhere?.(channel);
+                const where = above ? ' with the temperatures above' : '';
+                // (A reading drawn on the chart above is told from its sensor's others there by its dash too.)
+                const dash = above
+                  ? readingDash(
+                      loggedChannels(sensor)
+                        .filter((c) => elsewhere?.(c))
+                        .findIndex((c) => c.key === channel.key),
+                    )
+                  : curve?.dash;
                 return (
                   <button
                     key={channel.key}
@@ -306,7 +331,7 @@ const SensorRows = ({
                           d="M1 4H13"
                           stroke={seriesColor(sensor, place)}
                           strokeWidth={2.5}
-                          strokeDasharray={curve?.dash}
+                          strokeDasharray={dash}
                           fill="none"
                         />
                       </svg>
@@ -332,6 +357,12 @@ const SensorRows = ({
                       style={{ cursor: 'pointer' }}
                       // eslint-disable-next-line @typescript-eslint/no-explicit-any
                       onMouseDown={(s: any) => seek(s)}
+                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                      onMouseMove={(s: any) => {
+                        const i = s?.activeTooltipIndex;
+                        onHover?.(typeof i === 'number' && i >= 0 ? i : null);
+                      }}
+                      onMouseLeave={() => onHover?.(null)}
                     >
                       <CartesianGrid {...chrome.grid} />
                       <XAxis
@@ -346,7 +377,7 @@ const SensorRows = ({
                       <YAxis
                         type="number"
                         domain={['auto', 'auto']}
-                        width={Y_AXIS_WIDTH + 4}
+                        width={STRIP_Y_AXIS_WIDTH}
                         tickFormatter={tidy}
                         {...chrome.axis}
                       />

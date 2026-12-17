@@ -8,6 +8,7 @@ import {
   ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
@@ -21,7 +22,7 @@ import {
   TemperatureUnit,
   Thermometer,
 } from '../../../types';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { getThermometerValue } from '../../../utils/temperatureReader';
 import { getDecodedFrame } from '../../../utils/thermalFrame';
@@ -67,6 +68,25 @@ import {
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
 import { chartChrome, renderYAxisTitle, TOOLTIP_BG, yTickFormatter } from './chartLabels';
 import ChartEmptyHint from './chartEmptyHint';
+import {
+  SENSOR_SPECS,
+  SensorChannel,
+  VirtualSensor,
+  loggedChannels,
+  sensorChannels,
+  shownValue,
+} from '../../../measure/core/virtualSensors';
+import {
+  STRIP_Y_AXIS_WIDTH,
+  calibrationOf,
+  isFahrenheit,
+  readingDash,
+  readingKey,
+  sensorLog,
+  stripAxis,
+} from '../sensors/sensorReadings';
+import SensorRows, { StripTimeAxis } from '../sensors/sensorRows';
+import { sensorLabel, useEmphasizedSensors, useSensorUi, useSensors } from '../sensors/sensorStore';
 
 interface WrapperProps {
   expId: string;
@@ -77,6 +97,8 @@ interface WrapperProps {
   // This is the only chart in the Charts grid, so it has the panel to itself — room for the fit tool's
   // readout strip, as on the maximized chart — and no maximize button.
   alone?: boolean;
+  // The frame on screen: what each reading of a virtual sensor is now, beside its key under the plot.
+  buffer?: ArrayBuffer;
 }
 
 interface Props {
@@ -87,7 +109,30 @@ interface Props {
   updateFrame: (index: number) => void;
   unit: TemperatureUnit;
   alone: boolean;
+  buffer?: ArrayBuffer;
 }
+
+// A reading of a virtual sensor that is a temperature: drawn with the thermometers, on the chart's own
+// axis. Every other reading of a sensor is drawn in the sensor's own strip under the plot (SensorRows).
+const onCommonAxis = (channel: SensorChannel) => channel.quantity === 'temp';
+
+/** One temperature a virtual sensor reads, as a curve among the thermometers'. */
+interface SensorCurve {
+  sensor: VirtualSensor;
+  channel: SensorChannel;
+  // Its column in the rows.
+  key: string;
+  // "S2 T̄".
+  name: string;
+  color: string;
+  dash?: string;
+}
+
+// The time axis that stands under the sensors' strips when there are any: the plot's own, moved to the
+// foot of the chart, where it stays while the strips above it scroll.
+const TIME_AXIS_HEIGHT = 52;
+// …and the plot's margins then: no room under it for an axis title that is not there.
+const FOOTLESS_MARGIN = { ...CHART_MARGIN, bottom: 4 };
 
 // The whole-frame envelope, overlaid (dashed) on the per-thermometer lines when the menu toggle is on —
 // so the merged T(t) plot can show each probe against the frame's hottest / mean / coldest pixel.
@@ -442,7 +487,15 @@ const FitCurves = ({ xAxisMap, yAxisMap, offset, fits, emphasis, hoveredRing }: 
   );
 };
 
-const Wrapper = ({ expId, thermometersId, thermalData, currFrameIndex, updateFrame, alone = false }: WrapperProps) => {
+const Wrapper = ({
+  expId,
+  thermometersId,
+  thermalData,
+  currFrameIndex,
+  updateFrame,
+  alone = false,
+  buffer,
+}: WrapperProps) => {
   const thermometerMap = useCommonStore((state) => state.thermometerMap);
   const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
   const thermometers = thermometersId.map((id) => thermometerMap.get(id)).filter((v) => v !== undefined);
@@ -455,12 +508,13 @@ const Wrapper = ({ expId, thermometersId, thermalData, currFrameIndex, updateFra
       updateFrame={updateFrame}
       unit={temperatureUnit}
       alone={alone}
+      buffer={buffer}
     />
   );
 };
 
 const LinePlot = React.memo(
-  ({ expId, thermometers: allThermometers, thermalData, currFrameIndex, updateFrame, unit, alone }: Props) => {
+  ({ expId, thermometers: allThermometers, thermalData, currFrameIndex, updateFrame, unit, alone, buffer }: Props) => {
     // Data index the mouse is currently over — drives the grey hover line + its live value labels.
     const [hoverIndex, setHoverIndex] = useState<number | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -523,17 +577,62 @@ const LinePlot = React.memo(
           .filter((key) => key != null)
           .join('|')
       : '';
+    // The virtual sensors on the frame (docs/instruments-architecture-plan.md §4.4): each has a row under
+    // the plot — its name and a key for every reading it takes (SensorRows) — and, of the readings switched
+    // on there, the temperatures are drawn here among the thermometers' (onCommonAxis), in the sensor's
+    // colour, the rest in the sensor's own strip under its row. (A drag changes a sensor at every move; the
+    // curves follow a beat behind, so the drag itself stays smooth.)
+    const liveSensors = useSensors(expId);
+    const sensors = useDeferredValue(liveSensors);
+    const sensorCal = useMemo(() => calibrationOf(sensors), [sensors]);
+    const sensorCurves: SensorCurve[] = sensors.flatMap((sensor, place) =>
+      loggedChannels(sensor)
+        .filter(onCommonAxis)
+        .map((channel, n) => ({
+          sensor,
+          channel,
+          key: `sensor_${sensor.id}_${channel.key}`,
+          name: `${sensorLabel(sensor, place)} ${channel.label}`,
+          color: seriesColor(sensor, place),
+          dash: readingDash(n),
+        })),
+    );
+    // What those curves are read from and drawn as (the rows are rebuilt when it changes, not on playback).
+    const sensorsKey = sensorCurves
+      .map((c) => `${c.key}:${c.name}:${c.color}:${readingKey(c.sensor, sensorCal)}`)
+      .join('|');
+    // The sensors that have a row under the plot, and how many strips those rows hold between them: one
+    // for each unit a sensor's other readings are in.
+    const sensorRowCount = sensors.filter((s) => SENSOR_SPECS[s.kind].channels.length > 0).length;
+    const fahrenheit = isFahrenheit(unit);
+    const stripCount = sensors.reduce(
+      (n, s) =>
+        n +
+        new Set(
+          loggedChannels(s)
+            .filter((c) => !onCommonAxis(c))
+            .map((c) => stripAxis(c, shownValue(c.quantity, 0, sensorCal, fahrenheit).unit)),
+        ).size,
+      0,
+    );
+    const sensorEmphasis = useEmphasizedSensors();
+    const hoverSensor = useSensorUi((s) => s.hover);
+    const sensorHover = (id: string) => ({
+      onMouseEnter: () => hoverSensor(id),
+      onMouseLeave: () => hoverSensor(null),
+    });
     // The sensors to draw emphasized, of those the chart plots: a line hovered on the frame must not fade a
     // chart it has no curve on — one with no line on it, or with only the other kind of line.
     const emphasis = useMemo(() => {
       const ids = [
         ...(showThermometers && thermometerEmphasis ? thermometerEmphasis : []),
         ...(lineEmphasis ? lineCurves.filter((c) => lineEmphasis.has(c.line.id)).map((c) => c.line.id) : []),
+        ...(sensorEmphasis ? sensorCurves.filter((c) => sensorEmphasis.has(c.sensor.id)).map((c) => c.sensor.id) : []),
       ];
       return ids.length ? new Set(ids) : null;
-      // (lineCurves is rebuilt every render; linesKey says when it has changed.)
+      // (lineCurves and sensorCurves are rebuilt every render; their keys say when they have changed.)
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showThermometers, thermometerEmphasis, lineEmphasis, linesKey]);
+    }, [showThermometers, thermometerEmphasis, lineEmphasis, linesKey, sensorEmphasis, sensorsKey]);
     const setLine = useCommonStore((state) => state.setLineChartSetting);
     const patch = (p: Partial<LineChartSettings>) => setLine(expId, p);
     // The control bar's clock — a time-lapse's axis counts in it (below).
@@ -575,6 +674,7 @@ const LinePlot = React.memo(
     const seriesKeys = [
       ...thermometers.map((_, i) => `T${i + 1}`),
       ...lineCurves.map((c) => c.key),
+      ...sensorCurves.map((c) => c.key),
       ...(frameStats ? FRAME_SERIES.map((s) => s.key as string) : []),
     ];
     // A reading in the readouts and the fit strip: a signed two-decimal difference while a reference is on
@@ -608,6 +708,9 @@ const LinePlot = React.memo(
       .join('|');
     const rawData = useMemo(() => {
       const data: any = [];
+      const sensorSeries = sensorCurves.map(
+        (curve) => sensorLog(curve.sensor, thermalData, sensorCal).series[curve.channel.key],
+      );
       thermalData.arrayBuffer.forEach((arrayBuffer, index) => {
         // A camera-timed recording's samples are unevenly spaced: its clock places each one (to the
         // hundredth — its frames are ~0.12 s apart, and two must not round onto one instant).
@@ -632,6 +735,12 @@ const LinePlot = React.memo(
             for (const curve of lineCurves) frameData[curve.key] = null;
           }
         }
+        // The virtual sensors' temperatures at this frame, off each sensor's log (worked out once for
+        // every chart that reads it, sensorReadings sensorLog); no reading is a gap.
+        sensorCurves.forEach((curve, n) => {
+          const v = sensorSeries[n]?.[index];
+          frameData[curve.key] = Number.isFinite(v) ? displayTemp(v as number, unit) : null;
+        });
         // Whole-frame envelope (max/mean/min), built only when the toggle is on so the frame keys — and
         // thus the Y-axis domain — carry only what's actually drawn. A truncated frame drops to a gap
         // (null) so the -273.15 sentinel never plots. The decode is cached, so this is cheap.
@@ -649,7 +758,7 @@ const LinePlot = React.memo(
       });
       return data;
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [positionsKey, linesKey, thermalData, unit, frameStats]);
+    }, [positionsKey, linesKey, sensorsKey, thermalData, unit, frameStats]);
 
     // The rows the chart draws: the measured ones, or — with a reference thermometer — each series as its
     // difference from the reference at the same row (the reference itself a flat 0), zeroed at the first
@@ -703,6 +812,12 @@ const LinePlot = React.memo(
         }
       });
       lineCurves.forEach((curve) => {
+        const v = row[curve.key];
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          out.push({ name: curve.name, color: curve.color, value: v, text: text(v) });
+        }
+      });
+      sensorCurves.forEach((curve) => {
         const v = row[curve.key];
         if (typeof v === 'number' && Number.isFinite(v)) {
           out.push({ name: curve.name, color: curve.color, value: v, text: text(v) });
@@ -802,6 +917,26 @@ const LinePlot = React.memo(
     // "14:15:30"), or an ordinary recording's seconds ("12.4 s").
     const hoverAxisLabel =
       hoverX == null ? null : lapseAxis ? lapseAxis.chip(hoverX) : `${Number(hoverX.toFixed(2))} s`;
+    // The sensors' strips stand on the same axis: its range, its ticks and its clock, a point of theirs at
+    // every sampled frame's instant as the rows here write it. While there is a strip the axis itself is
+    // drawn once, at the foot of the chart under the last of them (timeAxisFoot), not under the plot.
+    const sampleInstants = useMemo(() => (rawData as { time: number }[]).map((row) => row.time), [rawData]);
+    const xTicksKey = xAxisTicks.join(',');
+    const stripTimeAxis: StripTimeAxis = useMemo(
+      () => ({
+        max: maxTime,
+        times: sampleInstants,
+        ticks: xAxisTicks,
+        tickFormatter: lapseAxis ? (v: number) => lapseAxis.labels.get(v) ?? '' : undefined,
+        label: (t: number) => (lapseAxis ? (lapseAxis.chip(t) ?? '') : `${Number(t.toFixed(2))} s`),
+      }),
+      // (xAxisTicks is rebuilt every render; its key says when it has changed.)
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [maxTime, sampleInstants, lapseAxis, xTicksKey],
+    );
+    const axisAtFoot = stripCount > 0;
+    // The hover is one over the plot and the strips: recharts carries it between charts of one syncId.
+    const syncId = sensorRowCount > 0 ? `time-${expId}` : undefined;
 
     // Round, evenly-spaced temperature ticks around the actual readings, which fill the middle 80% of the
     // plot instead of floating in a fixed band. Scan every drawn series (T1…Tn, plus the frame envelope when
@@ -852,7 +987,8 @@ const LinePlot = React.memo(
     // rate in shown degrees per second and an asymptote in the shown unit.
     const thermoKey = thermometers.map((t, i) => `${t.id}:${t.name ?? ''}:${i}`).join('|');
     const fits: FitResult | null = useMemo(() => {
-      if (!fitMode || !data?.length || (thermometers.length === 0 && lineCurves.length === 0)) return null;
+      if (!fitMode || !data?.length) return null;
+      if (thermometers.length === 0 && lineCurves.length === 0 && sensorCurves.length === 0) return null;
       const fullHi = data[data.length - 1].time;
       const lo = fitRange ? Math.min(fitRange[0], fitRange[1]) : 0;
       const hi = fitRange ? Math.max(fitRange[0], fitRange[1]) : fullHi;
@@ -892,9 +1028,22 @@ const LinePlot = React.memo(
           points: pts.length,
         };
       });
-      return { lo, hi, perTherm: [...perTherm, ...perLine] };
+      // …and so is a temperature a virtual sensor reads.
+      const perSensor: FitSeries[] = sensorCurves.map((curve) => {
+        const pts = pointsOf(curve.key);
+        return {
+          id: curve.key,
+          sensorId: curve.sensor.id,
+          ring: null,
+          name: curve.name,
+          color: curve.color,
+          fit: fitCurve(pts, fitModel),
+          points: pts.length,
+        };
+      });
+      return { lo, hi, perTherm: [...perTherm, ...perLine, ...perSensor] };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, fitMode, fitModel, fitRange, thermoKey, linesKey, referenceIndex]);
+    }, [data, fitMode, fitModel, fitRange, thermoKey, linesKey, sensorsKey, referenceIndex]);
 
     // The CSV's rows. A line sensor's column is headed by its name ("R1", "P2 67%"), not by its row key —
     // its difference column too ("P2 67% - T1"); a name two columns would share is numbered.
@@ -902,15 +1051,20 @@ const LinePlot = React.memo(
       const rows: Record<string, unknown>[] = relative
         ? referenceCsvRows(rawData, data, seriesKeys, referenceKey, referenceZero, steady)
         : data;
-      if (lineCurves.length === 0) return rows;
-      const taken = new Set<string>(['time', ...seriesKeys.filter((k) => !lineCurves.some((c) => c.key === k))]);
+      const measuring = sensors.filter((s) => SENSOR_SPECS[s.kind].channels.length > 0);
+      if (lineCurves.length === 0 && measuring.length === 0) return rows;
+      const named = [...lineCurves, ...sensorCurves];
+      const taken = new Set<string>(['time', ...seriesKeys.filter((k) => !named.some((c) => c.key === k))]);
       const headers = new Map<string, string>();
-      for (const curve of lineCurves) {
+      for (const curve of named) {
         let header = curve.name;
         for (let n = 2; taken.has(header); n++) header = `${curve.name} (${n})`;
         taken.add(header);
         headers.set(curve.key, header);
       }
+      // A sensor's temperature as measured has its column among the sensor's own (below): of a curve of
+      // one, only what the chart made of it (its difference from the reference) is kept here.
+      const sensorKeys = new Set(sensorCurves.map((c) => c.key));
       const headerOf = (column: string) => {
         for (const [key, header] of headers) {
           if (column === key) return header;
@@ -918,7 +1072,30 @@ const LinePlot = React.memo(
         }
         return column;
       };
-      return rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [headerOf(k), v])));
+      // Every reading of every virtual sensor at every sampled frame, drawn or not: the table is the whole
+      // log ("S1 Area sensor: T̄ (°C)").
+      const columns = measuring.flatMap((sensor) => {
+        const log = sensorLog(sensor, thermalData, sensorCal);
+        const label = sensorLabel(sensor, sensors.indexOf(sensor));
+        return sensorChannels(sensor).map((channel) => {
+          const shownUnit = shownValue(channel.quantity, 0, sensorCal, fahrenheit).unit;
+          return {
+            head: `${label} ${SENSOR_SPECS[sensor.kind].name}: ${channel.label}${shownUnit ? ` (${shownUnit})` : ''}`,
+            at: (i: number) => {
+              const v = log.series[channel.key]?.[i];
+              return Number.isFinite(v)
+                ? Number(shownValue(channel.quantity, v, sensorCal, fahrenheit).value.toFixed(4))
+                : '';
+            },
+          };
+        });
+      });
+      return rows.map((row, i) => {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(row)) if (!sensorKeys.has(k)) out[headerOf(k)] = v;
+        for (const column of columns) out[column.head] = column.at(i);
+        return out;
+      });
     };
 
     const unitSym = temperatureSymbol(unit);
@@ -1121,10 +1298,17 @@ const LinePlot = React.memo(
             }}
           />
         )}
-        <div style={{ flex: '1 1 auto', minHeight: 0, position: 'relative' }}>
+        {/* With sensors' rows under it the plot keeps the larger share of the chart's height, and a floor. */}
+        <div
+          style={
+            sensorRowCount > 0
+              ? { flex: '3 1 140px', minHeight: 120, position: 'relative' }
+              : { flex: '1 1 auto', minHeight: 0, position: 'relative' }
+          }
+        >
           {/* Nothing plotted — no thermometer, and the frame min / max / mean off: the time axis and grid
               stay, with the hint inside them (the same empty state as T(x) / T(y) / T(r)). */}
-          {thermometers.length === 0 && lineCurves.length === 0 && !frameStats && (
+          {thermometers.length === 0 && lineCurves.length === 0 && sensorCurves.length === 0 && !frameStats && (
             <ChartEmptyHint>
               {showThermometers
                 ? 'Add a thermometer to the image to plot its temperature over time.'
@@ -1142,7 +1326,8 @@ const LinePlot = React.memo(
               width={500}
               height={300}
               data={data}
-              margin={CHART_MARGIN}
+              syncId={syncId}
+              margin={axisAtFoot ? FOOTLESS_MARGIN : CHART_MARGIN}
               // Crosshair while the fit tool is armed — the cue that the chart is drag-selectable (same
               // affordance as the T(r) gradient tool). Goes through recharts' style prop, which its wrapper
               // honours over the default cursor.
@@ -1210,6 +1395,8 @@ const LinePlot = React.memo(
                 ticks={xAxisTicks}
                 allowDecimals={false}
                 tickFormatter={xTickFormatter}
+                // (Its ticks still rule the grid while the axis itself is drawn at the chart's foot.)
+                hide={axisAtFoot}
                 {...chrome.axis}
               >
                 <Label value={xAxisLabel} offset={-5} position="bottom" {...chrome.text} />
@@ -1220,7 +1407,8 @@ const LinePlot = React.memo(
                 type="number"
                 domain={yAxis ? yAxis.domain : ['auto', 'auto']}
                 ticks={yAxis?.ticks}
-                width={Y_AXIS_WIDTH}
+                // (Over strips, as wide as theirs: one instant is at one place across the plot and the strips.)
+                width={axisAtFoot ? STRIP_Y_AXIS_WIDTH : Y_AXIS_WIDTH}
                 // (No pixel padding: the room above and below the data is in the domain, niceTemperatureAxis.)
                 tickFormatter={yTickFormatter(yAxis?.ticks)}
                 {...chrome.axis}
@@ -1261,6 +1449,10 @@ const LinePlot = React.memo(
                   )}
                 />
               )}
+
+              {/* Nothing of its own to show: it is what has recharts pass the hover on to the sensors'
+                  strips, which answer with their readings at that instant. */}
+              {syncId && <Tooltip content={() => null} cursor={false} wrapperStyle={{ display: 'none' }} />}
 
               {/* Grey line the mouse follows, with live per-line values; drawn under the orange playhead. */}
               {hoverX != null && <ReferenceLine x={hoverX} stroke={chrome.neutral ?? '#8c8c8c'} strokeWidth={1} />}
@@ -1343,6 +1535,42 @@ const LinePlot = React.memo(
                   );
                 })}
 
+              {/* The temperatures the virtual sensors read: the hit bands, then the curves — a sensor's
+                  in its colour, its second and third in a dash each (as on its keys under the plot). */}
+              {data &&
+                sensorCurves.map((curve) => (
+                  <Line
+                    key={`hit-${curve.key}`}
+                    type="monotone"
+                    dataKey={curve.key}
+                    connectNulls
+                    {...hitCurveProps(lineWidth)}
+                    {...sensorHover(curve.sensor.id)}
+                  />
+                ))}
+              {data &&
+                sensorCurves.map((curve) => {
+                  const emphasized = emphasis?.has(curve.sensor.id) ?? false;
+                  const opacity = emphasis != null && !emphasized ? 0.2 : 1;
+                  return (
+                    <Line
+                      key={curve.key}
+                      type="monotone"
+                      dataKey={curve.key}
+                      name={curve.name}
+                      stroke={curve.color}
+                      strokeWidth={emphasized ? lineWidth + 1 : lineWidth}
+                      strokeOpacity={opacity}
+                      strokeDasharray={curve.dash}
+                      dot={dotInterval ? renderDot(curve.color, opacity) : false}
+                      legendType="none"
+                      isAnimationActive={false}
+                      connectNulls
+                      {...sensorHover(curve.sensor.id)}
+                    />
+                  );
+                })}
+
               {data &&
                 frameStats &&
                 FRAME_SERIES.map((s) => (
@@ -1387,7 +1615,8 @@ const LinePlot = React.memo(
                       {...rc}
                       playhead={null}
                       hover={hoverPoints.length > 0 ? { atX: hoverX, points: hoverPoints } : null}
-                      hoverAxis={hoverAxisLabel != null ? { atX: hoverX, label: hoverAxisLabel } : null}
+                      // (No chip where the axis is not under the plot: the strips say the instant.)
+                      hoverAxis={hoverAxisLabel != null && !axisAtFoot ? { atX: hoverX, label: hoverAxisLabel } : null}
                       onPlayer={overlay.active}
                       unit={unit}
                     />
@@ -1397,6 +1626,50 @@ const LinePlot = React.memo(
             </LineChart>
           </ResponsiveContainer>
         </div>
+        {/* The virtual sensors' rows: each one's name and a key for every reading it takes, and under it
+            its strip with the readings switched on that are not temperatures (those are in the plot). */}
+        {sensorRowCount > 0 && (
+          <div className="time-chart-sensors" style={{ flexGrow: stripCount }}>
+            <SensorRows
+              expId={expId}
+              thermalData={thermalData}
+              buffer={buffer}
+              currFrameIndex={currFrameIndex}
+              updateFrame={updateFrame}
+              onPlayer={overlay.active}
+              elsewhere={onCommonAxis}
+              timeAxis={stripTimeAxis}
+              showTimeTicks={false}
+              syncId={syncId}
+              playheadAt={refX}
+              onHover={setHoverIndex}
+            />
+          </div>
+        )}
+        {/* The time axis, once for the plot and every strip, where it does not scroll away with them. */}
+        {axisAtFoot && (
+          <div className="time-chart-axis" style={{ flex: 'none', height: TIME_AXIS_HEIGHT }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={data}
+                margin={{ top: 0, right: CHART_MARGIN.right, bottom: CHART_MARGIN.bottom, left: 0 }}
+              >
+                <XAxis
+                  dataKey="time"
+                  type="number"
+                  domain={[0, maxTime]}
+                  ticks={xAxisTicks}
+                  allowDecimals={false}
+                  tickFormatter={xTickFormatter}
+                  {...chrome.axis}
+                >
+                  <Label value={xAxisLabel} offset={-5} position="bottom" {...chrome.text} />
+                </XAxis>
+                <YAxis type="number" width={STRIP_Y_AXIS_WIDTH} tick={false} axisLine={false} tickLine={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
         {fitPanel}
       </div>
     );
@@ -1404,6 +1677,7 @@ const LinePlot = React.memo(
   (prev, next) => {
     if (prev.unit !== next.unit) return false;
     if (prev.alone !== next.alone) return false;
+    if (prev.buffer !== next.buffer) return false;
     if (prev.currFrameIndex !== next.currFrameIndex) return false;
     if (prev.thermalData !== next.thermalData) return false;
     if (prev.thermometers.length !== next.thermometers.length) return false;

@@ -91,7 +91,8 @@ const ChartManager = ({
   const wantsRadial = options.includes(ExperimentGraphOption.radialProfile);
   const wantsColor = options.includes(ExperimentGraphOption.colorTemp);
   const wantsHue = options.includes(ExperimentGraphOption.hueTemp);
-  const wantsSensors = options.includes(ExperimentGraphOption.sensorLog);
+  // (Only a photo set has it as a chart of its own; where there is a clock the sensors are part of T(t).)
+  const wantsSensors = hideTime && options.includes(ExperimentGraphOption.sensorLog);
   const wanted = [
     wantsTime,
     hasX,
@@ -120,6 +121,7 @@ const ChartManager = ({
       currFrameIndex={currFrameIndex}
       updateFrame={updateFrame}
       alone={alone}
+      buffer={buffer}
     />
   ) : null;
   const xChart = hasX ? (
@@ -206,8 +208,8 @@ const ChartManager = ({
       frameLabel={frameLabel}
     />
   ) : null;
-  // The Sensor log: what the virtual sensors read, against time. It renders its own empty state (no
-  // sensor yet), and on a photo set — no clock — the table of the photo on screen's readings.
+  // What the virtual sensors read on the photo on screen, as a table: a photo set's own chart, which has
+  // no clock to draw them against (on a recording they are rows of T(t)). It renders its own empty state.
   const sensorChart = wantsSensors ? (
     <SensorLogPlot
       key="sensors"

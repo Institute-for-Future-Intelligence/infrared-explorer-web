@@ -44,9 +44,10 @@ const PlayerChartOverlay = ({
   const savedOnPlayer = useCommonStore((state) => state.experimentMap.get(expId)?.chartSettings?.onPlayer);
   const maximizedChart = useCommonStore((state) => state.maximizedPlayerChart);
 
-  // Only charts that are still enabled — and never T(t) on a photo set, which has no time axis.
+  // Only charts that are still enabled — and never T(t) on a photo set, which has no time axis, nor the
+  // sensors' table where there is one (the sensors are rows of T(t) there).
   const shown = chartsOnPlayer(graphsOptions, savedOnPlayer).filter(
-    (o) => !(hideTime && o === ExperimentGraphOption.time),
+    (o) => o !== (hideTime ? ExperimentGraphOption.time : ExperimentGraphOption.sensorLog),
   );
   if (shown.length === 0) return null;
   // Honoured only while that chart is actually up here (the store clears it on the way out; this guards the
@@ -64,6 +65,7 @@ const PlayerChartOverlay = ({
             thermalData={thermalData}
             currFrameIndex={currFrameIndex}
             updateFrame={updateFrame}
+            buffer={buffer}
           />
         ) : (
           <ChartPlaceholder expId={expId} option={ExperimentGraphOption.time} kind="loading">

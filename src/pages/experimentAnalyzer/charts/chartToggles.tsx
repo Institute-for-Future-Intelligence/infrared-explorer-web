@@ -33,9 +33,9 @@ const CHIPS = [
   { option: ExperimentGraphOption.histogram, Img: HistGraphSVG, label: 'N(T)', sub: 'distribution' },
   { option: ExperimentGraphOption.colorTemp, Img: ColorGraphSVG, label: 'Color', sub: 'vs temperature' },
   { option: ExperimentGraphOption.hueTemp, Img: HueGraphSVG, label: 'Hue', sub: 'vs temperature' },
-  // What the virtual sensors read (sensors/sensorLogPlot.tsx). Kept on a photo set too: there it is the
-  // table of the photo on screen's readings.
-  { option: ExperimentGraphOption.sensorLog, Img: LogGraphSVG, label: 'Sensors', sub: 'log' },
+  // What the virtual sensors read on the photo on screen, as a table (sensors/sensorLogPlot.tsx): a photo
+  // set's chip only. Where there is a clock the sensors are rows of T(t), and this chip is not offered.
+  { option: ExperimentGraphOption.sensorLog, Img: LogGraphSVG, label: 'Sensors', sub: 'on this photo' },
 ] as const;
 
 // How many steps of detail the chips can shed to stay on one line (App.css .chart-toggles[data-fit]):
@@ -83,7 +83,9 @@ const useOneLineFit = (chipCount: number) => {
 // user is already looking at the Charts panel.
 const ChartToggles = ({ expId, graphsOptions, hideTime = false }: Props) => {
   const toggleGraphOption = useCommonStore((state) => state.toggleGraphOption);
-  const chips = hideTime ? CHIPS.filter((c) => c.option !== ExperimentGraphOption.time) : CHIPS;
+  // A photo set has no T(t); anything else has no table of the sensors' readings (they are in T(t)).
+  const absent = hideTime ? ExperimentGraphOption.time : ExperimentGraphOption.sensorLog;
+  const chips = CHIPS.filter((c) => c.option !== absent);
   // The plots share a 2×2 grid, so only MAX_VISIBLE_CHARTS can sit in it at once. Once that many do, the
   // inactive chips are disabled (an active chip stays clickable so you can turn one off to free a slot).
   // A chart laid over the player is on (its chip lit) but takes no place in the grid, so it isn't counted.

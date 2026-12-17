@@ -617,14 +617,12 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // Charts grid full. So the frame-data plumbing below keys off "a line exists", not the chart toggle.
   const hasProfileLines = !!experiment.profileLines?.length;
   // The virtual sensors (sensors/sensorLayer.tsx) read the frame's grid as well, wherever one is on the
-  // frame. And the sampled run of frames is needed by the Sensor log, and by any sensor with a reading
-  // that one frame cannot give — a rate, a speed, an energy — for the label it shows on the frame. Not on
-  // a photo set, whose frames have no clock: there the log is the table of the photo on screen.
+  // frame. And the sampled run of frames is needed by any sensor with a reading that one frame cannot
+  // give — a rate, a speed, an energy — for the label it shows on the frame (T(t), which draws the
+  // sensors' curves, asks for the run itself). Not on a photo set, whose frames have no clock.
   const hasSensors = !!experiment.sensors?.length;
   const sensorsNeedRun =
-    !isPhotoSet &&
-    (!!graphsOptions?.includes(ExperimentGraphOption.sensorLog) ||
-      !!experiment.sensors?.some((s) => SENSOR_SPECS[s.kind]?.channels.some((c) => c.time)));
+    !isPhotoSet && !!experiment.sensors?.some((s) => SENSOR_SPECS[s.kind]?.channels.some((c) => c.time));
   // The N(T) histogram bins the current frame's decoded grid, so it needs the .dat fetched too, and its
   // bars must repaint when a seeked-to frame's buffer arrives (same as the isotherm overlay / profile plot).
   const showHistogram = graphsOptions?.includes(ExperimentGraphOption.histogram);

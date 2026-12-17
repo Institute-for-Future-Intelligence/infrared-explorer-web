@@ -496,6 +496,30 @@
   color: #94a3b8;
 }
 
+/* Under the time chart (charts/linePlot.tsx): the rows take what they need — a heading each, and a strip
+   for each sensor with readings that are not temperatures — and share what is left with the plot by how
+   many strips they hold. Where there are more than fit they scroll, between the plot and the time axis
+   at the chart's foot; without a scrollbar, which would set the strips a few pixels narrower than the
+   plot they stand under. */
+.time-chart-sensors {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 52%;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid #eef2f6;
+}
+.time-chart-sensors > .vsensor-log-strips {
+  flex: 1 1 auto;
+  scrollbar-width: none;
+}
+.time-chart-sensors > .vsensor-log-strips::-webkit-scrollbar {
+  display: none;
+}
+.player-chart-slot .time-chart-sensors {
+  border-top-color: rgba(255, 255, 255, 0.2);
+}
+
 /* Laid over the player the log has half the frame at most: shorter strips, and no scrollbar's white
    track across the picture (the column still scrolls). */
 .player-chart-slot .vsensor-log-plot {

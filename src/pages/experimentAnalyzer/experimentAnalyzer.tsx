@@ -20,6 +20,7 @@ import useCommonStore from '../../stores/common';
 import { getBlob, ref } from 'firebase/storage';
 import { parsePresetThermometer } from '../../utils/showcaseReader';
 import { settleThermometers } from '../../utils/sensorIdentity';
+import { chartSetupAsRead } from '../../utils/chartOptions';
 import InfoSection from './infoSection/infoSection';
 import Breadcrumbs from '../../components/breadcrumbs';
 import BackToTop from '../../components/backToTop';
@@ -137,7 +138,7 @@ const ExperimentAnalyzer = () => {
             : await fetchPresetThermometers(expId, data.name ?? '')
           : await fetchThermometers(expId, data.ownerId);
 
-      useCommonStore.getState().setExperiment(expId, {
+      const opened: Experiment = {
         ...(data as unknown as Experiment),
         ...(pinned
           ? {
@@ -153,6 +154,12 @@ const ExperimentAnalyzer = () => {
         segments: data.segments ?? [],
         thermometersId,
         commentsId: comments.map((c) => c.id),
+      };
+      // (A recording that kept the Sensor log as a chart opens with T(t) on: the sensors' rows are part of
+      // it now — utils/chartOptions.)
+      useCommonStore.getState().setExperiment(expId, {
+        ...opened,
+        ...chartSetupAsRead(opened, data.sourceType === ExperimentType.Photos),
       });
     } catch (e) {
       // A private experiment read by a non-owner is rejected by the Firestore rules
