@@ -181,6 +181,26 @@ export function addSensor(
   return sensor;
 }
 
+/**
+ * Put a sensor that is already made on the picture — what a thermometer is as a sensor, when it is turned
+ * into one (instruments/instrumentType.ts) — under the name and in the color it brings, else the next
+ * S-number and the first color free. It is selected. Null when the picture is full.
+ */
+export function putSensor(expId: string, made: Omit<VirtualSensor, 'id'>): VirtualSensor | null {
+  const list = sensorsOf(expId);
+  if (list.length >= MAX_SENSORS) return null;
+  const sensor: VirtualSensor = {
+    ...made,
+    id: newId(),
+    name: made.name?.trim() || `S${freeNumber(list, SENSOR_LABEL)}`,
+    colorIndex: made.colorIndex ?? freeColorIndex(list),
+  };
+  write(expId, [...list, sensor]);
+  useCommonStore.getState().setHiddenOnFrame(expId, ['sensors'], false);
+  selectSensor(sensor.id);
+  return sensor;
+}
+
 /** Said where a sensor is asked for and the picture has no room for one. */
 export const sayPictureFull = () => message.info(`A picture carries up to ${MAX_SENSORS} sensors — delete one first.`);
 

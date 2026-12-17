@@ -4,9 +4,14 @@ import {
   INSTRUMENT_GROUPS,
   INSTRUMENT_KINDS,
   INSTRUMENT_SPECS,
+  ThermometerSpot,
+  becomesThermometer,
   firstReadingNeedsClock,
   isInstrumentKind,
   needsClock,
+  sensorOfThermometer,
+  thermometerOfSensor,
+  thermometerTypes,
   usesLengthScale,
 } from './core/instruments';
 import {
@@ -367,5 +372,86 @@ describe('what a list holds of kinds this version does not know', () => {
     assert.deepEqual(sensorsToKeep([], kept), [later]);
     // An id this version has since given to a sensor of its own is that sensor's.
     assert.deepEqual(sensorsToKeep([{ ...known, id: 'u' }], raw), [{ ...known, id: 'u' }]);
+  });
+});
+
+describe('a thermometer and the sensors that read the same place', () => {
+  const point: ThermometerSpot = { x: 0.4, y: 0.6, area: 'point', width: 0.15, height: 0.15 };
+  const rect: ThermometerSpot = { x: 0.5, y: 0.5, area: 'rect', width: 0.2, height: 0.3 };
+  const oval: ThermometerSpot = { ...rect, area: 'ellipse' };
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-12, `${a} ≈ ${b}`);
+
+  test('which may become which', () => {
+    assert.deepEqual(thermometerTypes('point'), ['rate']);
+    assert.deepEqual(thermometerTypes('rect'), REGION_KINDS);
+    assert.deepEqual(thermometerTypes('ellipse'), REGION_KINDS);
+    for (const kind of SENSOR_KINDS)
+      assert.equal(becomesThermometer(kind), kind === 'rate' || isRegionKind(kind), kind);
+    // A thermometer at a point is no region, and one over an area no rate sensor.
+    assert.equal(sensorOfThermometer(point, 'area'), null);
+    assert.equal(sensorOfThermometer(rect, 'rate'), null);
+    assert.equal(sensorOfThermometer(rect, 'gradient'), null);
+    assert.equal(thermometerOfSensor({ kind: 'gradient', x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 }), null);
+  });
+
+  test('a point: a rate sensor there, with its temperature still on the chart', () => {
+    const made = sensorOfThermometer(point, 'rate')!;
+    assert.deepEqual(made, { kind: 'rate', x1: 0.4, y1: 0.6, x2: 0.4, y2: 0.6, log: ['rate', 'T'] });
+    assert.deepEqual(thermometerOfSensor(made), { x: 0.4, y: 0.6, area: 'point', width: 0, height: 0 });
+  });
+
+  test('an area: the same rectangle or ellipse, there and back', () => {
+    for (const spot of [rect, oval]) {
+      for (const kind of REGION_KINDS) {
+        const made = sensorOfThermometer(spot, kind)!;
+        assert.equal(made.kind, kind);
+        near(made.x1, 0.4);
+        near(made.y1, 0.35);
+        near(made.x2, 0.6);
+        near(made.y2, 0.65);
+        assert.equal(made.ellipse, spot.area === 'ellipse' ? true : undefined, kind);
+        const back = thermometerOfSensor(made)!;
+        assert.equal(back.area, spot.area);
+        near(back.x, spot.x);
+        near(back.y, spot.y);
+        near(back.width, spot.width);
+        near(back.height, spot.height);
+        // What it becomes is a sensor as a document keeps one.
+        assert.ok(cleanSensor({ id: 'x', ...made }), kind);
+      }
+    }
+  });
+
+  test('the mean it read stays on the chart where the new kind reads it', () => {
+    const logged = (kind: (typeof REGION_KINDS)[number]) => sensorOfThermometer(rect, kind)!.log;
+    // An area sensor's first reading IS the mean: nothing to add.
+    assert.equal(logged('area'), undefined);
+    assert.deepEqual(logged('loss'), [SENSOR_SPECS.loss.channels[0].key, 'T']);
+    assert.deepEqual(logged('calorimeter'), [SENSOR_SPECS.calorimeter.channels[0].key, 'T']);
+    // These read no mean temperature: their own first reading alone.
+    for (const kind of ['spread', 'isoArea', 'hotSpot'] as const) assert.equal(logged(kind), undefined, kind);
+    for (const kind of REGION_KINDS) {
+      const made = cleanSensor({ id: 'x', ...sensorOfThermometer(rect, kind)! })!;
+      assert.equal(loggedChannels(made)[0].key, SENSOR_SPECS[kind].channels[0].key, kind);
+    }
+  });
+
+  test('what hangs off the picture is cut away', () => {
+    const made = sensorOfThermometer({ x: 0.05, y: 0.95, area: 'rect', width: 0.3, height: 0.3 }, 'area')!;
+    assert.deepEqual([made.x1, made.y2], [0, 1]);
+    near(made.x2, 0.2);
+    near(made.y1, 0.8);
+  });
+
+  test('a kind that counts past a temperature starts from the middle of what is under it', () => {
+    const made = sensorOfThermometer(rect, 'isoArea', frame)!;
+    assert.ok(typeof made.threshold === 'number' && Number.isFinite(made.threshold));
+    assert.equal(
+      made.threshold,
+      asSensorType({ id: 'x', ...sensorOfThermometer(rect, 'area')! }, 'isoArea', frame).threshold,
+    );
+    // …and none without a frame, nor for a kind that has no such number.
+    assert.equal(sensorOfThermometer(rect, 'isoArea')!.threshold, undefined);
+    assert.equal(sensorOfThermometer(rect, 'area', frame)!.threshold, undefined);
   });
 });

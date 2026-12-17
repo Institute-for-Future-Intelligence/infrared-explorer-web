@@ -8,9 +8,9 @@ chart's arithmetic (`colorTemp.ts`, over the region mean in `regionSample.ts`), 
 (`instruments.ts`: the four basic ones and the sensors, as a shape, a reading and a conversion each).
 Edit them there, then run `npm run sync:lab-core` here. A change made here is lost on the next sync.
 
-- Source commit: `67a37ed5db5ce6f592956c4b4de437a15b897524`
-- Source commit date: 2026-12-17T16:56:48-05:00
-- Synced on: 2026-12-17T21:56:49.727Z
+- Source commit: `6a18a541aea404b871446b304a255228a3bf45e8`
+- Source commit date: 2026-12-17T17:19:44-05:00
+- Synced on: 2026-12-17T22:19:44.896Z
 
 Files copied:
 

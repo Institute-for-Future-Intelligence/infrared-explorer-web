@@ -382,6 +382,7 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
         at={menuAt}
         view={size}
         frame={frame}
+        buffer={buffer}
         thermalData={thermalData}
         currFrameIndex={currFrameIndex}
         selection={selectedCount > 1 ? { count: selectedCount, onDelete: deleteFrameSelection } : null}

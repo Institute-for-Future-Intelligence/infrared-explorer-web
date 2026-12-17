@@ -9,7 +9,8 @@
 //
 //   ● S3 · Area sensor       the title: its color, its label, what it is — not a row to press
 //   ─────────────────
-//   Type ▸  Reading ▸        (1) what it reads
+//   Type ▸  Reading ▸        (1) what it reads (Type: typeItem below, the same list on either side of
+//                                a thermometer ↔ sensor turn)
 //   Measuring Area ▸ …       (2) its shape: an outline, rings, a point more or less
 //   Arrows ▸                 (3) how it is drawn
 //   Rename   Settings        (4) the instrument itself
@@ -23,7 +24,9 @@ import { Modal, Radio } from 'antd';
 import { SlidersHorizontal } from 'lucide-react';
 import { MENU_ICONS, MENU_ICON_SIZE } from '../../../components/menuIcons';
 import RenameInput from '../../../components/renameInput';
+import { INSTRUMENT_SPECS, InstrumentKind } from '../../../measure/core/instruments';
 import { Instrument, instrumentNoun, renameInstrument } from './instruments';
+import { instrumentTypes } from './instrumentType';
 import './instruments.css';
 
 export type MenuItem = NonNullable<MenuProps['items']>[number];
@@ -219,4 +222,42 @@ export const radioSubmenu = <T extends string | number>(spec: {
       },
     ],
   };
+};
+
+// What a type reads, by symbol, as its row in the Type submenu says it; the same symbol twice (an area as
+// a share and as cm²) once.
+const symbolsOf = (kind: InstrumentKind) =>
+  [...new Set(INSTRUMENT_SPECS[kind].channels.map((c) => c.label))].join(' · ');
+
+/**
+ * "Type": the kinds this instrument can be turned into where it stands (instrumentType.ts), itself
+ * ticked, each with the symbols of what it reads. Null for an instrument that is only what it is.
+ * `noClock`: the picture is a photo, or a set of them — a kind whose first reading needs a recording
+ * says so. `onPick` does the turning (and, where the instrument moves to another store, closes the menu:
+ * it was the old one's).
+ */
+export const typeItem = (
+  instrument: Instrument,
+  noClock: boolean,
+  onPick: (kind: InstrumentKind) => void,
+): MenuItem | null => {
+  const kinds = instrumentTypes(instrument);
+  if (kinds.length < 2) return null;
+  return radioSubmenu<InstrumentKind>({
+    key: 'type',
+    label: 'Type',
+    icon: MENU_ICONS.sensorType,
+    value: instrument.kind,
+    options: kinds.map((kind) => {
+      const spec = INSTRUMENT_SPECS[kind];
+      return {
+        value: kind,
+        label: spec.typeName,
+        note: symbolsOf(kind),
+        title:
+          noClock && spec.channels[0]?.time ? `${spec.name}: ${spec.channels[0].label} needs a recording` : spec.what,
+      };
+    }),
+    onPick,
+  });
 };

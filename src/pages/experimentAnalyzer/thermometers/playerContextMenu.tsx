@@ -8,6 +8,7 @@ import { arcSubmenuItems, flowArrowsItem, flowOutlineItem, measuringAreaSubmenuI
 import { MENU_ICONS } from '../../../components/menuIcons';
 import { LINE_NOUN, arcOf, flowOf, isRuler, lineKind, pathOf } from '../../../utils/lineProfile';
 import { PATH_MAX_POINTS } from '../../../measure/core/probeShapes';
+import type { InstrumentKind } from '../../../measure/core/instruments';
 import { framePointAt } from '../../../measure/framePointer';
 import { setArcRings, setFlowOption } from '../profileLine/addShapedLine';
 import { instrumentOf } from '../instruments/instruments';
@@ -18,6 +19,7 @@ import {
   instrumentTitle,
   renameItem,
   selectionMenuItems,
+  typeItem,
 } from '../instruments/instrumentMenu';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
@@ -211,6 +213,11 @@ interface MenuArgs {
   onAdd: () => void;
   onAddAnnotation: () => void;
   onPickMeasuringArea: (type: MeasuringAreaType) => void;
+  // A thermometer's Type: turn it into a sensor that reads the same place (instruments/instrumentType.ts).
+  // The thermometer is then gone, and the player closes this menu. Absent → not offered.
+  onPickThermometerType?: (kind: InstrumentKind) => void;
+  // The picture has no clock (a photo, a set of them): a type that needs a recording says so.
+  noClock?: boolean;
   onDeleteAllAnnotations: () => void;
   // The Clear submenu's "Clear all": every thermometer, line and annotation on the frame, asking once.
   // Absent → not offered.
@@ -259,6 +266,8 @@ export const buildPlayerContextMenu = ({
   onAdd,
   onAddAnnotation,
   onPickMeasuringArea,
+  onPickThermometerType,
+  noClock,
   onDeleteAllAnnotations,
   onDeleteEverything,
   hiddenOnFrame,
@@ -297,6 +306,8 @@ export const buildPlayerContextMenu = ({
   if (selectedThermometer && thermometer) {
     return instrumentMenuItems({
       title: instrumentTitle(thermometer),
+      // What it reads of its place: a rate sensor (at a point) or a region's sensor (over an area) instead.
+      read: [onPickThermometerType && typeItem(thermometer, !!noClock, onPickThermometerType)],
       shape: [measuringAreaSubmenuItem(selectedThermometer, onPickMeasuringArea)],
       // An empty name clears it: back to a T-number (renameThermometer). The chart label follows.
       own: [renameItem(expId, thermometer)],

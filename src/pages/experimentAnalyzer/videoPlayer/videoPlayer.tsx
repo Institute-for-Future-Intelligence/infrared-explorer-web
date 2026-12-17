@@ -38,6 +38,9 @@ import DiffView from '../diffView/diffView';
 import Spotmeter from '../spotmeter/spotmeter';
 import ProfileLineOverlay from '../profileLine/profileLine';
 import SensorLayer from '../sensors/sensorLayer';
+import { instrumentOf } from '../instruments/instruments';
+import { pickType } from '../instruments/instrumentType';
+import type { InstrumentKind } from '../../../measure/core/instruments';
 import { addRulerPoint, addShapedLine, deleteRulerPoint } from '../profileLine/addShapedLine';
 import ThermalSurface3D, { SURFACE3D_INLINE_SELECTOR } from '../surface3d/thermalSurface3D';
 import { useSurface3DState } from '../surface3d/useSurface3DState';
@@ -303,6 +306,14 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
     updateThermoemterByPosition(tId, x, y);
   };
 
+  // The thermometer's Type: turned into a sensor that reads the same place, it is a thermometer no longer
+  // and this menu, which was its own, goes with it.
+  const onPickThermometerType = (kind: InstrumentKind) => {
+    const instrument = menuTarget && instrumentOf(experiment.id, 'thermometers', menuTarget.id);
+    if (!instrument) return;
+    if (pickType(experiment.id, instrument, kind, thermalData?.[currFrameIndex])) setMenuOpen(false);
+  };
+
   // Menu "Add …": drop at the recorded right-click position (falling back to the centre).
   const onAddThermometerFromMenu = () => {
     const p =
@@ -368,6 +379,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
     onAdd: onAddThermometerFromMenu,
     onAddAnnotation: onAddAnnotationFromMenu,
     onPickMeasuringArea,
+    onPickThermometerType,
     onDeleteAllAnnotations,
     hiddenOnFrame,
     onDeleteEverything: () =>

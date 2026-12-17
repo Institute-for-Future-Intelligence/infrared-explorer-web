@@ -11,18 +11,14 @@ import {
   SENSOR_SPECS,
   SensorChannel,
   SensorFrame,
-  SensorKind,
   VirtualSensor,
   addSensorProbe,
-  asSensorType,
   formatSensorValue,
   primaryChannel,
   probeLetter,
   removeSensorProbe,
   sensorChannels,
   sensorProbes,
-  sensorTypeName,
-  sensorTypesOf,
   shapeSensorProbe,
   shapeSensorRing,
   withPrimary,
@@ -37,7 +33,9 @@ import {
   renameItem,
   selectionMenuItems,
   settingsItem,
+  typeItem as typeMenuItem,
 } from '../instruments/instrumentMenu';
+import { pickType } from '../instruments/instrumentType';
 import { calibrationOf, isFahrenheit, liveReading, waitsFor } from './sensorReadings';
 import { addLengthScale, hasSettings, updateSensor, useSensorUi, useSensors } from './sensorStore';
 
@@ -57,6 +55,8 @@ interface Props {
   /** The frame on screen: a sensor turned into one that counts past a temperature starts from it, and
    *  the Reading submenu says what each reading is on it. */
   frame?: SensorFrame | null;
+  /** That frame as the player holds it: a thermometer the sensor is turned into reads its value from it. */
+  buffer?: ArrayBufferLike | null;
   /** The sampled frames and where the frame on screen is among them: what a reading over time is read
    *  from (absent on a set of photos, which has no clock). */
   thermalData?: LineplotData | null;
@@ -67,20 +67,29 @@ interface Props {
   onClose: () => void;
 }
 
-// What a type reads, by symbol, as its row in the Type submenu says it; the same symbol twice (an area as
-// a share and as cm²) once.
-const symbolsOf = (kind: SensorKind) => [...new Set(SENSOR_SPECS[kind].channels.map((c) => c.label))].join(' · ');
-
 /**
  * A sensor's right-click menu — everything that is done to a sensor is here (user, 2026-12-15: no keys
  * beside its label), laid out as every instrument's menu is (instruments/instrumentMenu.tsx): whose it is;
- * its type — what it reads of its place — and the reading its label shows; its shape (a region's or a
+ * its type — what it reads of its place: another sensor of its group, or (a rate sensor, a region's) a
+ * thermometer, which is kept elsewhere, so the sensor is then gone and this menu with it — and the reading
+ * its label shows; its shape (a region's or a
  * ring's outline, a probe's measuring area, a point more or less: the place of the right-click says which
  * probe); which of a heat flux sensor's arrows are drawn (here only, not in its settings: user,
  * 2026-12-16); its name and its settings; and deleting it. It opens where the pointer was, in place of
  * the player's own menu.
  */
-const SensorMenu = ({ expId, at, view, frame, thermalData, currFrameIndex, selection, onDelete, onClose }: Props) => {
+const SensorMenu = ({
+  expId,
+  at,
+  view,
+  frame,
+  buffer,
+  thermalData,
+  currFrameIndex,
+  selection,
+  onDelete,
+  onClose,
+}: Props) => {
   const sensors = useSensors(expId);
   const unit = useCommonStore((s) => s.temperatureUnit);
   const place = at ? sensors.findIndex((s) => s.id === at.id) : -1;
@@ -110,27 +119,10 @@ const SensorMenu = ({ expId, at, view, frame, thermalData, currFrameIndex, selec
   const h = view.h || 400;
 
   // (1) What it reads.
-  const types = sensorTypesOf(sensor);
   const noClock = !thermalData || thermalData.arrayBuffer.length < 3;
-  const typeItem: MenuItem | null =
-    types.length > 1
-      ? radioSubmenu<SensorKind>({
-          key: 'type',
-          label: 'Type',
-          icon: MENU_ICONS.sensorType,
-          value: sensor.kind,
-          options: types.map((kind) => ({
-            value: kind,
-            label: sensorTypeName(kind),
-            note: symbolsOf(kind),
-            title:
-              noClock && SENSOR_SPECS[kind].channels[0]?.time
-                ? `${SENSOR_SPECS[kind].name}: ${SENSOR_SPECS[kind].channels[0].label} needs a recording`
-                : SENSOR_SPECS[kind].what,
-          })),
-          onPick: (kind) => updateSensor(expId, asSensorType(sensor, kind, frame)),
-        })
-      : null;
+  const typeItem = typeMenuItem(instrument, noClock, (kind) => {
+    if (pickType(expId, instrument, kind, buffer)) onClose();
+  });
   // The reading its label shows: one of all it takes, each with what it is on the frame on screen — so
   // this is also where every reading of a sensor is seen at once. A sensor of probes has none to pick:
   // each of its probes writes its own. Nor has a sensor of one reading.

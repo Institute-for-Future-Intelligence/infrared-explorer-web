@@ -21,10 +21,15 @@
 
 import {
   MAX_PROBES,
+  REGION_KINDS,
   SENSOR_KINDS,
   SENSOR_SPECS,
   SensorChannel,
+  SensorFrame,
   SensorKind,
+  VirtualSensor,
+  defaultThreshold,
+  isRegionKind,
 } from './virtualSensors';
 
 /** The four instruments that are not virtual sensors, by the names the code has for them. */
@@ -373,3 +378,107 @@ export const firstReadingNeedsClock = (kind: InstrumentKind) =>
 /** Whether any of a kind's readings waits for the picture's length scale. */
 export const usesLengthScale = (kind: InstrumentKind) =>
   INSTRUMENT_SPECS[kind].channels.some(c => c.scale);
+
+// ---- From one store to another ------------------------------------------------------------------------
+// A thermometer and some of the sensors are one instrument read in different ways, as the kinds of one
+// type group are (virtualSensors.ts asSensorType): a thermometer at a point and a rate sensor read the
+// same point, a thermometer over an area and every sensor of a region the same rectangle or ellipse. But
+// they are kept in different places, so turning one into the other is taking it out of its store and
+// putting what it becomes into the other's — where it stood, with the outline it had, under a label of
+// the other's letter. Which may become which, and what the shape of the one is as the other, is said
+// here; the taking out and the putting in is whoever holds the stores. (A version that knows no sensors
+// does not show a thermometer that has become one.)
+
+/** A thermometer's place and measuring area, as every version keeps them: fractions of the frame. */
+export interface ThermometerSpot {
+  x: number;
+  y: number;
+  /** A point, or a rectangle or an ellipse `width` × `height` about it. */
+  area: 'point' | 'rect' | 'ellipse';
+  width: number;
+  height: number;
+}
+
+/** The sensors a thermometer with this measuring area can be turned into, in the library's order. */
+export const thermometerTypes = (area: ThermometerSpot['area']): SensorKind[] =>
+  area === 'point' ? ['rate'] : REGION_KINDS;
+
+/** Whether a sensor can be turned into a thermometer: a rate sensor (a point), or one that reads a region. */
+export const becomesThermometer = (kind: SensorKind): boolean =>
+  kind === 'rate' || isRegionKind(kind);
+
+/** What a thermometer brings to the sensor it becomes: its kind, its place and shape, and what it draws. */
+export type SensorOfThermometer = Pick<
+  VirtualSensor,
+  'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'ellipse' | 'log' | 'threshold'
+>;
+
+const inFrame = (v: number) => Math.min(1, Math.max(0, v));
+
+/**
+ * A thermometer as a sensor of `kind`: at its point, or over its rectangle or ellipse (what of it hangs
+ * off the picture cut away — a thermometer reads nothing there either). The temperature the thermometer
+ * read stays on the chart beside the new kind's own first reading, where the kind takes it: a rate
+ * sensor's T, a region's mean. A kind that counts past a temperature starts from the middle of what is
+ * under it in `frame`, as a new one does. Null where a thermometer of this measuring area is not turned
+ * into that kind.
+ */
+export function sensorOfThermometer(
+  spot: ThermometerSpot,
+  kind: SensorKind,
+  frame?: SensorFrame | null,
+): SensorOfThermometer | null {
+  if (!thermometerTypes(spot.area).includes(kind)) return null;
+  const out: SensorOfThermometer =
+    spot.area === 'point'
+      ? {
+          kind,
+          x1: inFrame(spot.x),
+          y1: inFrame(spot.y),
+          x2: inFrame(spot.x),
+          y2: inFrame(spot.y),
+        }
+      : {
+          kind,
+          x1: inFrame(spot.x - spot.width / 2),
+          y1: inFrame(spot.y - spot.height / 2),
+          x2: inFrame(spot.x + spot.width / 2),
+          y2: inFrame(spot.y + spot.height / 2),
+        };
+  if (spot.area === 'ellipse') out.ellipse = true;
+  const { channels, params } = SENSOR_SPECS[kind];
+  const same = channels.find(c =>
+    spot.area === 'point'
+      ? c.key === 'T' && c.quantity === 'temp'
+      : c.meaning === 'regionMean',
+  );
+  if (same && same !== channels[0])
+    out.log = channels
+      .filter(c => c === channels[0] || c === same)
+      .map(c => c.key);
+  if (frame && params.some(p => p.key === 'threshold')) {
+    const threshold = defaultThreshold({ id: '', ...out }, frame);
+    if (threshold != null) out.threshold = threshold;
+  }
+  return out;
+}
+
+/**
+ * A sensor as a thermometer: at a rate sensor's point, or with a region's rectangle or ellipse as its
+ * measuring area. What the sensor was set up with — a temperature to count past, a mass — is not a
+ * thermometer's to keep. Null for a sensor that is not turned into one.
+ */
+export function thermometerOfSensor(
+  sensor: Pick<VirtualSensor, 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'ellipse'>,
+): ThermometerSpot | null {
+  if (!becomesThermometer(sensor.kind)) return null;
+  if (!isRegionKind(sensor.kind))
+    return { x: sensor.x1, y: sensor.y1, area: 'point', width: 0, height: 0 };
+  return {
+    x: (sensor.x1 + sensor.x2) / 2,
+    y: (sensor.y1 + sensor.y2) / 2,
+    area: sensor.ellipse ? 'ellipse' : 'rect',
+    width: Math.abs(sensor.x2 - sensor.x1),
+    height: Math.abs(sensor.y2 - sensor.y1),
+  };
+}
