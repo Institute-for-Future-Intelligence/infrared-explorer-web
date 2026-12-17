@@ -34,6 +34,7 @@ import {
 } from '../utils/lineProfile';
 import { newThermometerIdentity, settleThermometers } from '../utils/sensorIdentity';
 import type { RulerGeometry } from '../measure/core/probeShapes';
+import type { VirtualSensor } from '../measure/core/virtualSensors';
 import { readViewerPref, writeViewerPref } from '../utils/viewerPrefs';
 import { TransportClock } from '../utils/frameTime';
 import type { FitChoice } from '../utils/curveFit';
@@ -227,7 +228,8 @@ function dropFromFrameSelection(state: CommonStoreState, kind: FrameItemKind, id
 
 // ---- Analyzer undo/redo (Ctrl+Z) ----
 // One immutable snapshot of the experiment's *spatial* analysis edits — the state that Ctrl+Z reverts:
-// thermometers (placement / measuring area / name), the T(r) profile lines, and the on-image annotations.
+// thermometers (placement / measuring area / name), the T(r) profile lines, the virtual sensors (where they
+// are, what they are and what they are set up with) and the on-image annotations.
 // Chart/graph/isotherm/key-moment/description edits are deliberately NOT undoable (they have their own UI
 // and text fields keep native undo). The selection rides along so undo restores the highlight, but it's
 // excluded from the change signature (selecting must never create a history entry).
@@ -235,6 +237,8 @@ export interface AnalysisEditSnapshot {
   thermometers: Thermometer[];
   thermometersId: string[];
   profileLines: ProfileLine[];
+  /** The experiment's `sensors` as the document has it: an entry of a kind this version does not know rides along. */
+  sensors: VirtualSensor[];
   annotations: Annotation[];
   selection: FrameSelection;
 }
@@ -270,6 +274,7 @@ export function buildAnalyzerSnapshot(state: CommonStoreState, expId: string): A
     thermometers,
     thermometersId: [...ids],
     profileLines: (exp?.profileLines ?? []).map((l) => ({ ...l })),
+    sensors: (exp?.sensors ?? []).map((s) => ({ ...s })),
     annotations: (state.analyzerAnnotations.get(expId) ?? []).map((a) => ({ ...a })),
     selection: {
       thermometers: [...state.frameSelection.thermometers],
@@ -281,7 +286,7 @@ export function buildAnalyzerSnapshot(state: CommonStoreState, expId: string): A
 }
 
 // Change signature for the recorder: thermometer geometry/existence/name (NOT the per-frame `value`),
-// profile-line endpoints/name, annotation anchor/offset/text/time/colour. Mirrors useAnalysisPersistence's
+// profile-line endpoints/name, a sensor whole (it carries no reading), annotation anchor/offset/text/time/colour. Mirrors useAnalysisPersistence's
 // `sigOf` "drop value" discipline. Excludes selection — a bare click must not push an undo entry.
 export function analyzerSnapshotSig(snap: AnalysisEditSnapshot): string {
   const t = snap.thermometers.map((x) => [
@@ -318,7 +323,8 @@ export function analyzerSnapshotSig(snap: AnalysisEditSnapshot): string {
     x.time?.end ?? null,
     x.color ?? null,
   ]);
-  return JSON.stringify({ t, p, a });
+  // (Left out while there are none, so a recording without sensors signs as it always did.)
+  return JSON.stringify(snap.sensors.length ? { t, p, a, s: snap.sensors } : { t, p, a });
 }
 
 // Write a snapshot back into the store (undo/redo). Runs inside an immer draft. Rebuilds this
@@ -334,6 +340,8 @@ function applyAnalyzerSnapshot(state: CommonStoreState, expId: string, snap: Ana
       ...exp,
       thermometersId: [...snap.thermometersId],
       profileLines: snap.profileLines.map((l) => ({ ...l })),
+      // (A recording that never had any keeps having no list: an empty one would be a change to save.)
+      ...(snap.sensors.length || exp.sensors ? { sensors: snap.sensors.map((s) => ({ ...s })) } : {}),
     });
   }
   state.analyzerAnnotations.set(
@@ -345,11 +353,11 @@ function applyAnalyzerSnapshot(state: CommonStoreState, expId: string, snap: Ana
   // Drop any selection/hover whose target the restore removed.
   const lineIds = new Set(snap.profileLines.map((l) => l.id));
   const annotationIds = new Set(snap.annotations.map((a) => a.id));
-  const sensorIds = new Set((state.experimentMap.get(expId)?.sensors ?? []).map((s) => s.id));
+  const sensorIds = new Set(snap.sensors.map((s) => s.id));
   state.frameSelection = {
     thermometers: snap.selection.thermometers.filter((id) => state.thermometerMap.has(id)),
     profileLines: snap.selection.profileLines.filter((id) => lineIds.has(id)),
-    sensors: (snap.selection.sensors ?? []).filter((id) => sensorIds.has(id)),
+    sensors: snap.selection.sensors.filter((id) => sensorIds.has(id)),
     annotations: snap.selection.annotations.filter((id) => annotationIds.has(id)),
   };
   if (state.hoveredThermometerId && !state.thermometerMap.has(state.hoveredThermometerId))
