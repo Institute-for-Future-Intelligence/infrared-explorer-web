@@ -85,8 +85,8 @@ interface Props {
 const HALO = 'rgba(0,0,0,0.55)';
 // The hottest point of a ring or of an area, and its coldest: the same two on every one, whatever its
 // series colour.
-const HOT_COLOR = '#ff4d4f';
-const COLD_COLOR = '#3b9eff';
+export const HOT_COLOR = '#ff4d4f';
+export const COLD_COLOR = '#3b9eff';
 const FONT_PX = 12;
 const NAME_FONT = `600 ${FONT_PX}px ${FONT_FAMILY}`;
 const TEXT_FONT = `${FONT_PX}px ${FONT_FAMILY}`;
@@ -428,18 +428,6 @@ function drawKind(
           <Letter at={add(b, ux, uy, 15)}>B</Letter>
         </>
       );
-    case 'rate': {
-      // A probe with a turning arrow about it: a reading over time.
-      const r = 12;
-      const arc = `M${f(a.x + r)} ${f(a.y)}A${r} ${r} 0 1 0 ${f(a.x)} ${f(a.y + r)}`;
-      return (
-        <>
-          <Ink d={arc} color={ink} width={1.5} />
-          <Ink d={arrowHead({ x: a.x + r, y: a.y }, 0, 1, 6)} color={ink} width={1.5} />
-          <Probe at={a} ink={ink} color={color} />
-        </>
-      );
-    }
     case 'gradient': {
       // A wedge along the line — the sign of a slope — and an arrow from A to B.
       const rise = Math.min(10, len * 0.25);
@@ -618,26 +606,6 @@ function drawKind(
             </>
           )}
           <Ink d={ringPath(a, 2.5)} color={ink} fill="#fff" fillOpacity={1} width={1} />
-        </>
-      );
-    }
-    case 'area': {
-      // A viewfinder: the corners drawn heavy. In it, a dot where it is hottest and one where it is coldest
-      // (Tmax and Tmin in its label are theirs) — smaller than a ring's, with the surface they are on all
-      // round them, and left out of a region too small to hold the two.
-      const cold = reading.marks.cold ? { x: reading.marks.cold.x * size.w, y: reading.marks.cold.y * size.h } : null;
-      const room = Math.min(bw, bh) >= 18;
-      const c = Math.min(10, bw / 3, bh / 3);
-      const corners = sensor.ellipse
-        ? ''
-        : `M${f(x)} ${f(y + c)}v${f(-c)}h${f(c)}M${f(x + bw - c)} ${f(y)}h${f(c)}v${f(c)}` +
-          `M${f(x + bw)} ${f(y + bh - c)}v${f(c)}h${f(-c)}M${f(x + c)} ${f(y + bh)}h${f(-c)}v${f(-c)}`;
-      return (
-        <>
-          <Ink d={outline} color={ink} width={1.25} />
-          {corners && <Ink d={corners} color={color} width={3} />}
-          {room && cold && <Ink d={ringPath(cold, 3.5)} color="#fff" fill={COLD_COLOR} fillOpacity={1} width={1.25} />}
-          {room && mark && <Ink d={ringPath(mark, 3.5)} color="#fff" fill={HOT_COLOR} fillOpacity={1} width={1.25} />}
         </>
       );
     }
@@ -1148,10 +1116,6 @@ export const SensorGlyph = ({ kind, color = '#ffb454' }: { kind: SensorKind; col
     sensor.y2 = (26 + 16) / GLYPH_H;
     marks.point = { x: (36 + 25 * Math.cos(0.9)) / GLYPH_W, y: (26 - 16 * Math.sin(0.9)) / GLYPH_H };
     marks.cold = { x: (36 - 25 * Math.cos(0.9)) / GLYPH_W, y: (26 + 16 * Math.sin(0.9)) / GLYPH_H };
-  }
-  if (kind === 'area') {
-    marks.point = { x: 44 / GLYPH_W, y: 21 / GLYPH_H };
-    marks.cold = { x: 20 / GLYPH_W, y: 38 / GLYPH_H };
   }
   if (kind === 'flux') marks.angle = 325;
   if (kind === 'hotSpot') marks.point = { x: 42 / GLYPH_W, y: 22 / GLYPH_H };

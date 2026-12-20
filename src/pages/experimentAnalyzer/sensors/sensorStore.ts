@@ -11,7 +11,9 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { message } from 'antd';
-import useCommonStore from '../../../stores/common';
+import useCommonStore, { withChartOpened } from '../../../stores/common';
+import { ExperimentGraphOption } from '../../../types';
+import { chartBroughtBy } from '../../../utils/chartsToDraw';
 import {
   SENSOR_SPECS,
   SensorFrame,
@@ -103,13 +105,15 @@ export const useEmphasizedSensors = (): ReadonlySet<string> | null => {
   );
 };
 
-const write = (expId: string, sensors: VirtualSensor[]) => {
+// `brought`: the chart a sensor just added brings with it, turned on in the same write (utils/chartsToDraw.ts).
+const write = (expId: string, sensors: VirtualSensor[], brought: ExperimentGraphOption | null = null) => {
   const state = useCommonStore.getState();
   const exp = state.experimentMap.get(expId);
   if (!exp) return;
   // What the list holds of kinds this version does not know (a later app's) stays in it, untouched and
   // unseen: this page neither draws nor reads those, and they are not its to drop.
-  state.setExperiment(expId, { ...exp, sensors: sensorsToKeep(sensors, exp.sensors) as VirtualSensor[] });
+  const next = { ...exp, sensors: sensorsToKeep(sensors, exp.sensors) as VirtualSensor[] };
+  state.setExperiment(expId, withChartOpened(next, brought));
 };
 
 const newId = () =>
@@ -174,7 +178,10 @@ export function addSensor(
     const threshold = defaultThreshold(sensor, frame);
     if (threshold != null) sensor.threshold = threshold;
   }
-  write(expId, [...list, sensor]);
+  // The first sensor of a line brings T(r) with it, the first ring T(θ): the chart that draws the
+  // temperature under it, which was not offered until there was something for it to draw.
+  const profileLines = useCommonStore.getState().experimentMap.get(expId)?.profileLines ?? [];
+  write(expId, [...list, sensor], chartBroughtBy({ sensor: kind }, { profileLines, sensors: list }));
   // (One added while the sensors are hidden shows them again, as with a thermometer or a line.)
   useCommonStore.getState().setHiddenOnFrame(expId, ['sensors'], false);
   selectSensor(sensor.id);

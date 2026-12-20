@@ -1,4 +1,4 @@
-// An instrument's own right-click menu: one skeleton for all twenty.
+// An instrument's own right-click menu: one skeleton for all eighteen.
 //
 // A thermometer's, a line's and a sensor's menus were written three ways, in two components. They are
 // still mounted where they were — the player's own menu (thermometers/playerContextMenu.tsx) and the
@@ -7,7 +7,7 @@
 // is said once, here. Five parts, always in this order, each left out where an instrument has nothing for
 // it (left out, not greyed out):
 //
-//   ● S3 · Area sensor       the title: its color, its label, what it is — not a row to press
+//   ● S3 · Heat loss sensor  the title: its color, its label, what it is — not a row to press
 //   ─────────────────
 //   Type ▸  Reading ▸        (1) what it reads (Type: typeItem below, the same list on either side of
 //                                a thermometer ↔ sensor turn)
@@ -63,7 +63,7 @@ const titleRow = (content: ReactNode): MenuItem => ({
   label: content,
 });
 
-/** "● S3 · Area sensor": whose menu this is. */
+/** "● S3 · Heat loss sensor": whose menu this is. */
 export const instrumentTitle = (instrument: Pick<Instrument, 'label' | 'color' | 'spec'>): MenuItem =>
   titleRow(
     <span className="instrument-menu-title-row">

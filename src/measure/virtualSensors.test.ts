@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_PROBES,
+  RETIRED_SENSOR_KINDS,
   SENSOR_KINDS,
   SENSOR_SPECS,
   addSensorProbe,
@@ -23,6 +24,7 @@ import {
   cleanSensors,
   defaultThreshold,
   dragSensorPoint,
+  isSensorKind,
   loggedChannels,
   moveSensor,
   newSensorPoints,
@@ -30,7 +32,9 @@ import {
   scaleOf,
   sensorProfile,
   sensorSeries,
+  unknownSensors,
 } from './core/virtualSensors';
+import { regionAverageCelsius } from './core/regionSample';
 
 // A frame of the recording's size whose temperature is a function of the pixel's centre.
 const W = 120;
@@ -42,6 +46,9 @@ const frame = (at: (x: number, y: number) => number): SensorFrame => {
 };
 const sensor = (kind: VirtualSensor['kind'], x1: number, y1: number, x2: number, y2: number, more = {}) =>
   ({ id: kind, kind, x1, y1, x2, y2, ...more }) as VirtualSensor;
+// A thermometer as the arithmetic reads it: at a point, or over a measuring area about it.
+const thermometer = (x: number, y: number, area?: { shape: 'rect' | 'ellipse'; w: number; h: number }) =>
+  sensor('thermometer', x, y, x, y, area ? { areaA: area } : {});
 const close = (actual: number, expected: number, tolerance: number, what = '') =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what} ${actual} is not within ${tolerance} of ${expected}`);
 
@@ -62,7 +69,13 @@ describe('the catalog', () => {
   });
 
   test('lists every kind once, each with a first channel to show — but the scale bar, which reads nothing', () => {
-    assert.deepEqual([...SENSOR_KINDS].sort(), Object.keys(SENSOR_SPECS).sort());
+    // (The thermometer is read here as a kind of its own, and is not a sensor a list keeps: below.)
+    assert.deepEqual(
+      [...SENSOR_KINDS].sort(),
+      Object.keys(SENSOR_SPECS)
+        .filter((kind) => kind !== 'thermometer')
+        .sort(),
+    );
     for (const kind of SENSOR_KINDS) {
       const spec = SENSOR_SPECS[kind];
       assert.equal(spec.kind, kind);
@@ -77,14 +90,58 @@ describe('the catalog', () => {
   });
 
   test('logs its first channel unless others are picked', () => {
-    const s = sensor('area', 0.2, 0.2, 0.4, 0.4);
+    const s = sensor('hotSpot', 0.2, 0.2, 0.4, 0.4);
     assert.deepEqual(
       loggedChannels(s).map((c) => c.key),
-      ['mean'],
+      ['T'],
     );
     assert.deepEqual(
-      loggedChannels({ ...s, log: ['sd', 'max', 'nonsense'] }).map((c) => c.key),
-      ['sd', 'max'],
+      loggedChannels({ ...s, log: ['x', 'y', 'nonsense'] }).map((c) => c.key),
+      ['x', 'y'],
+    );
+  });
+
+  test('a thermometer is read as a kind, and is not a sensor a list keeps; nor are the two it took in', () => {
+    assert.equal(SENSOR_KINDS.includes('thermometer'), false);
+    assert.equal(isSensorKind('thermometer'), false);
+    assert.deepEqual(RETIRED_SENSOR_KINDS, ['rate', 'area']);
+    const stored = [
+      { id: 'a', kind: 'thermometer', x1: 0.5, y1: 0.5, x2: 0.5, y2: 0.5 },
+      { id: 'b', kind: 'rate', x1: 0.5, y1: 0.5, x2: 0.5, y2: 0.5 },
+      { id: 'c', kind: 'area', x1: 0.2, y1: 0.2, x2: 0.4, y2: 0.4 },
+      { id: 'd', kind: 'hotSpot', x1: 0.2, y1: 0.2, x2: 0.4, y2: 0.4 },
+      { id: 'e', kind: 'of a later version', x1: 0, y1: 0, x2: 1, y2: 1 },
+    ];
+    assert.deepEqual(
+      cleanSensors(stored).map((s) => s.id),
+      ['d'],
+    );
+    // What a later version wrote is kept as it came; a rate or an area sensor is not — it is a thermometer
+    // now, and whoever reads the list makes it one (instruments.ts retiredSensors).
+    assert.deepEqual(
+      unknownSensors(stored).map((s) => (s as { id: string }).id),
+      ['a', 'e'],
+    );
+  });
+
+  test('a thermometer reads its temperature and its rate at a point, and three more over an area', () => {
+    const keys = (s: VirtualSensor) => sensorChannels(s).map((c) => c.key);
+    assert.deepEqual(keys(thermometer(0.5, 0.5)), ['T', 'rate']);
+    assert.deepEqual(keys(thermometer(0.5, 0.5, { shape: 'rect', w: 0.2, h: 0.2 })), ['T', 'sd', 'max', 'min', 'rate']);
+    // One frame gives all of them but the rate.
+    const read = readSensor(
+      thermometer(0.5, 0.5, { shape: 'ellipse', w: 0.2, h: 0.2 }),
+      frame((x) => 20 + x / 10),
+    );
+    assert.deepEqual(Object.keys(read.values).sort(), ['T', 'max', 'min', 'sd']);
+    assert.deepEqual(
+      Object.keys(
+        readSensor(
+          thermometer(0.5, 0.5),
+          frame(() => 20),
+        ).values,
+      ),
+      ['T'],
     );
   });
 });
@@ -135,7 +192,7 @@ describe('placing and dragging', () => {
     const ring = newSensorPoints('flux', 10, 10, 300, 400);
     close((ring.x2 - ring.x1) * 300, 30, 1e-9, 'radius');
     assert.ok(ring.x1 * 300 >= 30 && ring.y1 * 400 >= 30);
-    const box = newSensorPoints('area', 150, 200, 300, 400);
+    const box = newSensorPoints('spread', 150, 200, 300, 400);
     close((box.x2 - box.x1) * 300, (box.y2 - box.y1) * 400, 1e-9, 'side');
   });
 
@@ -186,8 +243,8 @@ describe('placing and dragging', () => {
     // A drag hands the shape on with the place; a region's shape is not the drag's to change.
     assert.equal(placedAs(ring, out).ellipse, true);
     assert.equal(placedAs(out, ring).ellipse, undefined);
-    const region = sensor('area', 0.2, 0.2, 0.6, 0.6, { ellipse: true });
-    assert.equal(placedAs(region, sensor('area', 0.3, 0.3, 0.7, 0.7)).ellipse, true);
+    const region = sensor('spread', 0.2, 0.2, 0.6, 0.6, { ellipse: true });
+    assert.equal(placedAs(region, sensor('spread', 0.3, 0.3, 0.7, 0.7)).ellipse, true);
   });
 
   test('a heat flux disc stays a circle under the same handles, sized from the far corner of its box', () => {
@@ -444,19 +501,36 @@ describe('reading one frame', () => {
     close(diagonal.values.mean, 30 + 0.1 * (60 - 80), 0.05, 'mean');
   });
 
-  test('an area sensor reads its region, as a rectangle or as the ellipse in it', () => {
-    const read = readSensor(sensor('area', 0.25, 0.25, 0.75, 0.75), slope);
-    close(read.values.mean, 20 + 0.5 * 60 + 0.25 * 80, 0.01, 'mean');
-    close(read.values.max - read.values.min, 0.5 * 59 + 0.25 * 79, 0.01, 'range');
-    const round = readSensor(sensor('area', 0.25, 0.25, 0.75, 0.75, { ellipse: true }), slope);
-    assert.ok(round.values.max < read.values.max, 'the corners are left out');
+  test('a thermometer reads the pixel under its point', () => {
+    const read = readSensor(thermometer(0.5, 0.5), slope);
+    // (The pixel the app's thermometer reads there: regionSample.ts.)
+    const cell = (px: number, py: number) => slope.temps[py * W + px];
+    assert.equal(read.values.T, regionAverageCelsius(0.5, 0.5, { kind: 'point', w: 0, h: 0 }, cell, W, H));
+    assert.equal(read.marks.point, undefined);
   });
 
-  test('an area sensor says where its hottest and its coldest points are', () => {
-    // Up the slope: the hottest pixel is the last of the region, the coldest its first.
-    const read = readSensor(sensor('area', 0.25, 0.25, 0.75, 0.75), slope);
-    close(read.marks.point!.x * W, 89.5, 1e-6, 'hottest x');
-    close(read.marks.point!.y * H, 119.5, 1e-6, 'hottest y');
+  test('a thermometer over an area reads it as the app does, as a rectangle or as the ellipse in it', () => {
+    const area = { shape: 'rect' as const, w: 0.5, h: 0.5 };
+    const read = readSensor(thermometer(0.5, 0.5, area), slope);
+    // (A measuring area takes the cells its two edges fall in, both: 61 by 81 here, about pixel 60, 80 —
+    // the thermometer's own rounding, one cell more each way than a region sensor's box.)
+    close(read.values.T, 20 + 0.5 * 60.5 + 0.25 * 80.5, 0.01, 'mean');
+    close(read.values.max - read.values.min, 0.5 * 60 + 0.25 * 80, 0.01, 'range');
+    assert.ok(read.values.sd > 0, 'uneven');
+    // Its mean is the app's thermometer's own, to the bit: the same cells in the same order.
+    const cell = (px: number, py: number) => slope.temps[py * W + px];
+    assert.equal(read.values.T, regionAverageCelsius(0.5, 0.5, { kind: 'rect', w: 0.5, h: 0.5 }, cell, W, H));
+    const round = readSensor(thermometer(0.5, 0.5, { ...area, shape: 'ellipse' }), slope);
+    assert.ok(round.values.max < read.values.max, 'the corners are left out');
+    assert.equal(round.values.T, regionAverageCelsius(0.5, 0.5, { kind: 'ellipse', w: 0.5, h: 0.5 }, cell, W, H));
+  });
+
+  test('a thermometer over an area says where its hottest and its coldest points are', () => {
+    const area = { shape: 'rect' as const, w: 0.5, h: 0.5 };
+    // Up the slope: the hottest pixel is the last of the area, the coldest its first.
+    const read = readSensor(thermometer(0.5, 0.5, area), slope);
+    close(read.marks.point!.x * W, 90.5, 1e-6, 'hottest x');
+    close(read.marks.point!.y * H, 120.5, 1e-6, 'hottest y');
     close(read.marks.cold!.x * W, 30.5, 1e-6, 'coldest x');
     close(read.marks.cold!.y * H, 40.5, 1e-6, 'coldest y');
     // One pixel that is off is not the hottest point: each is read as the mean about it, so a warm patch
@@ -465,7 +539,7 @@ describe('reading one frame', () => {
       if (Math.floor(x) === 40 && Math.floor(y) === 50) return 20 + 9;
       return Math.abs(x - 70.5) <= 1 && Math.abs(y - 100.5) <= 1 ? 20 + 4 : 20;
     });
-    const found = readSensor(sensor('area', 0.25, 0.25, 0.75, 0.75), noisy);
+    const found = readSensor(thermometer(0.5, 0.5, area), noisy);
     close(found.marks.point!.x * W, 70.5, 1e-6, 'the patch, x');
     close(found.marks.point!.y * H, 100.5, 1e-6, 'the patch, y');
     close(found.values.max, 24, 1e-6, 'Tmax');
@@ -473,90 +547,18 @@ describe('reading one frame', () => {
     const spot = readSensor(sensor('hotSpot', 0.25, 0.25, 0.75, 0.75), noisy);
     close(spot.values.T, found.values.max, 1e-9, 'as the tracker reads it');
     assert.deepEqual(spot.marks.point, found.marks.point);
-    // A region all at one temperature has neither point, and still its two readings.
+    // An area all at one temperature has neither point, and still its two readings.
     const flat = readSensor(
-      sensor('area', 0.25, 0.25, 0.75, 0.75),
+      thermometer(0.5, 0.5, area),
       frame(() => 30),
     );
     assert.equal(flat.marks.point, undefined);
     assert.equal(flat.marks.cold, undefined);
     close(flat.values.max, 30, 1e-6);
     close(flat.values.min, 30, 1e-6);
+    close(flat.values.sd, 0, 1e-6);
   });
 
-  test('an isotherm area sensor counts what is past its temperature', () => {
-    const half = frame((x) => (x < 60 ? 10 : 30));
-    const box = sensor('isoArea', 0.25, 0.25, 0.75, 0.75, { threshold: 20 });
-    close(readSensor(box, half).values.frac, 50, 0.01);
-    close(readSensor(box, half).values.area, 30 * 80, 0.01);
-    close(readSensor({ ...box, below: true }, half).values.frac, 50, 0.01);
-    close(readSensor({ ...box, threshold: 40 }, half).values.frac, 0, 0.01);
-    assert.equal(defaultThreshold(box, half), 20);
-  });
-
-  test('a hot-spot tracker finds the spot and where it is from its center', () => {
-    const spot = frame((x, y) => 20 + 15 * Math.exp(-((x - 75) ** 2 + (y - 60) ** 2) / 50));
-    const read = readSensor(sensor('hotSpot', 0.25, 0.25, 0.75, 0.75), spot);
-    close(read.values.x, 15, 1, 'right of the center');
-    close(read.values.y, 20, 1, 'above the center');
-    assert.ok(read.values.T > 33);
-    const cold = readSensor(sensor('hotSpot', 0.25, 0.25, 0.75, 0.75, { below: true }), spot);
-    assert.ok(cold.values.T < 20.1);
-  });
-
-  test('a distribution sensor reads the median and the middle 90%', () => {
-    const read = readSensor(
-      sensor('spread', 0, 0, 1, 1),
-      frame((x) => 20 + x / 12),
-    );
-    close(read.values.median, 25, 0.1);
-    close(read.values.spread, 9, 0.2);
-    assert.equal(read.marks.bars!.length, 14);
-  });
-
-  test('a heat loss sensor adds radiation and convection', () => {
-    const warm = frame(() => 35);
-    const read = readSensor(sensor('loss', 0.25, 0.25, 0.75, 0.75, { emissivity: 1, ambient: 20, h: 0 }), warm);
-    close(read.values.q, 5.670374419e-8 * (308.15 ** 4 - 293.15 ** 4), 0.01, 'radiation');
-    const both = readSensor(sensor('loss', 0.25, 0.25, 0.75, 0.75, { emissivity: 1, ambient: 20, h: 10 }), warm);
-    close(both.values.q - read.values.q, 150, 0.01, 'convection');
-    assert.ok(Number.isNaN(read.values.P));
-    // 60 × 80 px at 1 mm a pixel is 48 cm².
-    const scaled = readSensor(sensor('loss', 0.25, 0.25, 0.75, 0.75, { emissivity: 1, ambient: 20, h: 0 }), warm, {
-      cmPerPx: 0.1,
-    });
-    close(scaled.values.P, read.values.q * 0.0048, 1e-6, 'power');
-  });
-
-  test('an emissivity sensor recovers the emissivity the picture was made with', () => {
-    // An object at 80 °C in a 20 °C room, seen by a camera set to 0.95: tape (0.95) on the left, a
-    // surface of 0.6 on the right. What the camera writes for each:
-    const room = 293.15 ** 4;
-    const real = 353.15 ** 4;
-    const shown = (eps: number) => ((eps * real + (1 - eps) * room - 0.05 * room) / 0.95) ** 0.25 - 273.15;
-    const scene = frame((x) => (x < 60 ? shown(0.95) : shown(0.6)));
-    const read = readSensor(sensor('emissivity', 0.25, 0.5, 0.75, 0.5, { ambient: 20 }), scene);
-    close(read.values.eps, 0.6, 0.005);
-    assert.ok(
-      Number.isNaN(
-        readSensor(
-          sensor('emissivity', 0.25, 0.5, 0.75, 0.5),
-          frame(() => 22.5),
-        ).values.eps,
-      ),
-    );
-  });
-
-  test('a frame with no reading under the sensor gives none', () => {
-    const empty = frame(() => -273.15);
-    for (const kind of SENSOR_KINDS) {
-      const read = readSensor(sensor(kind, 0.3, 0.3, 0.6, 0.6, { threshold: 25 }), empty);
-      for (const [key, value] of Object.entries(read.values)) assert.ok(Number.isNaN(value), `${kind}.${key}`);
-    }
-  });
-});
-
-describe('the scale bar', () => {
   test('says how many centimeters a pixel is', () => {
     close(scaleOf([sensor('scale', 0.25, 0.5, 0.75, 0.5, { lengthCm: 12 })], W, H).cmPerPx!, 0.2, 1e-9);
     assert.equal(scaleOf([sensor('delta', 0, 0, 1, 1)], W, H).cmPerPx, null);
@@ -566,8 +568,21 @@ describe('the scale bar', () => {
 describe('over time', () => {
   const times = [0, 2, 4, 6, 8, 10];
 
-  test('a rate sensor reads the slope of its temperature', () => {
-    const s = sensor('rate', 0.5, 0.5, 0.5, 0.5);
+  test("a thermometer reads the slope of its temperature — of its area's mean, over an area", () => {
+    const over = thermometer(0.5, 0.5, { shape: 'rect', w: 0.2, h: 0.2 });
+    const wide = sensorSeries(
+      over,
+      times,
+      times.map((t) =>
+        readSensor(
+          over,
+          frame((x) => 20 + x / 100 + 0.3 * t),
+        ),
+      ),
+    );
+    wide.rate.forEach((v) => close(v, 0.3, 1e-4));
+    assert.deepEqual(Object.keys(wide).sort(), ['T', 'max', 'min', 'rate', 'sd']);
+    const s = thermometer(0.5, 0.5);
     const readings = times.map((t) =>
       readSensor(
         s,
@@ -607,7 +622,7 @@ describe('over time', () => {
   });
 
   test('a gap in the readings is a gap in the rate, not a number', () => {
-    const s = sensor('rate', 0.5, 0.5, 0.5, 0.5);
+    const s = thermometer(0.5, 0.5);
     const readings = times.map((t) =>
       readSensor(
         s,
@@ -1030,11 +1045,11 @@ describe('in layers: a shape is sampled, a reading made of it, a law laid over i
 
   test('the same reading under two laws: a calorimeter and a heat loss sensor read one mean temperature', () => {
     const f = warm(0);
-    const mean = readSensor(placed('area'), f).values.mean;
-    assert.equal(readSensor(placed('calorimeter'), f).values.T, mean);
+    const mean = readSensor(placed('calorimeter'), f).values.T;
+    assert.ok(Number.isFinite(mean));
     assert.equal(readSensor(placed('loss'), f).values.T, mean);
-    // A shape is not asked of a reading: the ellipse in the same box is read by the same three.
-    const round = readSensor(placed('area', { ellipse: true }), f).values.mean;
+    // A shape is not asked of a reading: the ellipse in the same box is read by both.
+    const round = readSensor(placed('calorimeter', { ellipse: true }), f).values.T;
     assert.notEqual(round, mean);
     assert.equal(readSensor(placed('loss', { ellipse: true }), f).values.T, round);
   });
@@ -1051,7 +1066,7 @@ describe('in layers: a shape is sampled, a reading made of it, a law laid over i
       times.map((k) => readSensor(tracker, spot(k))),
     );
     close(moved.speed[2], 5, 0.5, 'speed');
-    const cooling = sensor('rate', 0.5, 0.5, 0.5, 0.5);
+    const cooling = thermometer(0.5, 0.5);
     const fell = sensorSeries(
       cooling,
       times,

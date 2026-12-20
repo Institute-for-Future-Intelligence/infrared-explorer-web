@@ -35,6 +35,7 @@ import {
 import { newThermometerIdentity, settleThermometers } from '../utils/sensorIdentity';
 import type { RulerGeometry } from '../measure/core/probeShapes';
 import type { VirtualSensor } from '../measure/core/virtualSensors';
+import { chartBroughtBy } from '../utils/chartsToDraw';
 import { readViewerPref, writeViewerPref } from '../utils/viewerPrefs';
 import { TransportClock } from '../utils/frameTime';
 import type { FitChoice } from '../utils/curveFit';
@@ -131,6 +132,7 @@ export const scaleBarShown = (graphsOptions?: ExperimentGraphOption[]) =>
   !graphsOptions?.includes(ExperimentGraphOption.scaleBarOff);
 export const CHART_GRAPH_OPTIONS: ExperimentGraphOption[] = [
   ExperimentGraphOption.time,
+  ExperimentGraphOption.rate,
   ExperimentGraphOption.spaceX,
   ExperimentGraphOption.spaceY,
   ExperimentGraphOption.lineProfile,
@@ -159,6 +161,21 @@ export const chartsOnPlayer = (graphsOptions?: ExperimentGraphOption[], onPlayer
 export const visibleChartCount = (opts?: ExperimentGraphOption[], onPlayer?: ExperimentGraphOption[]) =>
   (opts ?? []).reduce((n, o) => (CHART_GRAPH_OPTIONS.includes(o) ? n + 1 : n), 0) -
   chartsOnPlayer(opts, onPlayer).length;
+
+/**
+ * The experiment with a chart turned on because the first instrument it draws was just put on the frame
+ * (utils/chartsToDraw.ts chartBroughtBy; `option` null = the instrument brings none). The chart was not
+ * offered until now, so it opens with what it was missing. Left as it is where the chart is already on, or
+ * the grid is full — its chip is there to turn it on once there is room. The workspace tab is not changed,
+ * nor a maximized chart put back in the grid: the new instrument on the frame is what the add shows.
+ */
+export const withChartOpened = (exp: Experiment, option: ExperimentGraphOption | null): Experiment => {
+  if (option == null) return exp;
+  const options = exp.graphsOptions ?? [];
+  if (options.includes(option)) return exp;
+  if (visibleChartCount(options, exp.chartSettings?.onPlayer) >= MAX_VISIBLE_CHARTS) return exp;
+  return { ...exp, graphsOptions: [...options, option] };
+};
 
 // Restore the last-picked Q&A model from localStorage (default model); mirrors the panel's persistence.
 // A retired key (the pre-merge DeepSeek pair) carries over to its successor; any other now-removed key
@@ -298,6 +315,9 @@ export function analyzerSnapshotSig(snap: AnalysisEditSnapshot): string {
     x.measuringAreaType ?? null,
     x.measuringAreaWidth ?? null,
     x.measuringAreaHeight ?? null,
+    // (Which readings it shows: a pick is an edit, and Ctrl+Z takes it back.)
+    x.primary ?? null,
+    x.log ?? null,
   ]);
   // (A thermoprotractor's arc / heat flow arrow's region rides along: the ends alone don't say its shape.)
   const p = snap.profileLines.map((l) => [
@@ -1467,7 +1487,9 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         const made = endpoints ? makeProfileLineAt(endpoints) : makeProfileLine(lines.length);
         // Its label and colour on the way in, like a thermometer: kept when other lines are deleted.
         const line = { ...made, ...newLineIdentity(made, lines) };
-        state.experimentMap.set(expId, { ...exp, profileLines: [...lines, line] });
+        // The first thermoruler on the frame brings T(r) with it (withChartOpened).
+        const brought = chartBroughtBy({ line }, { profileLines: lines, sensors: exp.sensors ?? [] });
+        state.experimentMap.set(expId, withChartOpened({ ...exp, profileLines: [...lines, line] }, brought));
         showOrHideOnFrame(state, expId, [lineHideKind(line)], false);
         // Select the new line so it's highlighted on the image — the visible feedback for the add, now
         // that adding a line no longer opens the Charts panel.
@@ -1484,7 +1506,9 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         if (lines.length >= MAX_PROFILE_LINES) return;
         const made = makeShapedLine(geo);
         const line = { ...made, ...newLineIdentity(made, lines) };
-        state.experimentMap.set(expId, { ...exp, profileLines: [...lines, line] });
+        // The first thermoprotractor brings T(θ) with it; a heat flow arrow has no chart of its own.
+        const brought = chartBroughtBy({ line }, { profileLines: lines, sensors: exp.sensors ?? [] });
+        state.experimentMap.set(expId, withChartOpened({ ...exp, profileLines: [...lines, line] }, brought));
         showOrHideOnFrame(state, expId, [lineHideKind(line)], false);
         const sel = emptyFrameSelection();
         sel.profileLines = [line.id];

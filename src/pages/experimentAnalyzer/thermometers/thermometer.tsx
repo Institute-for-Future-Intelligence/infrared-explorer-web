@@ -18,6 +18,8 @@ import { seriesColor as seriesColorOf } from '../../../utils/constants';
 import { isToggleClick } from '../frameItemSelection';
 import { framePointAt, turnedCursor } from '../../../measure/framePointer';
 import { useFrameRotation } from '../../../measure/frameRotation';
+import { FrameOnScreen, useThermometerShown } from '../instruments/thermometerReadings';
+import { COLD_COLOR, HOT_COLOR } from '../sensors/sensorMarker';
 
 const DEFAULT_AREA = 0.15; // fractional default size when switching to a measuring area
 const HANDLE_SIZE = 8; // px – measuring-area resize handle
@@ -76,6 +78,8 @@ interface WrapperProps {
   // This probe is the T(t) chart's reference — the one the other series are plotted against
   // (chartSettings.line.referenceId). Its label carries a "ref" tag; its reading stays its own.
   isReference?: boolean;
+  // The frame on screen, for the readings a thermometer takes beyond its temperature (see Thermometers).
+  frame?: FrameOnScreen;
 }
 
 interface ComponentProps {
@@ -85,9 +89,10 @@ interface ComponentProps {
   showDiff?: boolean;
   refBuffer?: ArrayBuffer;
   isReference?: boolean;
+  frame?: FrameOnScreen;
 }
 
-const Wrapper = ({ id, index, onUpdate, showDiff, refBuffer, isReference }: WrapperProps) => {
+const Wrapper = ({ id, index, onUpdate, showDiff, refBuffer, isReference, frame }: WrapperProps) => {
   const thermometer = useCommonStore((state) => state.thermometerMap.get(id));
   if (!thermometer) return null;
   return (
@@ -98,11 +103,20 @@ const Wrapper = ({ id, index, onUpdate, showDiff, refBuffer, isReference }: Wrap
       showDiff={showDiff}
       refBuffer={refBuffer}
       isReference={isReference}
+      frame={frame}
     />
   );
 };
 
-const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffer, isReference }: ComponentProps) => {
+const ThermometerComponent = ({
+  thermometer,
+  index,
+  onUpdate,
+  showDiff,
+  refBuffer,
+  isReference,
+  frame,
+}: ComponentProps) => {
   const {
     id,
     name,
@@ -149,6 +163,10 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
     ? displayTempDelta(value - (refValueC as number), temperatureUnit)
     : displayTemp(value, temperatureUnit);
   const sign = diffActive && shownValue > 0 ? '+' : '';
+  // What it shows beyond its temperature: another reading on its label (its menu's Reading — not while the
+  // label reads a frame difference, which is of its temperature), and its area's hottest and coldest points.
+  const more = useThermometerShown(thermometer, index, frame);
+  const readout = diffActive ? null : more.readout;
   // Bigger resize handles on touch so the measuring-area corners/edges are grabbable with a finger.
   const isMobile = useIsMobile();
   const handleSize = isMobile ? 20 : HANDLE_SIZE;
@@ -255,6 +273,17 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
   const shownW = Math.max(0, Math.min(areaW / 2, wrapperSize.w - position.x) - areaLeft);
   const shownH = Math.max(0, Math.min(areaH / 2, wrapperSize.h - position.y) - areaTop);
   const isEllipse = measuringAreaType === MeasuringAreaType.Ellipse;
+  // The area's hottest and coldest points (Tmax and Tmin are theirs), in px from the probe point — left
+  // out of an area too small to hold the two.
+  const extremes =
+    showArea && Math.min(shownW, shownH) >= 18
+      ? [
+          { key: 'cold', at: more.cold, color: COLD_COLOR },
+          { key: 'hot', at: more.hot, color: HOT_COLOR },
+        ].flatMap(({ key, at, color }) =>
+          at ? [{ key, color, left: (at.x - x) * wrapperSize.w, top: (at.y - y) * wrapperSize.h }] : [],
+        )
+      : [];
   // The border the handles' box carries (they show on a selected rectangle; an ellipse's box has none).
   const areaBorder = isEllipse ? 0 : 2;
   // The area's outline and tint: on the box itself for a rectangle, on the whole ellipse inside it.
@@ -436,6 +465,25 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
                 ))}
             </div>
           )}
+          {extremes.map((dot) => (
+            <div
+              key={dot.key}
+              style={{
+                position: 'absolute',
+                left: dot.left - 4,
+                top: dot.top - 4,
+                width: 8,
+                height: 8,
+                boxSizing: 'border-box',
+                borderRadius: '50%',
+                // (Colors inline, as the glyph's: html2canvas draws what it is given.)
+                background: dot.color,
+                border: '1.25px solid #fff',
+                boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.35)',
+                pointerEvents: 'none',
+              }}
+            />
+          ))}
           <div
             className={`thermometer-component${selected ? ' thermometer-component--selected' : ''}${
               hovered && !selected ? ' thermometer-component--hovered' : ''
@@ -496,10 +544,14 @@ const ThermometerComponent = ({ thermometer, index, onUpdate, showDiff, refBuffe
               <span className="thermometer-pill-name" title={labelTitle}>
                 {displayLabel}
               </span>
-              <span className="thermometer-pill-value">
-                {`${sign}${shownValue.toFixed(2)}`}
-                <span className="thermometer-pill-unit">&nbsp;{temperatureSymbol(temperatureUnit)}</span>
-              </span>
+              {readout ? (
+                <span className="thermometer-pill-value">{readout}</span>
+              ) : (
+                <span className="thermometer-pill-value">
+                  {`${sign}${shownValue.toFixed(2)}`}
+                  <span className="thermometer-pill-unit">&nbsp;{temperatureSymbol(temperatureUnit)}</span>
+                </span>
+              )}
             </div>
           </div>
         </div>

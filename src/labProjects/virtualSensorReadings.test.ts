@@ -30,20 +30,43 @@ const reading = (told: Told, symbol: string) => told.readings.find((r) => r.symb
 
 const delta: VirtualSensor = { id: 'd', kind: 'delta', x1: 0.25, y1: 0.5, x2: 0.75, y2: 0.5 };
 const gradient: VirtualSensor = { id: 'g', kind: 'gradient', x1: 0.25, y1: 0.5, x2: 0.75, y2: 0.5, name: 'Rod' };
-const area: VirtualSensor = { id: 'a', kind: 'area', x1: 0.2, y1: 0.3, x2: 0.6, y2: 0.5 };
-const rate: VirtualSensor = { id: 'r', kind: 'rate', x1: 0.5, y1: 0.5, x2: 0.5, y2: 0.5 };
+const region: VirtualSensor = { id: 'a', kind: 'hotSpot', x1: 0.2, y1: 0.3, x2: 0.6, y2: 0.5 };
+// Two thermometers that read more than their temperature, as the take hands them over (cloudTake.ts): one
+// over an area with its spread on the chart, one at a point with its rate there and on its label.
+const over: VirtualSensor = {
+  id: 't1',
+  kind: 'thermometer',
+  name: 'T1',
+  x1: 0.4,
+  y1: 0.4,
+  x2: 0.4,
+  y2: 0.4,
+  areaA: { shape: 'rect', w: 0.4, h: 0.2 },
+  log: ['T', 'sd'],
+};
+const rate: VirtualSensor = {
+  id: 't2',
+  kind: 'thermometer',
+  name: 'Tip',
+  x1: 0.5,
+  y1: 0.5,
+  x2: 0.5,
+  y2: 0.5,
+  log: ['T', 'rate'],
+  primary: 'rate',
+};
 const scale: VirtualSensor = { id: 's', kind: 'scale', x1: 0.25, y1: 0.9, x2: 0.75, y2: 0.9, lengthCm: 12 };
 
 describe('what the AI is told of the virtual sensors', () => {
   test('a photo: each reading with its symbol, its unit and its value', () => {
-    const sensors = [delta, gradient, area];
+    const sensors = [delta, gradient, region];
     const told = virtualSensorsOnFrames(sensors, rows(sensors, [frame()]), 0) as Told[];
     assert.deepEqual(
       told.map((t) => [t.label, t.instrument]),
       [
         ['S1', 'Differential thermometer'],
         ['Rod', 'Gradient ruler'],
-        ['S3', 'Area sensor'],
+        ['S3', 'Hot-spot tracker'],
       ],
     );
     // B is 60 px to the right of A: 6 °C warmer.
@@ -74,18 +97,45 @@ describe('what the AI is told of the virtual sensors', () => {
   });
 
   test('a set of photos: one value a photo, and what needs a clock says so', () => {
-    const sensors = [area, rate];
+    const sensors = [region, over, rate];
     const told = virtualSensorsOnFrames(sensors, rows(sensors, [frame(), frame(2)]), 0) as Told[];
-    const mean = reading(told[0], 'T̄').valuePerPhoto as number[];
-    assert.equal(mean.length, 2);
-    assert.ok(Math.abs(mean[1] - mean[0] - 2) < 0.01);
-    const dTdt = reading(told[1], 'dT/dt');
+    // (A thermometer is told under its own label, after the sensors.)
+    assert.deepEqual(
+      told.map((t) => [t.label, t.instrument]),
+      [
+        ['S1', 'Hot-spot tracker'],
+        ['T1', 'Thermometer'],
+        ['Tip', 'Thermometer'],
+      ],
+    );
+    const hottest = reading(told[1], 'Tmax').valuePerPhoto as number[];
+    assert.equal(hottest.length, 2);
+    assert.ok(Math.abs(hottest[1] - hottest[0] - 2) < 0.01);
+    const dTdt = reading(told[2], 'dT/dt');
     assert.deepEqual(dTdt.valuePerPhoto, [null, null]);
     assert.equal(dTdt.note, 'needs a recording: it is read against time');
   });
 
+  test('a thermometer that reads more: those readings, and not its temperature again', () => {
+    const sensors = [over, rate];
+    const told = virtualSensorsOnFrames(sensors, rows(sensors, [frame()]), 0) as Told[];
+    assert.deepEqual(
+      told[0].readings.map((r) => r.symbol),
+      ['σ', 'Tmax', 'Tmin', 'dT/dt'],
+    );
+    assert.deepEqual(
+      told[1].readings.map((r) => r.symbol),
+      ['dT/dt'],
+    );
+    // Its area, about its point.
+    assert.deepEqual(told[0].at, [0.4, 0.4]);
+    assert.deepEqual(told[0].area, { kind: 'rect', w: 0.4, h: 0.2 });
+    assert.deepEqual(told[1].at, [0.5, 0.5]);
+    assert.equal('area' in told[1], false);
+  });
+
   test('a recording: where each reading starts and ends, and the curve of those on the chart', () => {
-    const sensors = [rate, area];
+    const sensors = [rate, over];
     const times = [0, 1, 2, 3, 4, 5, 6, 7];
     const frames = times.map((t) => frame(0.5 * t));
     const told = virtualSensorsOverTake(sensors, times, rows(sensors, frames), 0) as Told[];
@@ -94,20 +144,23 @@ describe('what the AI is told of the virtual sensors', () => {
     assert.equal(dTdt.unit, '°C/s');
     assert.ok(Math.abs((dTdt.end as number[])[1] - 0.5) < 0.01);
     assert.ok(Array.isArray(dTdt.curve));
-    // The area's mean is on the chart (its first reading); its spread is told without a curve.
-    const mean = reading(told[1], 'T̄');
-    assert.equal((mean.start as number[])[0], 0);
-    assert.ok(Math.abs((mean.end as number[])[1] - (mean.start as number[])[1] - 3.5) < 0.01);
-    assert.equal((mean.curve as unknown[]).length, times.length);
-    assert.equal(reading(told[1], 'σ').curve, undefined);
+    // The area's spread is on the chart; its hottest temperature is told without a curve.
+    const spread = reading(told[1], 'σ');
+    assert.equal((spread.start as number[])[0], 0);
+    assert.equal((spread.curve as unknown[]).length, times.length);
+    const hottest = reading(told[1], 'Tmax');
+    assert.ok(Math.abs((hottest.end as number[])[1] - (hottest.start as number[])[1] - 3.5) < 0.01);
+    assert.equal(hottest.curve, undefined);
   });
 
   test('a sensor is placed on the upright picture', () => {
     assert.deepEqual(virtualSensorPlace(gradient, 0), { line: [0.25, 0.5, 0.75, 0.5], from: 'A', to: 'B' });
-    assert.deepEqual(virtualSensorPlace(area, 0), { at: [0.4, 0.4], area: { kind: 'rect', w: 0.4, h: 0.2 } });
-    // Turned a quarter: a region's width and height change places.
-    const turned = virtualSensorPlace(area, 90) as { area: { w: number; h: number } };
-    assert.deepEqual([turned.area.w, turned.area.h], [0.2, 0.4]);
+    assert.deepEqual(virtualSensorPlace(region, 0), { at: [0.4, 0.4], area: { kind: 'rect', w: 0.4, h: 0.2 } });
+    // Turned a quarter: a region's width and height change places — a thermometer's measuring area too.
+    for (const s of [region, over]) {
+      const turned = virtualSensorPlace(s, 90) as { area: { w: number; h: number } };
+      assert.deepEqual([turned.area.w, turned.area.h], [0.2, 0.4]);
+    }
     const probes = (virtualSensorPlace(delta, 0) as { probes: { name: string; at: number[] }[] }).probes;
     assert.deepEqual(
       probes.map((p) => p.name),
@@ -116,7 +169,8 @@ describe('what the AI is told of the virtual sensors', () => {
   });
 
   test('its marks on the pictures carry its label', () => {
-    const marks = virtualSensorMarks([delta, gradient, area], 0);
+    // (A thermometer is drawn as the thermometer it is, with the take's other sensors: not again here.)
+    const marks = virtualSensorMarks([delta, gradient, region, over, rate], 0);
     assert.deepEqual(
       marks.map((m) => m.label),
       ['S1 A', 'S1 B', 'Rod', 'S3'],

@@ -5,16 +5,13 @@
 // of); this is where they are put on a chart's axis.
 
 import { seriesColor } from '../../../utils/constants';
-import { SensorFound, SensorKind, SensorProfile, VirtualSensor } from '../../../measure/core/virtualSensors';
+import { SensorFound, SensorProfile, VirtualSensor } from '../../../measure/core/virtualSensors';
+import { ProfileChart, SENSORS_ON_PROFILE } from '../../../utils/chartsToDraw';
 import { sensorLabel } from './sensorStore';
 
-/** Which profile chart: T(r), along a line; T(θ), round a ring. */
-export type ProfileChart = 'ruler' | 'arc';
-
-const ON_CHART: Record<ProfileChart, readonly SensorKind[]> = {
-  ruler: ['gradient', 'front', 'edge', 'width'],
-  arc: ['ring'],
-};
+// Which sensors each profile chart draws is utils/chartsToDraw.ts SENSORS_ON_PROFILE: the Charts tab reads
+// the same table to say whether T(r) or T(θ) has anything to draw.
+export type { ProfileChart };
 
 /** A sensor a profile chart draws a curve for. */
 export interface ProfiledSensor {
@@ -29,7 +26,7 @@ export interface ProfiledSensor {
 /** The sensors a profile chart plots, in the order they are kept (a sensor's place gives it its name). */
 export const profiledSensors = (sensors: readonly VirtualSensor[], chart: ProfileChart): ProfiledSensor[] =>
   sensors.flatMap((sensor, place) =>
-    ON_CHART[chart].includes(sensor.kind)
+    SENSORS_ON_PROFILE[chart].includes(sensor.kind)
       ? [{ sensor, key: `s_${sensor.id}`, name: sensorLabel(sensor, place), color: seriesColor(sensor, place) }]
       : [],
   );

@@ -48,7 +48,7 @@ describe('the three stores as one list', () => {
   const list = listInstruments({
     thermometers: [thermometer('a'), thermometer('b', { name: 'Hand', colorIndex: 5 })],
     profileLines: [line('a'), line('p', { arc }), line('h', { flow, name: 'Flow' }), line('f', { path })],
-    sensors: [sensor('s', 'area'), sensor('d', 'delta', { name: 'Gap', colorIndex: 2 })],
+    sensors: [sensor('s', 'spread'), sensor('d', 'delta', { name: 'Gap', colorIndex: 2 })],
   });
 
   test('every instrument once, store by store and in each store’s order', () => {
@@ -61,7 +61,7 @@ describe('the three stores as one list', () => {
         ['profileLines', 'p', 'protractor'],
         ['profileLines', 'h', 'heatFlow'],
         ['profileLines', 'f', 'ruler'],
-        ['sensors', 's', 'area'],
+        ['sensors', 's', 'spread'],
         ['sensors', 'd', 'delta'],
       ],
     );
@@ -107,7 +107,7 @@ describe('what is done to any instrument goes to the store it is kept in', () =>
       id: E,
       thermometersId: [],
       profileLines: [line('l1'), line('l2', { arc })],
-      sensors: [later, sensor('s1', 'area', { name: 'S1' }), sensor('s2', 'rate', { name: 'S2' })],
+      sensors: [later, sensor('s1', 'spread', { name: 'S1' }), sensor('s2', 'hotSpot', { name: 'S2' })],
     } as unknown as Experiment);
     ['t1', 't2'].forEach((id) => useCommonStore.getState().addThermometer(E, thermometer(id)));
   };
@@ -116,7 +116,7 @@ describe('what is done to any instrument goes to the store it is kept in', () =>
   test('the open recording’s list', () => {
     open();
     assert.deepEqual(labels(), ['T1', 'T2', 'R1', 'P2', 'S1', 'S2']);
-    assert.equal(instrumentOf(E, 'sensors', 's2')?.kind, 'rate');
+    assert.equal(instrumentOf(E, 'sensors', 's2')?.kind, 'hotSpot');
     assert.equal(instrumentOf(E, 'profileLines', 's2'), undefined);
   });
 
@@ -164,7 +164,7 @@ describe('what is done to any instrument goes to the store it is kept in', () =>
     removeInstrument(E, instrumentOf(E, 'sensors', 's1')!);
     renameInstrument(E, instrumentOf(E, 'sensors', 's2')!, 'Mug');
     const kept = useCommonStore.getState().experimentMap.get(E)?.sensors as unknown[];
-    assert.deepEqual(kept, [sensor('s2', 'rate', { name: 'Mug' }), later]);
+    assert.deepEqual(kept, [sensor('s2', 'hotSpot', { name: 'Mug' }), later]);
     assert.equal(kept[1], later);
   });
 });

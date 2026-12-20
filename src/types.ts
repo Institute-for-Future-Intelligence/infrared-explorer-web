@@ -958,6 +958,13 @@ export interface Thermometer {
   measuringAreaType?: MeasuringAreaType;
   measuringAreaWidth?: number; // fractional [0,1]
   measuringAreaHeight?: number; // fractional [0,1]
+  // Which of its readings it shows beyond its temperature (measure/core/instruments.ts ThermometerPicks):
+  // `primary` the one on its label, `log` those the time chart draws — how fast it changes (dT/dt) and,
+  // over a measuring area, how uneven the area is (σ) and its hottest and coldest points. Both absent =
+  // its temperature alone, as every thermometer was before 2026-12-18 and as the app shows any of them.
+  // Read them through instruments/thermometerReadings.ts, never straight off these fields.
+  primary?: string;
+  log?: string[];
   // True when the Lab Assistant placed this probe (its add_thermometer tool). Displayed distinctly, so a
   // machine-chosen position is never mistaken for a decision the student made — the placement IS part of
   // the experiment, and its provenance should be as visible as the reading.
@@ -1172,6 +1179,11 @@ export enum ExperimentGraphOption {
   // and strips are part of T(t) since (charts/linePlot.tsx), and a stored 17 there is read as "T(t) on"
   // (utils/chartOptions.ts). Never renumbered or reused. The app ignores a value it does not know.
   sensorLog = 17,
+  // dT/dt: how fast every thermometer's temperature changes, against time — T(t)'s companion, each
+  // thermometer a curve in its own color on one axis (charts/ratePlot.tsx; user, 2026-12-20: one chart for
+  // all of them, with a chip beside T(t), not a strip for each thermometer under T(t)). A Charts-panel
+  // chip, offered with a thermometer on anything with a clock. The app ignores a value it does not know.
+  rate = 18,
 }
 
 export interface ShowcasePreset {

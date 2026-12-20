@@ -70,7 +70,7 @@ interface Props {
 /**
  * A sensor's right-click menu — everything that is done to a sensor is here (user, 2026-12-15: no keys
  * beside its label), laid out as every instrument's menu is (instruments/instrumentMenu.tsx): whose it is;
- * its type — what it reads of its place: another sensor of its group, or (a rate sensor, a region's) a
+ * its type — what it reads of its place: another sensor of its group, or (a region's) a
  * thermometer, which is kept elsewhere, so the sensor is then gone and this menu with it — and the reading
  * its label shows; its shape (a region's or a
  * ring's outline, a probe's measuring area, a point more or less: the place of the right-click says which

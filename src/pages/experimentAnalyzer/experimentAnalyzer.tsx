@@ -20,13 +20,14 @@ import useCommonStore from '../../stores/common';
 import { getBlob, ref } from 'firebase/storage';
 import { parsePresetThermometer } from '../../utils/showcaseReader';
 import { settleThermometers } from '../../utils/sensorIdentity';
+import { thermometersOfRetiredSensors, withoutRetiredSensors } from '../../utils/thermometerSpot';
 import { chartSetupAsRead } from '../../utils/chartOptions';
 import InfoSection from './infoSection/infoSection';
 import Breadcrumbs from '../../components/breadcrumbs';
 import BackToTop from '../../components/backToTop';
 import Header from '../../layouts/header/header';
 import { useIsMobile } from '../../hooks/useIsMobile';
-import { recordHistory } from '../../services/experiments';
+import { adoptRetiredSensors, recordHistory } from '../../services/experiments';
 import { recordView } from '../../services/stats';
 import { isStaff } from '../../utils/staff';
 import { EMBEDDED } from '../../utils/embedded';
@@ -130,13 +131,39 @@ const ExperimentAnalyzer = () => {
       openedOnPinnedRef.current = !!pinned;
       // Video defaults come from the .wrk preset; a clone saved with edited thermometers carries
       // them in the subcollection instead (flagged customThermometers). Recordings always use it.
-      const thermometersId = pinned
+      const loadedIds = pinned
         ? seedPinnedThermometers(pinned.thermometers ?? [])
         : data.sourceType === ExperimentType.Video
           ? data.customThermometers
             ? await fetchThermometers(expId, data.ownerId)
             : await fetchPresetThermometers(expId, data.name ?? '')
           : await fetchThermometers(expId, data.ownerId);
+
+      // A list of sensors from before 2026-12-18 may hold a rate sensor or an area sensor: both are the
+      // thermometer now, so each is opened as the thermometer it is (utils/thermometerSpot.ts) and the
+      // list goes on without it. For the owner that is written at once — the thermometers and the list
+      // together — so the recording holds each once; anyone else only sees it so.
+      const rawSensors: unknown = pinned?.sensors ?? data.sensors;
+      const loaded = loadedIds
+        .map((id) => useCommonStore.getState().thermometerMap.get(id))
+        .filter((t): t is Thermometer => !!t);
+      const adopted = thermometersOfRetiredSensors(rawSensors, loaded);
+      adopted.forEach((t) => useCommonStore.getState().setThermometer(t.id, t));
+      const thermometersId = [...loadedIds, ...adopted.map((t) => t.id)];
+      const owner = useCommonStore.getState().user;
+      if (adopted.length && !pinned && owner && owner.id === data.ownerId) {
+        // (A video's thermometers are its preset's until its document says they are its own: all of them
+        // are written then, the preset's with the new ones.)
+        const fromPreset = data.sourceType === ExperimentType.Video && !data.customThermometers;
+        await adoptRetiredSensors(
+          expId,
+          owner,
+          fromPreset ? [...loaded, ...adopted] : adopted,
+          data.sensors,
+          data.visibility,
+          fromPreset,
+        ).catch((e) => console.error('failed to save the thermometers that were sensors', e));
+      }
 
       const opened: Experiment = {
         ...(data as unknown as Experiment),
@@ -150,6 +177,8 @@ const ExperimentAnalyzer = () => {
               savedView: { frame: pinned.frame, surface3d: pinned.surface3d, unit: pinned.unit },
             }
           : {}),
+        // (Without the sensors that were opened as thermometers, above.)
+        ...(adopted.length ? { sensors: withoutRetiredSensors(rawSensors) as Experiment['sensors'] } : {}),
         id: expId,
         segments: data.segments ?? [],
         thermometersId,

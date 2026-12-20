@@ -15,7 +15,14 @@ import {
 import { SensorKind } from '../../../measure/core/virtualSensors';
 import { frameSizeOf } from '../../../measure/framePointer';
 import { addShapedLine } from '../profileLine/addShapedLine';
-import { HeatFlowIcon, IconSVG, ProtractorIcon, RulerIcon, ThermometerIcon } from '../instruments/instrumentIcons';
+import {
+  AreaIcon,
+  HeatFlowIcon,
+  IconSVG,
+  ProtractorIcon,
+  RulerIcon,
+  ThermometerIcon,
+} from '../instruments/instrumentIcons';
 import { SensorGlyph } from './sensorMarker';
 import { calibrationOf, frameOf } from './sensorReadings';
 import {
@@ -34,8 +41,9 @@ interface Props {
   layerRef: RefObject<SVGSVGElement>;
   /** The frame on screen: a front or an isotherm sensor starts at the middle of what it has under it. */
   buffer?: ArrayBuffer;
-  /** Put a thermometer on the frame (the player's own: it reads the place at once). */
-  onAddThermometer?: () => void;
+  /** Put a thermometer on the frame (the player's own: it reads the place at once) — `overArea`: one
+   *  with a rectangle to measure in. */
+  onAddThermometer?: (overArea?: boolean) => void;
   /** The picture has no clock (a set of photos, a single frame): what reads only against time waits. */
   noClock?: boolean;
 }
@@ -49,8 +57,8 @@ const BASIC_ICONS: Record<BasicInstrumentKind, IconSVG> = {
 const isBasic = (kind: InstrumentKind): kind is BasicInstrumentKind => kind in BASIC_ICONS;
 
 /** A basic instrument's picture: its toolbar glyph on the patch of warm and cold the sensors' are drawn on. */
-const BasicGlyph = ({ kind }: { kind: BasicInstrumentKind }) => {
-  const Icon = BASIC_ICONS[kind];
+const BasicGlyph = ({ kind }: { kind: BasicInstrumentKind | 'area' }) => {
+  const Icon = kind === 'area' ? AreaIcon : BASIC_ICONS[kind];
   const gradient = `vsensor-glyph-${kind}`;
   return (
     <svg className="vsensor-glyph" viewBox="0 0 72 52" width={72} height={52} aria-hidden>
@@ -79,8 +87,9 @@ const FILTERS: { value: Filter; label: string }[] = [
  * sensors — sorted by what is put down: a point, a line, an area (measure/core/instruments.ts). A click
  * puts one on the middle of the frame, selected, to be dragged where it belongs (a thermoruler is drawn
  * instead: the picture waits for the drag). The length scale is not one of the cards: the picture has one
- * or none, and the row at the top says which. Opened from "More" in the toolbar's sensor row and from the
- * charts.
+ * or none, and the row at the top says which. The thermometer has two cards, being put down in two forms:
+ * at a point, and — "Area", as the toolbar's key — over a rectangle. Opened from "More" in the toolbar's
+ * sensor row and from the charts.
  */
 const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = false }: Props) => {
   const open = useSensorUi((s) => s.libraryOpen);
@@ -195,6 +204,36 @@ const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = fa
     );
   };
 
+  // The thermometer's other form, among the areas: put down with a rectangle to measure in (the toolbar's
+  // "Area" key). It is the thermometer — what it reads and what it is for are the thermometer's own.
+  const thermometer = INSTRUMENT_SPECS.thermometer;
+  const areaCard = (
+    <button
+      key="area"
+      type="button"
+      className="vsensor-card"
+      title={thermometer.use}
+      onClick={() => {
+        onAddThermometer?.(true);
+        openLibrary(false);
+      }}
+    >
+      <BasicGlyph kind="area" />
+      <span className="vsensor-card-text">
+        <span className="vsensor-card-name">
+          Area
+          <span className="vsensor-card-reads">
+            {[...new Set(thermometer.channels.map((c) => c.label))].join(' · ')}
+          </span>
+        </span>
+        <span className="vsensor-card-what">
+          A thermometer over a rectangle or an ellipse: the mean of the region, how uneven it is (σ), its hottest and
+          coldest points, and how fast it changes.
+        </span>
+      </span>
+    </button>
+  );
+
   return (
     <Modal
       open={open}
@@ -218,11 +257,14 @@ const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = fa
         const kinds = INSTRUMENT_KINDS.filter(
           (k) => INSTRUMENT_SPECS[k].group === group && k !== 'scale' && (k !== 'thermometer' || !!onAddThermometer),
         );
-        if (!kinds.length) return null;
+        if (!kinds.length && !(group === 'areas' && onAddThermometer)) return null;
         return (
           <section key={group} className="vsensor-library-group">
             <h4>{title}</h4>
-            <div className="vsensor-library-grid">{kinds.map(card)}</div>
+            <div className="vsensor-library-grid">
+              {group === 'areas' && onAddThermometer && areaCard}
+              {kinds.map(card)}
+            </div>
           </section>
         );
       })}

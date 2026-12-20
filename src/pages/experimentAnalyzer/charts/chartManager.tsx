@@ -2,6 +2,7 @@ import { ReactNode } from 'react';
 import { ExperimentGraphOption, LineplotData, ProfileLine } from '../../../types';
 import useCommonStore, { chartsOnPlayer } from '../../../stores/common';
 import LinePlot from './linePlot';
+import RatePlot from './ratePlot';
 import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
@@ -86,6 +87,9 @@ const ChartManager = ({
   const wantsTime = !hideTime && options.includes(ExperimentGraphOption.time);
   // The time plot needs thermal data to build its series; the scatters derive from the store and tolerate null.
   const hasTime = wantsTime && !!thermalData;
+  // dT/dt, T(t)'s companion: on the same sampled frames, and like it never on a photo set.
+  const wantsRate = !hideTime && options.includes(ExperimentGraphOption.rate);
+  const hasRate = wantsRate && !!thermalData;
   const hasX = options.includes(ExperimentGraphOption.spaceX);
   const hasY = options.includes(ExperimentGraphOption.spaceY);
   const wantsProfile = options.includes(ExperimentGraphOption.lineProfile);
@@ -99,6 +103,7 @@ const ChartManager = ({
   const wantsReadings = hideTime && options.includes(ExperimentGraphOption.sensorLog);
   const wanted = [
     wantsTime,
+    wantsRate,
     hasX,
     hasY,
     wantsProfile,
@@ -126,6 +131,16 @@ const ChartManager = ({
       updateFrame={updateFrame}
       alone={alone}
       buffer={buffer}
+    />
+  ) : null;
+  const rateChart = hasRate ? (
+    <RatePlot
+      key="rate"
+      expId={expId}
+      thermalData={thermalData}
+      currFrameIndex={currFrameIndex}
+      updateFrame={updateFrame}
+      alone={alone}
     />
   ) : null;
   const xChart = hasX ? (
@@ -234,6 +249,7 @@ const ChartManager = ({
   // off clears the flag in the store; this guards the render in the gap between those two updates).
   const maximized: ReactNode =
     (maximizedChart === ExperimentGraphOption.time && timeChart) ||
+    (maximizedChart === ExperimentGraphOption.rate && rateChart) ||
     (maximizedChart === ExperimentGraphOption.spaceX && xChart) ||
     (maximizedChart === ExperimentGraphOption.spaceY && yChart) ||
     (maximizedChart === ExperimentGraphOption.lineProfile && profileChart) ||
@@ -251,16 +267,19 @@ const ChartManager = ({
   // X/Y still pair below; with 0 or 2 others they fill their own row. Otherwise keep the natural
   // T(t),T(x),T(y),T(r),N(T) order (time on top). A wanted plot still loading its data keeps its slot as a
   // placeholder, so the grid's parity doesn't shift while it loads.
-  const loadingPlot = () => (
-    <ChartPlaceholder key="time" expId={expId} option={ExperimentGraphOption.time} kind="loading">
+  const loadingPlot = (key: string, option: ExperimentGraphOption) => (
+    <ChartPlaceholder key={key} expId={expId} option={option} kind="loading">
       loading plot…
     </ChartPlaceholder>
   );
-  const timeSlot = wantsTime ? (timeChart ?? loadingPlot()) : null;
+  const timeSlot = wantsTime ? (timeChart ?? loadingPlot('time', ExperimentGraphOption.time)) : null;
+  // (Next to T(t): the two are read against each other.)
+  const rateSlot = wantsRate ? (rateChart ?? loadingPlot('rate', ExperimentGraphOption.rate)) : null;
   const orderedSlots = (
     hasX && hasY
       ? [
           timeSlot,
+          rateSlot,
           readingsChart,
           profileChart,
           angleChart,
@@ -273,6 +292,7 @@ const ChartManager = ({
         ]
       : [
           timeSlot,
+          rateSlot,
           readingsChart,
           xChart,
           yChart,
@@ -311,9 +331,10 @@ const ChartManager = ({
   // at least one thermometer to key. T(r)/N(T) aren't thermometer-coloured, so it's hidden for those.
   const colorKeyRelevant = maximized
     ? (maximizedChart === ExperimentGraphOption.time && timeThermometers) ||
+      maximizedChart === ExperimentGraphOption.rate ||
       maximizedChart === ExperimentGraphOption.spaceX ||
       maximizedChart === ExperimentGraphOption.spaceY
-    : (wantsTime && timeThermometers) || hasX || hasY;
+    : (wantsTime && timeThermometers) || wantsRate || hasX || hasY;
   // The key names the line sensors' curves too, for every chart showing that draws them — the maximized
   // one, or those in the grid: T(t)'s means of the kinds its Show menu has ticked, T(r)'s thermorulers,
   // T(θ)'s rings, T(ρ)'s thermoprotractors (keyLineCurves). No chart in the panel has a legend of its own.
@@ -337,7 +358,7 @@ const ChartManager = ({
 
   return (
     <>
-      <ChartToggles expId={expId} graphsOptions={graphsOptions} hideTime={hideTime} />
+      <ChartToggles expId={expId} graphsOptions={graphsOptions} hideTime={hideTime} visible={!!visibleFrame} />
       {showColorKey && (
         <ChartColorKey
           thermometersId={keyThermometers}

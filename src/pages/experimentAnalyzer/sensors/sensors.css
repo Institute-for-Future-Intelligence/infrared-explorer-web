@@ -374,14 +374,27 @@
 .player-chart-slot .vsensor-log-pick:not([aria-disabled='true']):focus-visible {
   background: rgba(255, 255, 255, 0.24);
 }
+/* A thermometer's temperature: the curve it always has, so its key is no switch. */
+.vsensor-log-pick.is-always,
+.vsensor-log-pick.is-always:hover,
+.vsensor-log-pick.is-always:focus-visible {
+  cursor: inherit;
+  background: #f1f5f9;
+}
+.player-chart-slot .vsensor-log-pick.is-always,
+.player-chart-slot .vsensor-log-pick.is-always:hover,
+.player-chart-slot .vsensor-log-pick.is-always:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+}
 .vsensor-log-head > .vsensor-log-add-small {
   flex: none;
   margin-left: 12px;
 }
 .vsensor-log-plot {
   position: relative;
-  flex: 1 0 72px;
-  min-height: 72px;
+  /* (The band at its head where the axis says what it is of, and room for three ticks under it.) */
+  flex: 1 0 86px;
+  min-height: 86px;
   /* (A chart a fraction of a pixel taller than its strip must not make the column scroll.) */
   overflow: hidden;
 }
@@ -511,6 +524,17 @@
   flex-direction: column;
   border-top: 1px solid #eef2f6;
 }
+/* With nothing on the common temperature axis the plot above is not drawn: the rows are the chart. */
+.time-chart-sensors.is-alone {
+  flex: 1 1 auto;
+  max-height: none;
+  border-top: 0;
+}
+/* …and their first heading is what the chart's corner buttons stand over: it ends short of them (the
+   time chart has up to seven, 170px). */
+.time-chart-sensors.is-alone .vsensor-log-head.is-first {
+  padding-right: 184px;
+}
 .time-chart-sensors > .vsensor-log-strips {
   flex: 1 1 auto;
   scrollbar-width: none;
@@ -525,8 +549,8 @@
 /* Laid over the player the log has half the frame at most: shorter strips, and no scrollbar's white
    track across the picture (the column still scrolls). */
 .player-chart-slot .vsensor-log-plot {
-  flex-basis: 56px;
-  min-height: 56px;
+  flex-basis: 70px;
+  min-height: 70px;
 }
 .player-chart-slot .vsensor-log-sensor + .vsensor-log-sensor {
   border-top-color: rgba(255, 255, 255, 0.2);

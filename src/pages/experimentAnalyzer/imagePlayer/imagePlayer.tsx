@@ -607,7 +607,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
 
   // The T(t) plot (and its optional whole-frame min/max/mean overlay) builds its series from the
   // ≤25-frame sample, so enabling it turns the sampled loader on.
-  const showLineplotThremoData = graphsOptions?.includes(ExperimentGraphOption.time);
+  const showLineplotThremoData =
+    graphsOptions?.includes(ExperimentGraphOption.time) || graphsOptions?.includes(ExperimentGraphOption.rate);
   const showIsotherms = graphsOptions?.includes(ExperimentGraphOption.isotherm);
   // The scale-bar overlay reads the current frame's decoded grid (its min/max), so it needs the frame's
   // .dat fetched just like isotherms do.
@@ -624,8 +625,13 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // give — a rate, a speed, an energy — for the label it shows on the frame (T(t), which draws the
   // sensors' curves, asks for the run itself). Not on a photo set, whose frames have no clock.
   const hasSensors = !!experiment.sensors?.length;
+  // …and by a thermometer whose label shows how fast it changes (its menu's Reading), whatever charts are on.
+  const thermometersShowRate = useCommonStore((state) =>
+    thermometersId.some((id) => state.thermometerMap.get(id)?.primary === 'rate'),
+  );
   const sensorsNeedRun =
-    !isPhotoSet && !!experiment.sensors?.some((s) => SENSOR_SPECS[s.kind]?.channels.some((c) => c.time));
+    !isPhotoSet &&
+    (thermometersShowRate || !!experiment.sensors?.some((s) => SENSOR_SPECS[s.kind]?.channels.some((c) => c.time)));
   // The N(T) histogram bins the current frame's decoded grid, so it needs the .dat fetched too, and its
   // bars must repaint when a seeked-to frame's buffer arrives (same as the isotherm overlay / profile plot).
   const showHistogram = graphsOptions?.includes(ExperimentGraphOption.histogram);
@@ -962,15 +968,20 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     });
   };
 
-  /** Add a thermometer at [0,1] image coords (default centre), reading its value from the current frame.
+  /** Add a thermometer at [0,1] image coords (default centre) — `overArea`: with a rectangle to measure
+   *  in — reading its value from the current frame.
    *  `aiPlaced` marks a probe the Lab Assistant dropped, so it displays distinctly from the user's own. */
-  const addThermometerAt = async (x = 0.5, y = 0.5, aiPlaced = false) => {
+  const addThermometerAt = async (x = 0.5, y = 0.5, aiPlaced = false, overArea = false) => {
     const id = crypto.randomUUID ? crypto.randomUUID() : `t-${Date.now()}-${Math.round(performance.now())}`;
     await loadThermalDataOnFrame(currFrameIdxRef.current);
     const arrayBuffer = cacheThermoArrayBufferRef.current[currFrameIdxRef.current];
-    const value = arrayBuffer ? getThermometerValue(arrayBuffer, { x, y }) : 0;
+    // (Over an area: a rectangle about the point, of the size a measuring area starts at.)
+    const spot = overArea
+      ? { x, y, measuringAreaType: MeasuringAreaType.Rectangle, measuringAreaWidth: 0.15, measuringAreaHeight: 0.15 }
+      : { x, y };
+    const value = arrayBuffer ? getThermometerValue(arrayBuffer, spot) : 0;
     const store = useCommonStore.getState();
-    store.addThermometer(experiment.id, { id, x, y, value, unit: TemperatureUnit.celsius, aiPlaced });
+    store.addThermometer(experiment.id, { id, ...spot, value, unit: TemperatureUnit.celsius, aiPlaced });
     store.selectFrameItem('thermometers', id);
     return id;
   };
@@ -1063,6 +1074,12 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     onAddAnnotation: onAddAnnotationFromMenu,
     onPickMeasuringArea,
     onPickThermometerType,
+    frame: {
+      expId: experiment.id,
+      buffer: cacheThermoArrayBufferRef.current[imgFrameIdxRef.current],
+      thermalData: isPhotoSet ? null : lineplotThermoData,
+      currFrameIndex: currFrameIdxRef.current,
+    },
     noClock: isPhotoSet,
     onDeleteAllAnnotations,
     hiddenOnFrame,
@@ -3113,6 +3130,12 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                   showDiff={showDiff}
                   refBuffer={cacheThermoArrayBufferRef.current[diffRefIndex]}
                   referenceId={timeReferenceId}
+                  frame={{
+                    expId: experiment.id,
+                    buffer: cacheThermoArrayBufferRef.current[imgFrameIdxRef.current],
+                    thermalData: isPhotoSet ? null : lineplotThermoData,
+                    currFrameIndex: currFrameIdxRef.current,
+                  }}
                 />
                 <Annotations
                   ref={annotationsRef}
@@ -3148,7 +3171,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                   buffer={cacheThermoArrayBufferRef.current[imgFrameIdxRef.current]}
                   thermalData={isPhotoSet ? null : lineplotThermoData}
                   currFrameIndex={currFrameIdxRef.current}
-                  onAddThermometer={() => addThermometerAt()}
+                  onAddThermometer={(overArea) => addThermometerAt(0.5, 0.5, false, overArea)}
                   still={isPhotoSet}
                 />
               </FrameTurn>
@@ -3247,7 +3270,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
             page={toolPage}
             availablePages={availablePages}
             onChangePage={goToPage}
-            onAddThermometer={() => addThermometerAt()}
+            onAddThermometer={(overArea) => addThermometerAt(0.5, 0.5, false, overArea)}
             viewMode={viewModesAvailable ? viewMode : undefined}
             onSetViewMode={changeViewMode}
             process={adjustUnavailable ? 'unavailable' : working ? 'open' : viewSettings ? 'on' : 'off'}

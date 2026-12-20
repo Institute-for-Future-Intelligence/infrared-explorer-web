@@ -157,7 +157,7 @@ const WorkspacePanel = ({ experiment, chart, sandboxDirty }: Props) => {
   useEffect(() => {
     const plotted =
       experiment.sourceType === ExperimentType.Photos
-        ? experiment.graphsOptions?.filter((o) => o !== ExperimentGraphOption.time)
+        ? experiment.graphsOptions?.filter((o) => o !== ExperimentGraphOption.time && o !== ExperimentGraphOption.rate)
         : experiment.graphsOptions;
     const opensOnCharts = EMBEDDED && visibleChartCount(plotted, experiment.chartSettings?.onPlayer) > 0;
     const pinnedTab = experiment.presentation?.tab;

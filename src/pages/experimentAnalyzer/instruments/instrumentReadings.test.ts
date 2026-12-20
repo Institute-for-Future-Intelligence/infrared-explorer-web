@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Pako from 'pako';
-import type { ProfileLine, Thermometer } from '../../../types';
+import { MeasuringAreaType, type ProfileLine, type Thermometer } from '../../../types';
 import { IR_ARRAY_HEIGHT as H, IR_ARRAY_WIDTH as W } from '../../../utils/constants';
 import { getDecodedFrame } from '../../../utils/thermalFrame';
 import { INSTRUMENT_SPECS, type InstrumentKind, type InstrumentStore } from '../../../measure/core/instruments';
@@ -44,6 +44,29 @@ test('a thermometer reads its temperature', () => {
   close(lines[0][1] as number, celsius(W / 2));
 });
 
+test('over a measuring area it also reads how uneven the area is, and its hottest and coldest', () => {
+  const over = {
+    id: 't',
+    x: 0.5,
+    y: 0.5,
+    measuringAreaType: MeasuringAreaType.Rectangle,
+    measuringAreaWidth: 0.5,
+    measuringAreaHeight: 0.5,
+  } as Thermometer;
+  const lines = read(instrument('thermometers', 'thermometer', over));
+  // (How fast it changes needs a clock: not on one frame.)
+  assert.deepEqual(
+    lines.map((l) => l[0]),
+    ['T', 'σ', 'Tmax', 'Tmin'],
+  );
+  const [mean, sd, max, min] = lines.map((l) => l[1] as number);
+  close(mean, celsius(W / 2));
+  assert.ok(sd > 0);
+  // Half the frame wide, on a slope of a tenth of a degree a pixel.
+  close(max - min, 0.1 * (W / 2));
+  close((max + min) / 2, mean);
+});
+
 test('a thermoruler reads the mean along it', () => {
   const ruler = { id: 'r', x1: 0.25, y1: 0.5, x2: 0.75, y2: 0.5 } as ProfileLine;
   const lines = read(instrument('profileLines', 'ruler', ruler));
@@ -80,18 +103,18 @@ test('a heat flow arrow reads its drop, its direction — toward the cold side �
 });
 
 test('a virtual sensor reads everything one frame gives, and nothing that needs a clock', () => {
-  const area = { id: 'a', kind: 'area', x1: 0.25, y1: 0.25, x2: 0.75, y2: 0.75 } as VirtualSensor;
+  const spread = { id: 'a', kind: 'spread', x1: 0.25, y1: 0.25, x2: 0.75, y2: 0.75 } as VirtualSensor;
   assert.deepEqual(
-    read(instrument('sensors', 'area', area)).map((l) => l[0]),
-    INSTRUMENT_SPECS.area.channels.map((c) => c.label),
+    read(instrument('sensors', 'spread', spread)).map((l) => l[0]),
+    INSTRUMENT_SPECS.spread.channels.map((c) => c.label),
   );
-  const rate = { id: 'k', kind: 'rate', x1: 0.5, y1: 0.5, x2: 0.5, y2: 0.5 } as VirtualSensor;
-  const lines = read(instrument('sensors', 'rate', rate));
+  const tracker = { id: 'k', kind: 'hotSpot', x1: 0.25, y1: 0.25, x2: 0.75, y2: 0.75 } as VirtualSensor;
+  const lines = read(instrument('sensors', 'hotSpot', tracker));
   assert.deepEqual(
     lines.map((l) => l[0]),
-    INSTRUMENT_SPECS.rate.channels.filter((c) => !c.time).map((c) => c.label),
+    INSTRUMENT_SPECS.hotSpot.channels.filter((c) => !c.time).map((c) => c.label),
   );
-  assert.ok(lines.length > 0 && lines.length < INSTRUMENT_SPECS.rate.channels.length);
+  assert.ok(lines.length > 0 && lines.length < INSTRUMENT_SPECS.hotSpot.channels.length);
 });
 
 test('without the frame every line is still there, with no value', () => {

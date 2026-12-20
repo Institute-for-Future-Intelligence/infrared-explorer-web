@@ -62,6 +62,9 @@ export function useAnalysisPersistence(experiment: Experiment, ready: boolean, o
       t.measuringAreaType ?? null,
       t.measuringAreaWidth ?? null,
       t.measuringAreaHeight ?? null,
+      // (Which of its readings it shows — its label's and the chart's — is saved with it.)
+      t.primary ?? null,
+      t.log ?? null,
     ];
     const snapshot = (state = useCommonStore.getState()) => {
       const exp = state.experimentMap.get(experiment.id);

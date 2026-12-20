@@ -19,7 +19,14 @@
  * sensor works on a still photo — unless it is marked `time`: a rate, a
  * speed, an energy, which need the frames before and after (sensorSeries).
  *
- * Pure, and it imports nothing: no theme, no React, no native — the website
+ * A thermometer is read here too, as a kind of its own ('thermometer'): its
+ * temperature, how fast that changes and — over a measuring area — how
+ * uneven the area is and its hottest and coldest points. It is not kept in a
+ * list of sensors (a recording has its thermometers where it always had
+ * them); instruments.ts makes the sensor a thermometer is read as.
+ *
+ * Pure: no theme, no React, no native, and of the app only regionSample.ts
+ * (the cells of a thermometer's measuring area) — the website
  * runs the same file (its scripts/sync-lab-core.mjs copies it to
  * src/measure/core/; edit it here, never there). Positions are normalized
  * (0..1 of the picture). Lengths are in pixels of the THERMAL frame until a
@@ -28,11 +35,20 @@
  * counter-clockwise positive, as in probeShapes.ts.
  */
 
+import {
+  type MeasureArea,
+  POINT_AREA,
+  type RegionSpec,
+  regionAverageCelsius,
+  regionSpec,
+} from './regionSample';
+
 // ---- What a sensor is ---------------------------------------------------------------------------------
 
 export type SensorKind =
+  // (A thermometer as this file reads it. Never one of a list of sensors: SENSOR_KINDS leaves it out.)
+  | 'thermometer'
   | 'delta'
-  | 'rate'
   | 'gradient'
   | 'flux'
   | 'front'
@@ -40,7 +56,6 @@ export type SensorKind =
   | 'edge'
   | 'ring'
   | 'loss'
-  | 'area'
   | 'isoArea'
   | 'hotSpot'
   | 'calorimeter'
@@ -176,6 +191,8 @@ export interface SensorChannel {
   time?: boolean;
   /** Needs a scale bar (and, for a heat flux, a conductivity) before it has a reading at all. */
   scale?: boolean;
+  /** Read only over a measuring area (VirtualSensor.areaA): at a point there is no such reading. */
+  area?: boolean;
   /**
    * What it is, where two kinds read the same thing under keys of their own: channels of the same
    * `meaning` are one reading, carried over when a sensor is turned from one kind into the other
@@ -287,8 +304,8 @@ export type SensorTypeGroup = 'region' | 'line' | 'pair';
  */
 export type ReadingKind =
   // of a spot
+  | 'thermometer'
   | 'temperature'
-  | 'stats'
   | 'distribution'
   | 'isotherm'
   | 'hotSpot'
@@ -390,6 +407,58 @@ const P = {
 };
 
 export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
+  // The thermometer: at a point, or over a measuring area (its `areaA`, about the point). An area sensor
+  // and a rate sensor were kinds of their own until 2026-12-18; they read the same place a thermometer
+  // reads, so what they read is a thermometer's own readings now (instruments.ts retiredSensors).
+  thermometer: {
+    kind: 'thermometer',
+    name: 'Thermometer',
+    typeName: 'Thermometer',
+    geometry: 'point',
+    group: 'region',
+    reading: 'thermometer',
+    what: 'The temperature at a point, or over a rectangle or an ellipse: the mean, how uneven it is (σ), its hottest and coldest points — and how fast it changes, dT/dt.',
+    use: 'How one place warms or cools: its curve against time is the first thing a recording shows. Its rate against a temperature difference is Newton’s law of cooling as a straight line.',
+    channels: [
+      {
+        key: 'T',
+        label: 'T',
+        name: 'Temperature',
+        quantity: 'temp',
+      },
+      {
+        key: 'sd',
+        label: 'σ',
+        name: 'Standard deviation (unevenness)',
+        quantity: 'dtemp',
+        area: true,
+      },
+      {
+        key: 'max',
+        label: 'Tmax',
+        name: 'Hottest temperature',
+        quantity: 'temp',
+        area: true,
+      },
+      {
+        key: 'min',
+        label: 'Tmin',
+        name: 'Coldest temperature',
+        quantity: 'temp',
+        area: true,
+      },
+      {
+        key: 'rate',
+        label: 'dT/dt',
+        name: 'Rate of temperature change',
+        quantity: 'rate',
+        signed: true,
+        time: true,
+        derive: { op: 'ddt', of: 'T' },
+      },
+    ],
+    params: [],
+  },
   delta: {
     kind: 'delta',
     name: 'Differential thermometer',
@@ -418,29 +487,6 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     ],
     params: [],
     probes: true,
-  },
-  rate: {
-    kind: 'rate',
-    name: 'Rate sensor',
-    typeName: 'Rate',
-    geometry: 'point',
-    group: 'time',
-    reading: 'temperature',
-    what: 'How fast a point is heating or cooling, dT/dt.',
-    use: 'Plotted against a temperature difference, Newton’s law of cooling is a straight line.',
-    channels: [
-      {
-        key: 'rate',
-        label: 'dT/dt',
-        name: 'Rate of temperature change',
-        quantity: 'rate',
-        signed: true,
-        time: true,
-        derive: { op: 'ddt', of: 'T' },
-      },
-      { key: 'T', label: 'T', name: 'Temperature', quantity: 'temp' },
-    ],
-    params: [],
   },
   gradient: {
     kind: 'gradient',
@@ -706,45 +752,6 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
       },
     ],
   },
-  area: {
-    kind: 'area',
-    name: 'Area sensor',
-    typeName: 'Area',
-    typeGroup: 'region',
-    geometry: 'box',
-    group: 'region',
-    reading: 'stats',
-    what: 'A region’s mean temperature, how uneven it is (σ), and its hottest and coldest points.',
-    use: 'How uniform a surface is, and how that changes: a plate warming up, a wall, a patch of skin.',
-    channels: [
-      {
-        key: 'mean',
-        label: 'T̄',
-        name: 'Mean temperature',
-        quantity: 'temp',
-        meaning: 'regionMean',
-      },
-      {
-        key: 'sd',
-        label: 'σ',
-        name: 'Standard deviation (unevenness)',
-        quantity: 'dtemp',
-      },
-      {
-        key: 'max',
-        label: 'Tmax',
-        name: 'Hottest temperature',
-        quantity: 'temp',
-      },
-      {
-        key: 'min',
-        label: 'Tmin',
-        name: 'Coldest temperature',
-        quantity: 'temp',
-      },
-    ],
-    params: [],
-  },
   isoArea: {
     kind: 'isoArea',
     name: 'Isotherm area sensor',
@@ -961,7 +968,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
   },
 };
 
-/** The kinds, in the order the library lists them. */
+/** The kinds a list of sensors keeps, in the order the library lists them. */
 export const SENSOR_KINDS: SensorKind[] = [
   'delta',
   'ring',
@@ -970,11 +977,9 @@ export const SENSOR_KINDS: SensorKind[] = [
   'front',
   'edge',
   'width',
-  'area',
   'spread',
   'isoArea',
   'hotSpot',
-  'rate',
   'calorimeter',
   'loss',
   'emissivity',
@@ -992,7 +997,15 @@ export const SENSOR_GROUPS: { group: SensorGroup; title: string }[] = [
 ];
 
 export const isSensorKind = (v: unknown): v is SensorKind =>
-  typeof v === 'string' && v in SENSOR_SPECS;
+  typeof v === 'string' && SENSOR_KINDS.includes(v as SensorKind);
+
+/**
+ * The kinds a list of sensors once kept and keeps no longer: an area sensor and a rate sensor are a
+ * thermometer's readings (2026-12-18). An entry of one is not a sensor (cleanSensor) and is not carried
+ * as one of a later version's either (unknownSensors): whoever reads the list makes the thermometer it
+ * is (instruments.ts retiredSensors) and writes the list without it.
+ */
+export const RETIRED_SENSOR_KINDS: readonly string[] = ['rate', 'area'];
 
 /** A sensor's parameter: the one it carries, else the kind's default (null where there is none). */
 export function sensorParam(
@@ -1056,17 +1069,22 @@ export function withSensorProbes<T extends VirtualSensor>(
 }
 
 /**
- * A sensor's channels: its kind's — or, for one that carries more probes than two, a difference for each
- * probe but the reference, named by the letters ("B−A", "C−A"), and then the reference's own temperature.
+ * A sensor's channels: its kind's — without those read only over a measuring area, where it has none (a
+ * thermometer at a point) — or, for one that carries more probes than two, a difference for each probe
+ * but the reference, named by the letters ("B−A", "C−A"), and then the reference's own temperature.
  */
 export function sensorChannels(
-  sensor: Pick<VirtualSensor, 'kind' | 'more'>,
+  sensor: Pick<VirtualSensor, 'kind' | 'more'> &
+    Partial<Pick<VirtualSensor, 'areaA'>>,
 ): SensorChannel[] {
   const spec = SENSOR_SPECS[sensor.kind];
   const extra = spec.probes
     ? Math.min(MAX_PROBES - 2, sensor.more?.length ?? 0)
     : 0;
-  if (!extra) return spec.channels;
+  if (!extra)
+    return sensor.areaA || !spec.channels.some(c => c.area)
+      ? spec.channels
+      : spec.channels.filter(c => !c.area);
   const ref = probeLetter(REFERENCE_PROBE);
   const out: SensorChannel[] = [];
   for (let index = 0; index < extra + 2; index++) {
@@ -1277,6 +1295,8 @@ export function unknownSensors(raw: unknown): unknown[] {
     if (!s || typeof s !== 'object') continue;
     if (typeof s.id !== 'string' || !s.id || seen.has(s.id)) continue;
     if (typeof s.kind !== 'string' || !s.kind || isSensorKind(s.kind)) continue;
+    // (A kind this version has retired is not a later version's: it is read as what it became.)
+    if (RETIRED_SENSOR_KINDS.includes(s.kind)) continue;
     seen.add(s.id);
     out.push(item);
   }
@@ -2688,33 +2708,41 @@ type Reader = (sensor: VirtualSensor, f: SensorFrame) => Taken;
 
 const taken = (): Taken => ({ values: {}, marks: {} });
 
-/** The temperature of a spot: a point's (the mean about it), or a region's mean. */
-const readTemperature: Reader = (sensor, f) => {
-  const out = taken();
-  if (SENSOR_SPECS[sensor.kind].geometry === 'point') {
-    out.values.T = probe(f, sensor.x1 * f.width, sensor.y1 * f.height);
-    return out;
+/**
+ * The cells of a thermometer's measuring area, as the app's thermometer takes them (regionSample.ts
+ * regionAverageCelsius, cell for cell and in its order): every cell of the box whose centre is in the
+ * rectangle, or in the ellipse — and, where not one of them has a reading, the cell under the centre.
+ */
+function eachAreaCell(
+  f: SensorFrame,
+  r: RegionSpec,
+  visit: (x: number, y: number, t: number) => void,
+): void {
+  let read = false;
+  for (let py = r.y0; py <= r.y1; py++) {
+    for (let px = r.x0; px <= r.x1; px++) {
+      if (r.ellipse) {
+        const dx = (px + 0.5 - r.ccx) / r.rx;
+        const dy = (py + 0.5 - r.ccy) / r.ry;
+        if (dx * dx + dy * dy > 1) continue;
+      }
+      const t = f.temps[py * f.width + px];
+      if (valid(t)) read = true;
+      visit(px, py, t);
+    }
   }
-  const stats = statsOf(spotPixels(f, sensor));
-  out.values.T = stats.mean;
-  out.mean = stats.mean;
-  out.pixels = stats.count;
-  return out;
-};
+  if (!read) visit(r.cx, r.cy, f.temps[r.cy * f.width + r.cx]);
+}
 
-/** A region's mean, how uneven it is, and its hottest and coldest places. */
-const readStats: Reader = (sensor, f) => {
-  const out = taken();
-  const { values, marks } = out;
-  const W = f.width;
-  const H = f.height;
-  const pixels = spotPixels(f, sensor);
-  const stats = statsOf(pixels);
-  values.mean = stats.mean;
-  values.sd = stats.sd;
-  // Its hottest and its coldest as a hot-spot tracker finds its spot — each pixel as the mean about
-  // it — so the two are places on the surface and not the frame's two noisiest pixels: the marker has
-  // somewhere steady to show them, and the two sensors say the same of the same region.
+/**
+ * A spot's hottest and coldest places, each pixel taken as the mean about it — so the two are places on
+ * the surface and not the frame's two noisiest pixels, and a marker has somewhere steady to show them.
+ * (A hot-spot tracker finds its spot the same way: the two say the same of the same region.)
+ */
+function extremesOf(
+  f: SensorFrame,
+  pixels: SpotPixels,
+): { max: number; min: number; hot: number; cold: number } {
   let mx = -Infinity;
   let mn = Infinity;
   let hot = -1;
@@ -2724,17 +2752,50 @@ const readStats: Reader = (sensor, f) => {
     if (!Number.isFinite(t)) return;
     if (t > mx) {
       mx = t;
-      hot = y * W + x;
+      hot = y * f.width + x;
     }
     if (t < mn) {
       mn = t;
-      cold = y * W + x;
+      cold = y * f.width + x;
     }
   });
-  values.max = hot >= 0 ? mx : NaN;
-  values.min = hot >= 0 ? mn : NaN;
-  // (A region all at one temperature has no hottest point, and no coldest.)
-  if (mx > mn) {
+  return { max: mx, min: mn, hot, cold };
+}
+
+/**
+ * What a thermometer reads: the pixel under its point — or, with a measuring area, the mean of the
+ * area's cells (the app's own thermometer, to the bit: regionSample.ts), how uneven they are, and the
+ * hottest and coldest places among them.
+ */
+const readThermometer: Reader = (sensor, f) => {
+  const out = taken();
+  const { values, marks } = out;
+  const W = f.width;
+  const H = f.height;
+  const cell = (px: number, py: number) => {
+    const t = f.temps[py * W + px];
+    return valid(t) ? t : NaN;
+  };
+  const area: MeasureArea = sensor.areaA
+    ? { kind: sensor.areaA.shape, w: sensor.areaA.w, h: sensor.areaA.h }
+    : POINT_AREA;
+  values.T = regionAverageCelsius(sensor.x1, sensor.y1, area, cell, W, H);
+  if (!sensor.areaA) return out;
+  values.sd = NaN;
+  values.max = NaN;
+  values.min = NaN;
+  // (An area of no size is read as its point: one pixel is neither uneven nor has two ends.)
+  const spec = regionSpec(sensor.x1, sensor.y1, area, W, H);
+  if (!spec) return out;
+  const pixels: SpotPixels = visit => eachAreaCell(f, spec, visit);
+  values.sd = statsOf(pixels).sd;
+  const { max, min, hot, cold } = extremesOf(f, pixels);
+  if (hot >= 0) {
+    values.max = max;
+    values.min = min;
+  }
+  // (An area all at one temperature has no hottest point, and no coldest.)
+  if (max > min) {
     const mark = (i: number) => ({
       x: ((i % W) + 0.5) / W,
       y: (Math.floor(i / W) + 0.5) / H,
@@ -2742,6 +2803,16 @@ const readStats: Reader = (sensor, f) => {
     marks.point = mark(hot);
     marks.cold = mark(cold);
   }
+  return out;
+};
+
+/** The temperature of a region: the mean of its pixels. */
+const readTemperature: Reader = (sensor, f) => {
+  const out = taken();
+  const stats = statsOf(spotPixels(f, sensor));
+  out.values.T = stats.mean;
+  out.mean = stats.mean;
+  out.pixels = stats.count;
   return out;
 };
 
@@ -2980,8 +3051,8 @@ const readEmissivity: Reader = (sensor, f) => {
 };
 
 const READINGS: Record<SensorReadingKind, Reader> = {
+  thermometer: readThermometer,
   temperature: readTemperature,
-  stats: readStats,
   distribution: readDistribution,
   isotherm: readIsotherm,
   hotSpot: readHotSpot,

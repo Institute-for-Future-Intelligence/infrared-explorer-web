@@ -4,13 +4,19 @@ import {
   INSTRUMENT_GROUPS,
   INSTRUMENT_KINDS,
   INSTRUMENT_SPECS,
+  THERMOMETER_TEMPERATURE,
   ThermometerSpot,
   becomesThermometer,
   firstReadingNeedsClock,
   isInstrumentKind,
   needsClock,
+  retiredSensors,
   sensorOfThermometer,
+  showsMoreThanTemperature,
+  thermometerAsSensor,
+  thermometerOfRetiredSensor,
   thermometerOfSensor,
+  thermometerPicks,
   thermometerTypes,
   usesLengthScale,
 } from './core/instruments';
@@ -29,6 +35,7 @@ import {
   primaryChannel,
   readSensor,
   sensorChannels,
+  sensorSeries,
   sensorTypeName,
   sensorTypes,
   sensorTypesOf,
@@ -39,12 +46,14 @@ import {
 } from './core/virtualSensors';
 
 describe('the list of instruments', () => {
-  test('twenty: the four basic ones and every sensor, each once', () => {
-    assert.equal(INSTRUMENT_KINDS.length, 20);
-    assert.equal(new Set(INSTRUMENT_KINDS).size, 20);
+  test('eighteen: the four basic ones and every sensor, each once', () => {
+    assert.equal(INSTRUMENT_KINDS.length, 18);
+    assert.equal(new Set(INSTRUMENT_KINDS).size, 18);
     for (const kind of ['thermometer', 'ruler', 'protractor', 'heatFlow', ...SENSOR_KINDS])
       assert.ok(isInstrumentKind(kind) && INSTRUMENT_KINDS.includes(kind), kind);
     assert.ok(!isInstrumentKind('spiral'));
+    // (An area sensor and a rate sensor were two more until 2026-12-18: both are the thermometer.)
+    assert.ok(!isInstrumentKind('area') && !isInstrumentKind('rate'));
     for (const kind of INSTRUMENT_KINDS) assert.equal(INSTRUMENT_SPECS[kind].kind, kind);
   });
 
@@ -52,7 +61,6 @@ describe('the list of instruments', () => {
     // (The table the arithmetic is looked up in — SENSOR_SPECS — and the one a menu or a catalog asks.)
     const table: Record<string, [string, string?]> = {
       delta: ['difference'],
-      rate: ['temperature'],
       emissivity: ['emissivity'],
       gradient: ['gradient', 'conduction'],
       front: ['front'],
@@ -60,7 +68,6 @@ describe('the list of instruments', () => {
       width: ['width'],
       ring: ['extremes'],
       scale: ['none'],
-      area: ['stats'],
       spread: ['distribution'],
       isoArea: ['isotherm'],
       hotSpot: ['hotSpot'],
@@ -77,6 +84,14 @@ describe('the list of instruments', () => {
       assert.equal(INSTRUMENT_SPECS[kind].conversion, conversion, kind);
       assert.equal('conversion' in INSTRUMENT_SPECS[kind], conversion != null, kind);
     }
+    // The thermometer's readings are the arithmetic's too: it is read there as a kind of its own.
+    assert.equal(INSTRUMENT_SPECS.thermometer.reading, 'thermometer');
+    assert.equal(INSTRUMENT_SPECS.thermometer.reading, SENSOR_SPECS.thermometer.reading);
+    assert.equal(INSTRUMENT_SPECS.thermometer.channels, SENSOR_SPECS.thermometer.channels);
+    assert.deepEqual(
+      INSTRUMENT_SPECS.thermometer.channels.map((c) => c.key),
+      ['T', 'sd', 'max', 'min', 'rate'],
+    );
   });
 
   test('a sensor’s row says what its own catalog says of it', () => {
@@ -128,16 +143,16 @@ describe('the list of instruments', () => {
       ['points', 'lines', 'areas'],
     );
     const of = (group: string) => INSTRUMENT_KINDS.filter((k) => INSTRUMENT_SPECS[k].group === group);
-    assert.deepEqual(of('points'), ['thermometer', 'delta', 'rate', 'emissivity']);
+    assert.deepEqual(of('points'), ['thermometer', 'delta', 'emissivity']);
     assert.deepEqual(of('lines'), ['ruler', 'protractor', 'ring', 'gradient', 'front', 'edge', 'width', 'scale']);
-    assert.deepEqual(of('areas'), ['heatFlow', 'flux', 'area', 'spread', 'isoArea', 'hotSpot', 'calorimeter', 'loss']);
+    assert.deepEqual(of('areas'), ['heatFlow', 'flux', 'spread', 'isoArea', 'hotSpot', 'calorimeter', 'loss']);
     // In the list, each group's kinds are together and in that order.
     assert.deepEqual(INSTRUMENT_KINDS, [...of('points'), ...of('lines'), ...of('areas')]);
   });
 
   test('which need a recording’s clock, and which a length scale', () => {
     assert.ok(!INSTRUMENT_KINDS.some(needsClock), 'every kind reads something from one picture');
-    assert.deepEqual(INSTRUMENT_KINDS.filter(firstReadingNeedsClock), ['rate', 'calorimeter']);
+    assert.deepEqual(INSTRUMENT_KINDS.filter(firstReadingNeedsClock), ['calorimeter']);
     // (An isotherm area reads in pixels² without one: it does not wait.)
     assert.deepEqual(INSTRUMENT_KINDS.filter(usesLengthScale), ['gradient', 'flux', 'loss']);
   });
@@ -152,7 +167,7 @@ const frame: SensorFrame = { temps, width: W, height: H };
 
 const area: VirtualSensor = {
   id: 'a',
-  kind: 'area',
+  kind: 'calorimeter',
   name: 'Plate',
   colorIndex: 3,
   x1: 0.2,
@@ -160,7 +175,7 @@ const area: VirtualSensor = {
   x2: 0.6,
   y2: 0.75,
   ellipse: true,
-  log: ['mean', 'sd'],
+  log: ['Q', 'T'],
 };
 
 describe('a region sensor and its types', () => {
@@ -169,17 +184,17 @@ describe('a region sensor and its types', () => {
       REGION_KINDS,
       SENSOR_KINDS.filter((k) => SENSOR_SPECS[k].geometry === 'box'),
     );
-    for (const kind of ['area', 'calorimeter', 'loss', 'isoArea', 'hotSpot', 'spread'] as const) {
+    for (const kind of ['calorimeter', 'loss', 'isoArea', 'hotSpot', 'spread'] as const) {
       assert.ok(REGION_KINDS.includes(kind), kind);
       assert.deepEqual(sensorTypes(kind), REGION_KINDS, kind);
     }
-    for (const kind of ['flux', 'ring', 'delta', 'rate', 'scale', 'front'] as const)
+    for (const kind of ['flux', 'ring', 'delta', 'scale', 'front', 'thermometer'] as const)
       assert.ok(!isRegionKind(kind), kind);
-    for (const kind of ['flux', 'ring', 'rate', 'scale'] as const) assert.deepEqual(sensorTypes(kind), [], kind);
+    for (const kind of ['flux', 'ring', 'scale', 'thermometer'] as const) assert.deepEqual(sensorTypes(kind), [], kind);
   });
 
   test('a type is named by its kind, and no two alike', () => {
-    assert.equal(sensorTypeName('area'), 'Area');
+    assert.equal(sensorTypeName('calorimeter'), 'Calorimeter');
     assert.equal(sensorTypeName('isoArea'), 'Isotherm Area');
     assert.equal(sensorTypeName('loss'), 'Heat Loss');
     assert.equal(sensorTypeName('hotSpot'), 'Hot-spot Tracker');
@@ -193,7 +208,7 @@ describe('a region sensor and its types', () => {
   });
 
   test('another type is the same region under the same name, its label on the new type’s first reading', () => {
-    const loss: VirtualSensor = asSensorType({ ...area, primary: 'sd' }, 'loss', frame);
+    const loss: VirtualSensor = asSensorType({ ...area, primary: 'P' }, 'loss', frame);
     assert.equal(loss.kind, 'loss');
     for (const key of ['id', 'name', 'colorIndex', 'x1', 'y1', 'x2', 'y2', 'ellipse'] as const)
       assert.equal(loss[key], area[key], key);
@@ -204,16 +219,15 @@ describe('a region sensor and its types', () => {
     assert.deepEqual(readSensor(loss, frame).values, readSensor({ id: 'b', ...placed }, frame).values);
     // Nothing in it a document refuses.
     assert.deepEqual(cleanSensor(loss), loss);
-    assert.equal(area.kind, 'area');
-    assert.deepEqual(area.log, ['mean', 'sd']);
+    assert.equal(area.kind, 'calorimeter');
+    assert.deepEqual(area.log, ['Q', 'T']);
   });
 
   test('on the chart, a reading the new type takes too stays; one it does not is the new type’s first', () => {
     const drawn = (s: VirtualSensor) => loggedChannels(s).map((c) => c.key);
     // The region's mean temperature is the same reading under each type's own key.
     assert.deepEqual(drawn(asSensorType(area, 'loss', frame)), ['q', 'T']);
-    assert.deepEqual(drawn(asSensorType({ ...area, log: ['mean'] }, 'loss', frame)), ['T']);
-    assert.deepEqual(drawn(asSensorType({ ...area, kind: 'loss', log: ['T'] }, 'area', frame)), ['mean']);
+    assert.deepEqual(drawn(asSensorType({ ...area, log: ['T'] }, 'loss', frame)), ['T']);
     assert.deepEqual(drawn(asSensorType({ ...area, kind: 'loss', log: ['T'] }, 'calorimeter', frame)), ['T']);
     // A key by itself carries nothing: P is what a surface gives off, or what a mass takes in.
     assert.deepEqual(drawn(asSensorType({ ...area, kind: 'loss', log: ['P', 'T'] }, 'calorimeter', frame)), ['Q', 'T']);
@@ -248,9 +262,11 @@ describe('a region sensor and its types', () => {
 
   test('a sensor changes type only to a type of its own group', () => {
     const ring: VirtualSensor = { id: 'r', kind: 'ring', x1: 0.5, y1: 0.5, x2: 0.7, y2: 0.5 };
-    assert.equal(asSensorType(ring, 'area', frame), ring);
+    assert.equal(asSensorType(ring, 'spread', frame), ring);
     assert.equal(asSensorType(area, 'flux', frame), area);
-    assert.equal(asSensorType(area, 'area', frame), area);
+    assert.equal(asSensorType(area, 'calorimeter', frame), area);
+    // The thermometer is no type of a sensor's: that turn goes to another store (thermometerOfSensor).
+    assert.equal(asSensorType(area, 'thermometer', frame), area);
     assert.equal(asSensorType(area, 'front', frame), area);
   });
 });
@@ -294,12 +310,12 @@ describe('the line sensors and the pair sensors have types too', () => {
 });
 
 describe('which reading the label shows, and which the chart draws, are two picks', () => {
-  const plain: VirtualSensor = { id: 'a', kind: 'area', x1: 0.2, y1: 0.25, x2: 0.6, y2: 0.75 };
+  const plain: VirtualSensor = { id: 'a', kind: 'hotSpot', x1: 0.2, y1: 0.25, x2: 0.6, y2: 0.75 };
   const drawn = (s: VirtualSensor) => loggedChannels(s).map((c) => c.key);
 
   test('with nothing said, both are the reading the kind is named for', () => {
-    assert.equal(primaryChannel(plain)?.key, 'mean');
-    assert.deepEqual(drawn(plain), ['mean']);
+    assert.equal(primaryChannel(plain)?.key, 'T');
+    assert.deepEqual(drawn(plain), ['T']);
     assert.equal(primaryChannel({ ...plain, kind: 'scale' }), null);
     // A differential thermometer draws every difference; each probe writes its own reading.
     const delta: VirtualSensor = { ...plain, kind: 'delta', more: [{ x: 0.5, y: 0.5 }] };
@@ -307,16 +323,16 @@ describe('which reading the label shows, and which the chart draws, are two pick
   });
 
   test('a sensor from before the label had a pick of its own shows the first reading it draws', () => {
-    assert.equal(primaryChannel({ ...plain, log: ['max', 'sd'] })?.key, 'sd');
-    assert.equal(primaryChannel({ ...plain, log: ['max'] })?.key, 'max');
+    assert.equal(primaryChannel({ ...plain, log: ['y', 'x'] })?.key, 'x');
+    assert.equal(primaryChannel({ ...plain, log: ['y'] })?.key, 'y');
   });
 
   test('the label’s pick changes nothing on the chart', () => {
-    const picked = withPrimary({ ...plain, log: ['mean', 'max'] }, 'min');
-    assert.equal(primaryChannel(picked)?.key, 'min');
-    assert.deepEqual(drawn(picked), ['mean', 'max']);
-    assert.deepEqual(drawn(withPrimary(plain, 'sd')), ['mean']);
-    assert.ok(!('log' in withPrimary(plain, 'sd')));
+    const picked = withPrimary({ ...plain, log: ['T', 'y'] }, 'speed');
+    assert.equal(primaryChannel(picked)?.key, 'speed');
+    assert.deepEqual(drawn(picked), ['T', 'y']);
+    assert.deepEqual(drawn(withPrimary(plain, 'x')), ['T']);
+    assert.ok(!('log' in withPrimary(plain, 'x')));
     // A reading it does not take is no pick.
     assert.equal(withPrimary(plain, 'q'), plain);
     assert.deepEqual(cleanSensor(picked), picked);
@@ -325,18 +341,18 @@ describe('which reading the label shows, and which the chart draws, are two pick
 
   test('a reading switched on or off on the chart leaves the label where it was', () => {
     // The label followed the list: what it shows is written down before the list changes.
-    const old = { ...plain, log: ['sd', 'max'] };
-    const without = withLogged(old, 'sd', false);
-    assert.deepEqual(drawn(without), ['max']);
-    assert.equal(primaryChannel(without)?.key, 'sd');
-    const more = withLogged(plain, 'max', true);
-    assert.deepEqual(drawn(more), ['mean', 'max']);
-    assert.equal(primaryChannel(more)?.key, 'mean');
+    const old = { ...plain, log: ['x', 'y'] };
+    const without = withLogged(old, 'x', false);
+    assert.deepEqual(drawn(without), ['y']);
+    assert.equal(primaryChannel(without)?.key, 'x');
+    const more = withLogged(plain, 'y', true);
+    assert.deepEqual(drawn(more), ['T', 'y']);
+    assert.equal(primaryChannel(more)?.key, 'T');
     // In the kind's own order, whatever order they were switched on in.
-    assert.deepEqual(drawn(withLogged(withLogged(plain, 'min', true), 'sd', true)), ['mean', 'sd', 'min']);
+    assert.deepEqual(drawn(withLogged(withLogged(plain, 'speed', true), 'x', true)), ['T', 'x', 'speed']);
     assert.equal(withLogged(plain, 'q', true), plain);
     // A pick of its own is left alone.
-    assert.equal(withLogged(withPrimary(plain, 'min'), 'mean', false).primary, 'min');
+    assert.equal(withLogged(withPrimary(plain, 'speed'), 'T', false).primary, 'speed');
     // A sensor of probes has no one reading on its label, and gets none.
     const delta: VirtualSensor = { ...plain, kind: 'delta' };
     assert.ok(!('primary' in withLogged(delta, 'T', true)));
@@ -344,18 +360,18 @@ describe('which reading the label shows, and which the chart draws, are two pick
   });
 
   test('every reading can be switched off: the sensor is still read, and one can be switched on again', () => {
-    const none = withLogged(plain, 'mean', false);
+    const none = withLogged(plain, 'T', false);
     assert.deepEqual(none.log, []);
     assert.deepEqual(drawn(none), []);
-    assert.equal(primaryChannel(none)?.key, 'mean');
-    assert.ok(Number.isFinite(readSensor(none, frame).values.mean));
+    assert.equal(primaryChannel(none)?.key, 'T');
+    assert.ok(Number.isFinite(readSensor(none, frame).values.T));
     // A document keeps the empty list — it is not the same as no list.
     assert.deepEqual(cleanSensor(none), none);
     assert.deepEqual(cleanSensor({ ...plain, log: [] })?.log, []);
-    assert.deepEqual(drawn(withLogged(none, 'max', true)), ['max']);
+    assert.deepEqual(drawn(withLogged(none, 'y', true)), ['y']);
     // A list that names nothing the sensor reads is no list: its default again.
     assert.ok(!('log' in cleanSensor({ ...plain, log: ['q', 7] })!));
-    assert.deepEqual(drawn({ ...plain, log: ['q'] }), ['mean']);
+    assert.deepEqual(drawn({ ...plain, log: ['q'] }), ['T']);
   });
 
   test('the same reading under two kinds’ own keys is marked as one', () => {
@@ -363,7 +379,6 @@ describe('which reading the label shows, and which the chart draws, are two pick
       sensorChannels({ kind })
         .filter((c) => c.meaning)
         .map((c) => [c.key, c.meaning]);
-    assert.deepEqual(meant('area'), [['mean', 'regionMean']]);
     assert.deepEqual(meant('loss'), [['T', 'regionMean']]);
     assert.deepEqual(meant('calorimeter'), [['T', 'regionMean']]);
     // A hot-spot tracker's T is the spot's, not the region's mean.
@@ -377,9 +392,9 @@ describe('which reading the label shows, and which the chart draws, are two pick
 });
 
 describe('what a list holds of kinds this version does not know', () => {
-  const known: VirtualSensor = { id: 'k', kind: 'rate', x1: 0.5, y1: 0.5, x2: 0.5, y2: 0.5 };
+  const known: VirtualSensor = { id: 'k', kind: 'hotSpot', x1: 0.4, y1: 0.4, x2: 0.6, y2: 0.6 };
   const later = { id: 'u', kind: 'spectrum', x1: 0.1, y1: 0.1, x2: 0.2, y2: 0.2, bands: [1, 2, 3], nested: { a: 1 } };
-  const raw = [later, known, { id: 'broken', kind: 'area' }, null, 7, { kind: 'spectrum' }, { ...later, bands: [] }];
+  const raw = [later, known, { id: 'broken', kind: 'spread' }, null, 7, { kind: 'spectrum' }, { ...later, bands: [] }];
 
   test('it is neither drawn nor read', () => {
     assert.deepEqual(cleanSensors(raw), [known]);
@@ -394,7 +409,7 @@ describe('what a list holds of kinds this version does not know', () => {
 
   test('a list written back carries it, after the ones this version knows', () => {
     const moved = { ...known, x1: 0.6 };
-    const added: VirtualSensor = { id: 'n', kind: 'area', x1: 0.1, y1: 0.1, x2: 0.3, y2: 0.3 };
+    const added: VirtualSensor = { id: 'n', kind: 'spread', x1: 0.1, y1: 0.1, x2: 0.3, y2: 0.3 };
     const kept = sensorsToKeep([moved, added], raw);
     assert.deepEqual(kept, [moved, added, later]);
     // …and again from that list: nothing is doubled, nothing drifts.
@@ -403,6 +418,15 @@ describe('what a list holds of kinds this version does not know', () => {
     assert.deepEqual(sensorsToKeep([], kept), [later]);
     // An id this version has since given to a sensor of its own is that sensor's.
     assert.deepEqual(sensorsToKeep([{ ...known, id: 'u' }], raw), [{ ...known, id: 'u' }]);
+  });
+
+  test('a rate or an area sensor is not such a kind: it is a thermometer now, and the list goes on without it', () => {
+    const rate = { id: 'r', kind: 'rate', x1: 0.5, y1: 0.5, x2: 0.5, y2: 0.5 };
+    const region = { id: 'g', kind: 'area', x1: 0.1, y1: 0.1, x2: 0.3, y2: 0.3 };
+    const old = [rate, later, region, known];
+    assert.deepEqual(cleanSensors(old), [known]);
+    assert.deepEqual(unknownSensors(old), [later]);
+    assert.deepEqual(sensorsToKeep(cleanSensors(old), old), [known, later]);
   });
 });
 
@@ -413,22 +437,15 @@ describe('a thermometer and the sensors that read the same place', () => {
   const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-12, `${a} ≈ ${b}`);
 
   test('which may become which', () => {
-    assert.deepEqual(thermometerTypes('point'), ['rate']);
+    assert.deepEqual(thermometerTypes('point'), []);
     assert.deepEqual(thermometerTypes('rect'), REGION_KINDS);
     assert.deepEqual(thermometerTypes('ellipse'), REGION_KINDS);
-    for (const kind of SENSOR_KINDS)
-      assert.equal(becomesThermometer(kind), kind === 'rate' || isRegionKind(kind), kind);
-    // A thermometer at a point is no region, and one over an area no rate sensor.
-    assert.equal(sensorOfThermometer(point, 'area'), null);
-    assert.equal(sensorOfThermometer(rect, 'rate'), null);
+    for (const kind of SENSOR_KINDS) assert.equal(becomesThermometer(kind), isRegionKind(kind), kind);
+    // A thermometer at a point is no region — it has no other type — and one over an area no line.
+    assert.equal(sensorOfThermometer(point, 'spread'), null);
     assert.equal(sensorOfThermometer(rect, 'gradient'), null);
+    assert.equal(sensorOfThermometer(rect, 'thermometer'), null);
     assert.equal(thermometerOfSensor({ kind: 'gradient', x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 }), null);
-  });
-
-  test('a point: a rate sensor there, with its temperature still on the chart', () => {
-    const made = sensorOfThermometer(point, 'rate')!;
-    assert.deepEqual(made, { kind: 'rate', x1: 0.4, y1: 0.6, x2: 0.4, y2: 0.6, log: ['rate', 'T'] });
-    assert.deepEqual(thermometerOfSensor(made), { x: 0.4, y: 0.6, area: 'point', width: 0, height: 0 });
   });
 
   test('an area: the same rectangle or ellipse, there and back', () => {
@@ -455,8 +472,6 @@ describe('a thermometer and the sensors that read the same place', () => {
 
   test('the mean it read stays on the chart where the new kind reads it', () => {
     const logged = (kind: (typeof REGION_KINDS)[number]) => sensorOfThermometer(rect, kind)!.log;
-    // An area sensor's first reading IS the mean: nothing to add.
-    assert.equal(logged('area'), undefined);
     assert.deepEqual(logged('loss'), [SENSOR_SPECS.loss.channels[0].key, 'T']);
     assert.deepEqual(logged('calorimeter'), [SENSOR_SPECS.calorimeter.channels[0].key, 'T']);
     // These read no mean temperature: their own first reading alone.
@@ -468,7 +483,7 @@ describe('a thermometer and the sensors that read the same place', () => {
   });
 
   test('what hangs off the picture is cut away', () => {
-    const made = sensorOfThermometer({ x: 0.05, y: 0.95, area: 'rect', width: 0.3, height: 0.3 }, 'area')!;
+    const made = sensorOfThermometer({ x: 0.05, y: 0.95, area: 'rect', width: 0.3, height: 0.3 }, 'spread')!;
     assert.deepEqual([made.x1, made.y2], [0, 1]);
     near(made.x2, 0.2);
     near(made.y1, 0.8);
@@ -479,10 +494,162 @@ describe('a thermometer and the sensors that read the same place', () => {
     assert.ok(typeof made.threshold === 'number' && Number.isFinite(made.threshold));
     assert.equal(
       made.threshold,
-      asSensorType({ id: 'x', ...sensorOfThermometer(rect, 'area')! }, 'isoArea', frame).threshold,
+      asSensorType({ id: 'x', ...sensorOfThermometer(rect, 'spread')! }, 'isoArea', frame).threshold,
     );
     // …and none without a frame, nor for a kind that has no such number.
     assert.equal(sensorOfThermometer(rect, 'isoArea')!.threshold, undefined);
-    assert.equal(sensorOfThermometer(rect, 'area', frame)!.threshold, undefined);
+    assert.equal(sensorOfThermometer(rect, 'spread', frame)!.threshold, undefined);
+  });
+});
+
+describe('a thermometer read as a sensor', () => {
+  const point: ThermometerSpot = { x: 0.4, y: 0.6, area: 'point', width: 0.15, height: 0.15 };
+  const rect: ThermometerSpot = { x: 0.5, y: 0.5, area: 'rect', width: 0.2, height: 0.3 };
+  const keys = (s: VirtualSensor) => sensorChannels(s).map((c) => c.key);
+  const drawn = (s: VirtualSensor) => loggedChannels(s).map((c) => c.key);
+
+  test('at its point, its measuring area that point’s; its temperature always on the chart', () => {
+    const at = thermometerAsSensor(point, null, 't1');
+    assert.deepEqual(at, { id: 't1', kind: 'thermometer', x1: 0.4, y1: 0.6, x2: 0.4, y2: 0.6, log: ['T'] });
+    assert.deepEqual(keys(at), ['T', 'rate']);
+    const over = thermometerAsSensor(rect, undefined, 't2');
+    assert.deepEqual(over.areaA, { shape: 'rect', w: 0.2, h: 0.3 });
+    assert.deepEqual(keys(over), ['T', 'sd', 'max', 'min', 'rate']);
+    assert.equal(primaryChannel(over)?.key, THERMOMETER_TEMPERATURE);
+    assert.deepEqual(drawn(over), ['T']);
+    // It is not a sensor a list keeps.
+    assert.equal(cleanSensor(over), null);
+  });
+
+  test('what was picked on it is read back, less what it cannot read', () => {
+    const picked = thermometerAsSensor(rect, { primary: 'sd', log: ['max', 'rate', 'nonsense'] }, 't');
+    assert.equal(primaryChannel(picked)?.key, 'sd');
+    assert.deepEqual(drawn(picked), ['T', 'max', 'rate']);
+    // At a point there is no area to be uneven: the pick is none, and its temperature shows.
+    const bare = thermometerAsSensor(point, { primary: 'sd', log: ['T', 'max', 'rate'] }, 't');
+    assert.equal(primaryChannel(bare)?.key, 'T');
+    assert.deepEqual(drawn(bare), ['T', 'rate']);
+  });
+
+  test('what it keeps of the picks: nothing for its temperature alone', () => {
+    const plain = thermometerAsSensor(rect, null, 't');
+    assert.deepEqual(thermometerPicks(plain), {});
+    assert.deepEqual(thermometerPicks(withPrimary(plain, 'T')), {});
+    assert.deepEqual(thermometerPicks(withPrimary(plain, 'max')), { primary: 'max' });
+    assert.deepEqual(thermometerPicks(withLogged(plain, 'rate', true)), { log: ['T', 'rate'] });
+    // Its temperature cannot be taken off the chart: read back, it is there again.
+    const off = withLogged(withLogged(plain, 'sd', true), 'T', false);
+    const kept = thermometerPicks(off);
+    assert.deepEqual(kept.log, ['T', 'sd']);
+    assert.deepEqual(drawn(thermometerAsSensor(rect, kept, 't')), ['T', 'sd']);
+    // There and back is the same sensor.
+    const full = thermometerAsSensor(rect, { primary: 'min', log: ['T', 'sd', 'min'] }, 't');
+    assert.deepEqual(thermometerAsSensor(rect, thermometerPicks(full), 't'), full);
+  });
+
+  test('one that shows more than its temperature says so', () => {
+    assert.equal(showsMoreThanTemperature(point, null), false);
+    assert.equal(showsMoreThanTemperature(rect, {}), false);
+    assert.equal(showsMoreThanTemperature(rect, { primary: 'T', log: ['T'] }), false);
+    assert.equal(showsMoreThanTemperature(point, { log: ['T', 'rate'] }), true);
+    assert.equal(showsMoreThanTemperature(rect, { primary: 'sd' }), true);
+    // A pick it cannot read — an area's, on a thermometer at a point — shows nothing more.
+    assert.equal(showsMoreThanTemperature(point, { primary: 'sd', log: ['max'] }), false);
+  });
+
+  test('its rate is the slope of its temperature', () => {
+    const s = thermometerAsSensor(point, { log: ['T', 'rate'] }, 't');
+    const times = [0, 1, 2, 3, 4];
+    const warming = (k: number): SensorFrame => ({ temps: temps.map((t) => t + 0.5 * k), width: W, height: H });
+    const series = sensorSeries(
+      s,
+      times,
+      times.map((k) => readSensor(s, warming(k))),
+    );
+    for (const v of series.rate) assert.ok(Math.abs(v - 0.5) < 1e-4, String(v));
+  });
+});
+
+describe('the two sensors that are the thermometer now', () => {
+  test('a rate sensor: a thermometer at its point, its label on the rate', () => {
+    const made = thermometerOfRetiredSensor({
+      id: 'r',
+      kind: 'rate',
+      name: ' Rod ',
+      colorIndex: 2,
+      x1: 0.4,
+      y1: 0.6,
+      x2: 0.4,
+      y2: 0.6,
+    })!;
+    assert.deepEqual(made, {
+      id: 'r',
+      name: 'Rod',
+      colorIndex: 2,
+      spot: { x: 0.4, y: 0.6, area: 'point', width: 0, height: 0 },
+      picks: { primary: 'rate', log: ['T', 'rate'] },
+    });
+    // One that also drew its temperature and showed it on its label.
+    const both = thermometerOfRetiredSensor({
+      id: 'r',
+      kind: 'rate',
+      x1: 0.4,
+      y1: 0.6,
+      x2: 0.4,
+      y2: 0.6,
+      log: ['rate', 'T'],
+      primary: 'T',
+    })!;
+    assert.deepEqual(both.picks, { log: ['T', 'rate'] });
+  });
+
+  test('an area sensor: a thermometer over its rectangle or ellipse, showing what it showed', () => {
+    const region = { id: 'g', kind: 'area', x1: 0.2, y1: 0.25, x2: 0.6, y2: 0.75, ellipse: true };
+    const made = thermometerOfRetiredSensor(region)!;
+    assert.equal(made.spot.area, 'ellipse');
+    for (const [key, value] of [
+      ['x', 0.4],
+      ['y', 0.5],
+      ['width', 0.4],
+      ['height', 0.5],
+    ] as const)
+      assert.ok(Math.abs(made.spot[key] - value) < 1e-12, key);
+    // With nothing said it showed its mean: the thermometer's temperature, and nothing to keep.
+    assert.deepEqual(made.picks, {});
+    assert.equal('name' in made, false);
+    const picked = thermometerOfRetiredSensor({
+      ...region,
+      ellipse: false,
+      log: ['mean', 'sd', 'max'],
+      primary: 'max',
+    })!;
+    assert.equal(picked.spot.area, 'rect');
+    assert.deepEqual(picked.picks, { primary: 'max', log: ['T', 'sd', 'max'] });
+    // One that drew nothing still showed its first reading on its label.
+    assert.deepEqual(thermometerOfRetiredSensor({ ...region, log: [] })!.picks, {});
+    assert.deepEqual(thermometerOfRetiredSensor({ ...region, log: ['sd'] })!.picks, {
+      primary: 'sd',
+      log: ['T', 'sd'],
+    });
+  });
+
+  test('nothing else is one, and a list gives each once', () => {
+    assert.equal(thermometerOfRetiredSensor({ id: 'k', kind: 'hotSpot', x1: 0.4, y1: 0.4, x2: 0.6, y2: 0.6 }), null);
+    assert.equal(thermometerOfRetiredSensor({ id: 'b', kind: 'area' }), null);
+    assert.equal(thermometerOfRetiredSensor({ kind: 'rate', x1: 0, y1: 0, x2: 0, y2: 0 }), null);
+    assert.equal(thermometerOfRetiredSensor(null), null);
+    const rate = { id: 'r', kind: 'rate', x1: 0.5, y1: 0.5, x2: 0.5, y2: 0.5 };
+    const list = [
+      rate,
+      { id: 'k', kind: 'hotSpot', x1: 0.4, y1: 0.4, x2: 0.6, y2: 0.6 },
+      { ...rate },
+      { ...rate, id: 'q' },
+      7,
+    ];
+    assert.deepEqual(
+      retiredSensors(list).map((r) => r.id),
+      ['r', 'q'],
+    );
+    assert.deepEqual(retiredSensors(undefined), []);
   });
 });

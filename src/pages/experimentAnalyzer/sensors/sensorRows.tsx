@@ -2,6 +2,7 @@ import { ReactNode, useDeferredValue, useMemo } from 'react';
 import {
   CartesianGrid,
   Customized,
+  Label,
   Line,
   LineChart,
   ReferenceArea,
@@ -27,7 +28,7 @@ import {
   shownValue,
   withLogged,
 } from '../../../measure/core/virtualSensors';
-import { chartChrome, TOOLTIP_BG } from '../charts/chartLabels';
+import { chartChrome, renderYAxisTitle, TOOLTIP_BG } from '../charts/chartLabels';
 import FitCurves from '../charts/fitCurves';
 import {
   STRIP_Y_AXIS_WIDTH,
@@ -44,14 +45,19 @@ import {
 } from './sensorReadings';
 import { isToggleClick } from '../frameItemSelection';
 import {
-  onDark,
-  selectSensor,
-  sensorLabel,
-  updateSensor,
-  useEmphasizedSensors,
-  useSensorUi,
-  useSensors,
-} from './sensorStore';
+  TEMPERATURE,
+  hoverChartSensor,
+  isThermometerSensor,
+  onOwnChart,
+  placeInStore,
+  selectChartSensor,
+  updateChartSensor,
+  useChartEmphasis,
+  useChartSensors,
+} from '../instruments/thermometerReadings';
+import { onDark, sensorLabel } from './sensorStore';
+import { stripAxisTitle, stripTick, stripTickScale, stripValueAxis } from './stripValueAxis';
+import { useBoxHeight } from './useBoxHeight';
 
 /** One line of a strip: one reading of one sensor. */
 interface Curve {
@@ -75,8 +81,42 @@ interface Row {
   strips: { axis: string; curves: Curve[] }[];
 }
 
-// An axis tick: to four figures, so two ticks a twentieth of a degree apart are not written alike.
+// A time tick of the rows' own axis: to four figures.
 const tidy = (v: number) => String(Number(v.toPrecision(4)));
+
+// The band over a strip's plot where its value axis says what it is of ("ΔT (°C)"), as every chart's does.
+const STRIP_TITLE_BAND = 22;
+// Under a strip: room for the half of a tick's label that hangs below the lowest tick.
+const STRIP_FOOT = 7;
+// What the time axis's ticks take under the last strip, where the strips write them themselves.
+const TIME_TICKS_HEIGHT = 34;
+
+/** The least and the greatest of what a strip draws, over the whole run (±Infinity: nothing read). */
+const stripRange = (table: Record<string, number | null>[], curves: Curve[]): [number, number] => {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const line of table)
+    for (const curve of curves) {
+      const v = line[curve.id];
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+  return [min, max];
+};
+
+/**
+ * A strip's box, measured: its value axis is made for the height it has (stripValueAxis.ts) — a strip is
+ * a few dozen pixels tall among many, and the whole chart when it is the only thing T(t) has to draw.
+ */
+const StripBox = ({ children }: { children: (height: number) => ReactNode }) => {
+  const { ref, height } = useBoxHeight();
+  return (
+    <div className="vsensor-log-plot" ref={ref}>
+      {children(height)}
+    </div>
+  );
+};
 
 const StripTooltip = ({
   active,
@@ -176,7 +216,8 @@ interface Props {
 }
 
 /**
- * The sensors' rows of a time chart: for each virtual sensor on the frame, a heading — its name in its
+ * The sensors' rows of a time chart: for each virtual sensor on the frame — and each thermometer that shows
+ * more than its temperature (instruments/thermometerReadings.ts: it is read as a sensor here) — a heading — its name in its
  * colour, the instrument it is, and EVERY reading it takes as a key with what it reads on the frame on
  * screen — and under it its own strip, with the readings switched on as curves (readings of another unit
  * in a second strip). A press on a key switches that reading on or off on the chart: any number of them,
@@ -206,13 +247,12 @@ const SensorRows = ({
   onHover,
   fits,
 }: Props) => {
-  const liveSensors = useSensors(expId);
+  const liveSensors = useChartSensors(expId);
   // A drag changes a sensor at every move; the curves follow a beat behind so the drag itself stays smooth.
   const sensors = useDeferredValue(liveSensors);
   const unit = useCommonStore((s) => s.temperatureUnit);
   const fahrenheit = isFahrenheit(unit);
-  const emphasis = useEmphasizedSensors();
-  const hover = useSensorUi((s) => s.hover);
+  const emphasis = useChartEmphasis();
   const chrome = chartChrome(onPlayer);
   const cal = useMemo(() => calibrationOf(sensors), [sensors]);
 
@@ -220,8 +260,9 @@ const SensorRows = ({
   const built = useMemo(() => {
     const rows: Row[] = [];
     const table: Record<string, number | null>[] = [];
-    sensors.forEach((sensor, place) => {
+    sensors.forEach((sensor, index) => {
       if (!SENSOR_SPECS[sensor.kind].channels.length) return;
+      const place = placeInStore(sensors, index);
       const row: Row = { sensor, place, strips: [] };
       rows.push(row);
       const channels = loggedChannels(sensor).filter((c) => !elsewhere?.(c));
@@ -286,7 +327,7 @@ const SensorRows = ({
   // the curves are drawn from.)
   const toggle = (id: string, key: string, on: boolean) => {
     const sensor = liveSensors.find((s) => s.id === id);
-    if (sensor) updateSensor(expId, withLogged(sensor, key, on));
+    if (sensor) updateChartSensor(expId, withLogged(sensor, key, on));
   };
   const lastStrip = [...rows].reverse().find((r) => r.strips.length > 0);
 
@@ -311,9 +352,9 @@ const SensorRows = ({
                 at the heading points at the sensor on the picture; a click selects it. */}
             <div
               className={`vsensor-hit vsensor-log-head${n === 0 && cornerRoom ? ' is-first' : ''}${dim ? ' is-dim' : ''}`}
-              onPointerEnter={() => hover(sensor.id)}
-              onPointerLeave={() => hover(null)}
-              onClick={(e) => selectSensor(sensor.id, isToggleClick(e) ? 'toggle' : 'only')}
+              onPointerEnter={() => hoverChartSensor(sensor, true)}
+              onPointerLeave={() => hoverChartSensor(sensor, false)}
+              onClick={(e) => selectChartSensor(sensor, isToggleClick(e))}
             >
               <span
                 className="vsensor-log-name"
@@ -326,12 +367,16 @@ const SensorRows = ({
               </span>
               <span className="vsensor-log-kind">{spec.name}</span>
               {sensorChannels(sensor).map((channel) => {
+                // (A thermometer's dT/dt is the dT/dt chart's, with every other thermometer's: no key here.)
+                if (onOwnChart(sensor, channel)) return null;
                 const on = drawn.has(channel.key);
                 const value = values?.[channel.key] ?? NaN;
                 const waits = waitsFor(sensor, channel, cal);
                 const curve = curveOf(channel.key);
                 const above = !!elsewhere?.(channel);
                 const where = above ? ' with the temperatures above' : '';
+                // A thermometer's temperature is the curve it always has: there is nothing to switch.
+                const always = isThermometerSensor(sensor) && channel.key === TEMPERATURE;
                 // (A reading drawn on the chart above is told from its sensor's others there by its dash too.)
                 const dash = above
                   ? readingDash(
@@ -344,19 +389,22 @@ const SensorRows = ({
                   <button
                     key={channel.key}
                     type="button"
-                    className={`vsensor-log-entry vsensor-log-pick${on ? ' is-on' : ''}`}
+                    className={`vsensor-log-entry vsensor-log-pick${on ? ' is-on' : ''}${always ? ' is-always' : ''}`}
                     // (Not `disabled`: a press on it still selects the sensor, as anywhere on the heading.)
                     aria-disabled={!!waits && !on}
                     aria-pressed={on}
                     title={
-                      waits && !on
-                        ? waits
-                        : on
-                          ? `${channel.name} — drawn${where}; click to take it off the chart`
-                          : `${channel.name} — click to draw it${where}`
+                      always
+                        ? `${channel.name} — the thermometer’s own curve${where}`
+                        : waits && !on
+                          ? waits
+                          : on
+                            ? `${channel.name} — drawn${where}; click to take it off the chart`
+                            : `${channel.name} — click to draw it${where}`
                     }
                     onClick={(e) => {
-                      if (waits && !on) return;
+                      // (Either way the press still selects whose row it is, as anywhere on the heading.)
+                      if (always || (waits && !on)) return;
                       e.stopPropagation();
                       toggle(sensor.id, channel.key, !on);
                     }}
@@ -385,130 +433,153 @@ const SensorRows = ({
             </div>
             {row.strips.map((strip, k) => {
               const last = showTimeTicks && lastStrip === row && strip === row.strips[row.strips.length - 1];
+              const range = stripRange(table, strip.curves);
+              const title = stripAxisTitle(strip.curves.map((c) => ({ label: c.channel.label, unit: c.unit })));
               return (
-                <div key={strip.axis} className="vsensor-log-plot">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart
-                      data={table}
-                      syncId={syncId ?? `vsensor-${expId}`}
-                      margin={{ top: 6, right: 20, bottom: last ? 4 : 0, left: 0 }}
-                      // (A crosshair while the fit is on: a drag picks its window, as on the plot above.)
-                      style={{ cursor: fits ? 'crosshair' : 'pointer' }}
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      onMouseDown={(s: any, e?: { preventDefault?: () => void }) =>
-                        fits ? fits.press(s?.activeLabel, e) : seek(s)
-                      }
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      onMouseMove={(s: any) => {
-                        const i = s?.activeTooltipIndex;
-                        onHover?.(typeof i === 'number' && i >= 0 ? i : null);
-                        fits?.move(s?.activeLabel);
-                      }}
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      onMouseUp={(s: any) => fits?.release(s?.activeLabel)}
-                      onMouseLeave={() => {
-                        onHover?.(null);
-                        fits?.leave();
-                      }}
-                    >
-                      <CartesianGrid {...chrome.grid} />
-                      {/* The fit's window, where one is picked: the same band as on the plot above. */}
-                      {fits?.windowed && (
-                        <ReferenceArea
-                          x1={fits.lo}
-                          x2={fits.hi}
-                          fill="rgba(19,124,124,0.12)"
-                          stroke="rgba(19,124,124,0.55)"
-                          strokeDasharray="3 3"
-                          ifOverflow="hidden"
-                        />
-                      )}
-                      <XAxis
-                        dataKey="t"
-                        type="number"
-                        domain={[0, maxTime]}
-                        ticks={timeAxis?.ticks}
-                        hide={!last}
-                        tickFormatter={timeTick}
-                        {...chrome.axis}
-                      />
-                      <YAxis
-                        type="number"
-                        domain={['auto', 'auto']}
-                        width={STRIP_Y_AXIS_WIDTH}
-                        tickFormatter={tidy}
-                        {...chrome.axis}
-                      />
-                      <Tooltip
-                        content={<StripTooltip curves={strip.curves} timeLabel={timeLabel} />}
-                        isAnimationActive={false}
-                        cursor={{ stroke: chrome.neutral ?? '#8c8c8c', strokeWidth: 1 }}
-                      />
-                      {strip.curves.map((curve) => {
-                        const strong = !!emphasized?.has(curve.sensor.id);
-                        const faint = emphasized != null && !strong;
-                        return (
-                          <Line
-                            key={curve.id}
-                            type="linear"
-                            dataKey={curve.id}
-                            name={curve.name}
-                            stroke={curve.color}
-                            strokeWidth={strong ? 3 : 2}
-                            strokeOpacity={faint ? 0.3 : 1}
-                            strokeDasharray={curve.dash}
-                            // A dot at each sample of a short run — and, on any run, at a reading that stands
-                            // alone (a front that crossed its temperature in one sampled frame only), which a
-                            // line by itself would not draw at all.
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            dot={(d: any) => {
-                              const alone =
-                                table[d.index - 1]?.[curve.id] == null && table[d.index + 1]?.[curve.id] == null;
-                              const shown = d.cy != null && d.value != null && (alone || table.length <= 60);
-                              return shown ? (
-                                <circle
-                                  key={d.key}
-                                  cx={d.cx}
-                                  cy={d.cy}
-                                  r={alone ? 2.5 : 1.75}
-                                  fill={curve.color}
-                                  fillOpacity={faint ? 0.3 : 1}
-                                />
-                              ) : (
-                                <g key={d.key} />
-                              );
-                            }}
-                            activeDot={{ r: 3.5 }}
-                            connectNulls={false}
-                            isAnimationActive={false}
-                          />
-                        );
-                      })}
-                      {/* Each reading's fit over the window, dashed, above its curve. */}
-                      {fits && (
-                        <Customized
+                <StripBox key={strip.axis}>
+                  {(height) => {
+                    // Evenly spaced ticks, as many as this strip's height has room for, every one written.
+                    const valueAxis = stripValueAxis(
+                      range[0],
+                      range[1],
+                      height - STRIP_TITLE_BAND - (last ? TIME_TICKS_HEIGHT : STRIP_FOOT),
+                    );
+                    return (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={table}
+                          syncId={syncId ?? `vsensor-${expId}`}
+                          margin={{ top: STRIP_TITLE_BAND, right: 20, bottom: last ? 4 : STRIP_FOOT, left: 0 }}
+                          // (A crosshair while the fit is on: a drag picks its window, as on the plot above.)
+                          style={{ cursor: fits ? 'crosshair' : 'pointer' }}
                           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                          component={(rc: any) => (
-                            <FitCurves
-                              {...rc}
-                              clipId={`strip-fit-${expId}-${sensor.id}-${k}`.replace(/[^\w-]/g, '_')}
-                              lo={fits.lo}
-                              hi={fits.hi}
-                              curves={strip.curves.map((curve) => ({
-                                id: curve.id,
-                                fit: fits.byCurve.get(curve.id) ?? null,
-                                color: curve.color,
-                                strong: !!emphasized?.has(curve.sensor.id),
-                                faded: emphasized != null && !emphasized.has(curve.sensor.id),
-                              }))}
+                          onMouseDown={(s: any, e?: { preventDefault?: () => void }) =>
+                            fits ? fits.press(s?.activeLabel, e) : seek(s)
+                          }
+                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                          onMouseMove={(s: any) => {
+                            const i = s?.activeTooltipIndex;
+                            onHover?.(typeof i === 'number' && i >= 0 ? i : null);
+                            fits?.move(s?.activeLabel);
+                          }}
+                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                          onMouseUp={(s: any) => fits?.release(s?.activeLabel)}
+                          onMouseLeave={() => {
+                            onHover?.(null);
+                            fits?.leave();
+                          }}
+                        >
+                          <CartesianGrid {...chrome.grid} />
+                          {/* The fit's window, where one is picked: the same band as on the plot above. */}
+                          {fits?.windowed && (
+                            <ReferenceArea
+                              x1={fits.lo}
+                              x2={fits.hi}
+                              fill="rgba(19,124,124,0.12)"
+                              stroke="rgba(19,124,124,0.55)"
+                              strokeDasharray="3 3"
+                              ifOverflow="hidden"
                             />
                           )}
-                        />
-                      )}
-                      <ReferenceLine x={playhead} stroke="orange" strokeWidth={2} ifOverflow="hidden" />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+                          <XAxis
+                            dataKey="t"
+                            type="number"
+                            domain={[0, maxTime]}
+                            ticks={timeAxis?.ticks}
+                            hide={!last}
+                            tickFormatter={timeTick}
+                            {...chrome.axis}
+                          />
+                          <YAxis
+                            type="number"
+                            domain={valueAxis ? valueAxis.domain : ['auto', 'auto']}
+                            ticks={valueAxis?.ticks}
+                            // (Every tick written: they were chosen to have room.)
+                            interval={valueAxis ? 0 : undefined}
+                            width={STRIP_Y_AXIS_WIDTH}
+                            tickFormatter={stripTick(valueAxis)}
+                            {...chrome.axis}
+                            // (Smaller where the longest label would not stand whole in the axis's width.)
+                            tick={{
+                              ...(chrome.axis.tick ?? {}),
+                              fontSize: `${stripTickScale(valueAxis, STRIP_Y_AXIS_WIDTH - 8)}em`,
+                            }}
+                          >
+                            {/* What the axis is of and in what unit, at its head — as on the plot above. */}
+                            <Label content={renderYAxisTitle(title, chrome.text)} />
+                          </YAxis>
+                          <Tooltip
+                            content={<StripTooltip curves={strip.curves} timeLabel={timeLabel} />}
+                            isAnimationActive={false}
+                            cursor={{ stroke: chrome.neutral ?? '#8c8c8c', strokeWidth: 1 }}
+                          />
+                          {strip.curves.map((curve) => {
+                            const strong = !!emphasized?.has(curve.sensor.id);
+                            const faint = emphasized != null && !strong;
+                            return (
+                              <Line
+                                key={curve.id}
+                                type="linear"
+                                dataKey={curve.id}
+                                name={curve.name}
+                                stroke={curve.color}
+                                strokeWidth={strong ? 3 : 2}
+                                strokeOpacity={faint ? 0.3 : 1}
+                                strokeDasharray={curve.dash}
+                                // A dot at each sample of a short run — and, on any run, at a reading that stands
+                                // alone (a front that crossed its temperature in one sampled frame only), which a
+                                // line by itself would not draw at all.
+                                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                                dot={(d: any) => {
+                                  const alone =
+                                    table[d.index - 1]?.[curve.id] == null && table[d.index + 1]?.[curve.id] == null;
+                                  const shown = d.cy != null && d.value != null && (alone || table.length <= 60);
+                                  return shown ? (
+                                    <circle
+                                      key={d.key}
+                                      cx={d.cx}
+                                      cy={d.cy}
+                                      r={alone ? 2.5 : 1.75}
+                                      fill={curve.color}
+                                      fillOpacity={faint ? 0.3 : 1}
+                                    />
+                                  ) : (
+                                    <g key={d.key} />
+                                  );
+                                }}
+                                activeDot={{ r: 3.5 }}
+                                connectNulls={false}
+                                isAnimationActive={false}
+                              />
+                            );
+                          })}
+                          {/* Each reading's fit over the window, dashed, above its curve. */}
+                          {fits && (
+                            <Customized
+                              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                              component={(rc: any) => (
+                                <FitCurves
+                                  {...rc}
+                                  clipId={`strip-fit-${expId}-${sensor.id}-${k}`.replace(/[^\w-]/g, '_')}
+                                  lo={fits.lo}
+                                  hi={fits.hi}
+                                  curves={strip.curves.map((curve) => ({
+                                    id: curve.id,
+                                    fit: fits.byCurve.get(curve.id) ?? null,
+                                    color: curve.color,
+                                    strong: !!emphasized?.has(curve.sensor.id),
+                                    faded: emphasized != null && !emphasized.has(curve.sensor.id),
+                                  }))}
+                                />
+                              )}
+                            />
+                          )}
+                          <ReferenceLine x={playhead} stroke="orange" strokeWidth={2} ifOverflow="hidden" />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    );
+                  }}
+                </StripBox>
               );
             })}
           </div>

@@ -1,24 +1,25 @@
 // An instrument's Type: what it reads of the place it stands on.
 //
 // Inside one store that is a field of the entry: a region sensor is turned into another by its `kind`
-// (the core's asSensorType). A thermometer and some of the sensors are one instrument read in different
-// ways too — a thermometer at a point and a rate sensor, a thermometer over an area and every sensor of a
-// region — but they are kept in different places, so turning one into the other takes it out of its store
-// and puts what it becomes into the other's (docs/instruments-architecture-plan.md §4.3, P5): where it
-// stood, with the outline it had, in the color it had, under the name it was given — or, where it only
-// had its number, the next number of the other's letter (T3 becomes S1). Which may become which, and the
-// shape of the one as the other, is the core's (measure/core/instruments.ts); here the two stores are
-// changed, through the actions each already has, in one go: one step of Ctrl+Z.
+// (the core's asSensorType). A thermometer over an area and the sensors of a region are one instrument
+// read in different ways too, but they are kept in different places, so turning one into the other takes
+// it out of its store and puts what it becomes into the other's (docs/instruments-architecture-plan.md
+// §4.3, P5): where it stood, with the outline it had, in the color it had, under the name it was given —
+// or, where it only had its number, the next number of the other's letter (T3 becomes S1). Which may
+// become which, and the shape of the one as the other, is the core's (measure/core/instruments.ts); here
+// the two stores are changed, through the actions each already has, in one go: one step of Ctrl+Z.
+// (A thermometer at a point has no Type: how fast it changes — once a rate sensor's to read — is a
+// reading of its own now, as an area's spread and extremes are. thermometerReadings.ts.)
 
 import { message } from 'antd';
 import useCommonStore from '../../../stores/common';
-import { MeasuringAreaType, TemperatureUnit, Thermometer } from '../../../types';
+import { TemperatureUnit } from '../../../types';
 import { validColorIndex } from '../../../utils/constants';
 import { getThermometerValue } from '../../../utils/temperatureReader';
+import { spotOfThermometer, thermometerOfSpot } from '../../../utils/thermometerSpot';
 import {
   InstrumentKind,
   InstrumentStore,
-  ThermometerSpot,
   becomesThermometer,
   sensorOfThermometer,
   thermometerOfSensor,
@@ -29,28 +30,7 @@ import { frameOf } from '../sensors/sensorReadings';
 import { MAX_SENSORS, putSensor, removeSensor, sayPictureFull, sensorsOf, updateSensor } from '../sensors/sensorStore';
 import { Instrument, instrumentNoun, instrumentOf } from './instruments';
 
-const AREA_OF: Record<string, ThermometerSpot['area']> = {
-  [MeasuringAreaType.Rectangle]: 'rect',
-  [MeasuringAreaType.Ellipse]: 'ellipse',
-};
-const AREA_TYPE: Record<ThermometerSpot['area'], MeasuringAreaType> = {
-  point: MeasuringAreaType.Point,
-  rect: MeasuringAreaType.Rectangle,
-  ellipse: MeasuringAreaType.Ellipse,
-};
-// (A measuring area with no size written is 0.15 of the frame each way: temperatureReader.ts.)
-const DEFAULT_AREA = 0.15;
-
-/** A thermometer's place and measuring area, as the core reads them. */
-export const spotOfThermometer = (
-  t: Pick<Thermometer, 'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight'>,
-): ThermometerSpot => ({
-  x: t.x,
-  y: t.y,
-  area: (t.measuringAreaType && AREA_OF[t.measuringAreaType]) || 'point',
-  width: t.measuringAreaWidth ?? DEFAULT_AREA,
-  height: t.measuringAreaHeight ?? DEFAULT_AREA,
-});
+export { spotOfThermometer };
 
 /**
  * The kinds an instrument's "Type" lists, itself among them — the thermometer first, then the sensors in
@@ -118,16 +98,7 @@ export function turnInto(
   if (instrument.store === 'sensors' && kind === 'thermometer') {
     const spot = thermometerOfSensor(instrument.source);
     if (!spot) return null;
-    const shape: Pick<Thermometer, 'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight'> =
-      spot.area === 'point'
-        ? { x: spot.x, y: spot.y }
-        : {
-            x: spot.x,
-            y: spot.y,
-            measuringAreaType: AREA_TYPE[spot.area],
-            measuringAreaWidth: spot.width,
-            measuringAreaHeight: spot.height,
-          };
+    const shape = thermometerOfSpot(spot);
     let value = 0;
     try {
       if (buffer) value = getThermometerValue(buffer, shape);

@@ -3,7 +3,8 @@
 // One made-up recording — nine frames of a warm spot that moves and heats up, on a sloping background,
 // over a warm band whose edge creeps up the picture, with a little noise, and in one frame a patch with no
 // reading — and one of every instrument
-// laid on it: the thermometer with each of its measuring areas, the thermoruler straight and folded, the
+// laid on it: the thermometer with each of its measuring areas — its temperature, and everything else it
+// reads (how fast that changes; an area's spread, hottest and coldest) — the thermoruler straight and folded, the
 // thermoprotractor with one ring and with several, the heat flow arrow over each of its outlines, and
 // every virtual sensor in every form it takes. What each reads, frame by frame, is kept in
 // instrumentBaseline.golden.json beside this file, and compared here number for number.
@@ -25,6 +26,7 @@ import { MeasuringAreaType, type ProfileLine, type Thermometer } from '../types'
 import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from '../utils/constants';
 import { getDecodedFrame } from '../utils/thermalFrame';
 import { getThermometerValue } from '../utils/temperatureReader';
+import { spotOfThermometer } from '../utils/thermometerSpot';
 import {
   type LineKind,
   arcOf,
@@ -42,6 +44,7 @@ import {
   sampleLineProfile,
 } from '../utils/lineProfile';
 import { arcRing, arcRings, flowKind } from './core/probeShapes';
+import { thermometerAsSensor } from './core/instruments';
 import {
   SENSOR_KINDS,
   SENSOR_SPECS,
@@ -242,7 +245,6 @@ const SENSORS: Record<string, VirtualSensor> = {
       ],
     },
   ),
-  rate: s('rate', { x1: 0.38, y1: 0.355, x2: 0.38, y2: 0.355 }),
   emissivity: s(
     'emissivity',
     { x1: 0.38, y1: 0.36, x2: 0.6, y2: 0.9 },
@@ -262,8 +264,6 @@ const SENSORS: Record<string, VirtualSensor> = {
   // -- regions
   flux: s('flux', { x1: 0.62, y1: 0.36, x2: 0.74, y2: 0.36 }, { k: 0.6 }),
   fluxAsARectangle: s('flux', { x1: 0.62, y1: 0.36, x2: 0.76, y2: 0.44 }, { rect: true, k: 0.6, field: false }),
-  area: s('area', BOX),
-  areaAsAnEllipse: s('area', BOX, { ellipse: true }),
   spread: s('spread', BOX),
   spreadAsAnEllipse: s('spread', BOX, { ellipse: true }),
   isoArea: s('isoArea', BOX, { threshold: 28 }),
@@ -301,6 +301,24 @@ const keep = (v: unknown): Kept => {
 
 const readThermometer = (t: ThermometerFixture) =>
   buffers.map((b) => getThermometerValue(b as unknown as ArrayBufferLike, t));
+
+/** A thermometer as the sensors' arithmetic reads it: what it reads beyond the number on its label. */
+const sensorOf = (t: ThermometerFixture, id: string) => thermometerAsSensor(spotOfThermometer(t), null, id);
+
+const readThermometerAsSensor = (t: ThermometerFixture) => {
+  const sensor = sensorOf(t, 't');
+  return {
+    // Every reading at every frame: its temperature, how fast that changes, and over a measuring area how
+    // uneven the area is and its hottest and coldest points.
+    series: sensorSeries(
+      sensor,
+      times,
+      frames.map((f) => readSensor(sensor, f, UNSCALED)),
+    ),
+    // Where its area's hottest and coldest points are, on one frame.
+    marks: readSensor(sensor, frames[MID], UNSCALED).marks,
+  };
+};
 
 const readLine = (line: ProfileLine) => {
   const mid = frames[MID];
@@ -364,6 +382,7 @@ const measured = () =>
     },
     scale: { set: SCALED.cmPerPx, asItComes: scaleOf([SENSORS.scaleAsItComes], W, H).cmPerPx },
     thermometers: map(THERMOMETERS, readThermometer),
+    thermometerReadings: map(THERMOMETERS, readThermometerAsSensor),
     lines: map(LINES, readLine),
     sensors: map(SENSORS, readOneSensor),
   }) as { [key: string]: Kept };
@@ -437,6 +456,7 @@ describe('the baseline of what the instruments read', () => {
   part('recording');
   part('scale');
   part('thermometers');
+  part('thermometerReadings');
   part('lines');
   part('sensors');
 });
@@ -453,6 +473,31 @@ describe('nothing is left out of the baseline', () => {
     string,
     { kind: string; series: Record<string, Kept>; seriesWithAScale: Record<string, Kept> }
   >;
+
+  test('every reading of every thermometer has a number in it, and its temperature is its label’s', () => {
+    const read = now.thermometerReadings as Record<string, { series: Record<string, Kept> }>;
+    const labels = now.thermometers as Record<string, number[]>;
+    for (const [name, t] of Object.entries(THERMOMETERS)) {
+      const channels = sensorChannels(sensorOf(t, name));
+      // (At a point: its temperature and its rate. Over an area: three more.)
+      assert.equal(
+        channels.length,
+        t.measuringAreaType && t.measuringAreaType !== MeasuringAreaType.Point ? 5 : 2,
+        name,
+      );
+      for (const channel of channels)
+        assert.ok(
+          finiteSomewhere(read[name].series[channel.key] ?? null),
+          `${name}.${channel.key} (${channel.name}) reads nothing on the baseline's recording`,
+        );
+      // The number on its label is the same temperature, to the label's two decimals. (Where the arithmetic
+      // has no reading — a point inside the patch with none — the label's reader says the recording's zero.)
+      (read[name].series.T as (number | null)[]).forEach((v, n) => {
+        if (v == null) return;
+        assert.ok(Math.abs(v - labels[name][n]) <= 0.005 + 1e-9, `${name} frame ${n}: ${v} against ${labels[name][n]}`);
+      });
+    }
+  });
 
   test('every kind of virtual sensor is in it', () => {
     const kinds = new Set(Object.values(SENSORS).map((x) => x.kind));

@@ -21,6 +21,8 @@ import {
   selectionMenuItems,
   typeItem,
 } from '../instruments/instrumentMenu';
+import { thermometerReadingItem } from '../instruments/thermometerMenu';
+import type { FrameOnScreen } from '../instruments/thermometerReadings';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
 // the keyboard-delete shortcut both go through these so deleting always asks first. Only one confirm
@@ -170,7 +172,9 @@ export const sameMenuTarget = (a: Thermometer | undefined, b: Thermometer | unde
   a?.x === b?.x &&
   a?.y === b?.y &&
   a?.measuringAreaWidth === b?.measuringAreaWidth &&
-  a?.measuringAreaHeight === b?.measuringAreaHeight;
+  a?.measuringAreaHeight === b?.measuringAreaHeight &&
+  a?.primary === b?.primary &&
+  a?.log === b?.log;
 
 /**
  * Convert a right-click's clientX/clientY to a [0,1] fraction within the overlay element `elementId`,
@@ -218,6 +222,9 @@ interface MenuArgs {
   onPickThermometerType?: (kind: InstrumentKind) => void;
   // The picture has no clock (a photo, a set of them): a type that needs a recording says so.
   noClock?: boolean;
+  // The frame on screen: a thermometer's Reading lists what each of its readings is there. Absent → the
+  // thermometer's menu has no Reading.
+  frame?: FrameOnScreen;
   onDeleteAllAnnotations: () => void;
   // The Clear submenu's "Clear all": every thermometer, line and annotation on the frame, asking once.
   // Absent → not offered.
@@ -268,6 +275,7 @@ export const buildPlayerContextMenu = ({
   onPickMeasuringArea,
   onPickThermometerType,
   noClock,
+  frame,
   onDeleteAllAnnotations,
   onDeleteEverything,
   hiddenOnFrame,
@@ -306,8 +314,12 @@ export const buildPlayerContextMenu = ({
   if (selectedThermometer && thermometer) {
     return instrumentMenuItems({
       title: instrumentTitle(thermometer),
-      // What it reads of its place: a rate sensor (at a point) or a region's sensor (over an area) instead.
-      read: [onPickThermometerType && typeItem(thermometer, !!noClock, onPickThermometerType)],
+      // What it reads of its place: over an area, a region's sensor instead (Type) — and which of its own
+      // readings its label shows (its temperature, how fast that changes, what its area holds).
+      read: [
+        onPickThermometerType && typeItem(thermometer, !!noClock, onPickThermometerType),
+        frame && thermometerReadingItem(selectedThermometer, thermometer.place, frame),
+      ],
       shape: [measuringAreaSubmenuItem(selectedThermometer, onPickMeasuringArea)],
       // An empty name clears it: back to a T-number (renameThermometer). The chart label follows.
       own: [renameItem(expId, thermometer)],

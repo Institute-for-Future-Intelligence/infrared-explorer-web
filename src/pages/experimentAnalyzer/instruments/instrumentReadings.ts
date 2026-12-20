@@ -1,4 +1,5 @@
-// What any instrument reads on ONE frame, as lines of a table: a thermometer its temperature, a
+// What any instrument reads on ONE frame, as lines of a table: a thermometer its temperature (and, over a
+// measuring area, how uneven the area is and its hottest and coldest points), a
 // thermoruler the mean along it, a thermoprotractor the mean round each of its rings, a heat flow arrow
 // its drop, direction and mean, a virtual sensor every reading one frame can give. The arithmetic is each
 // store's own (utils/temperatureReader, utils/lineProfile, measure/core/virtualSensors); this only puts
@@ -9,6 +10,7 @@ import { getThermometerValue } from '../../../utils/temperatureReader';
 import { DecodedFrame } from '../../../utils/thermalFrame';
 import { SensorCalibration, SensorChannel, readSensor, sensorChannels } from '../../../measure/core/virtualSensors';
 import { Instrument } from './instruments';
+import { TEMPERATURE, thermometerSensor } from './thermometerReadings';
 
 /** One reading of one instrument on the frame. */
 export interface ReadingLine {
@@ -34,7 +36,6 @@ export function readInstrument(
   cal: SensorCalibration,
 ): ReadingLine[] {
   const line = (channel: SensorChannel, value: number): ReadingLine => ({ instrument, channel, value });
-  const channels = instrument.spec.channels;
   if (instrument.store === 'thermometers') {
     let value = NaN;
     if (buffer && frame) {
@@ -44,8 +45,15 @@ export function readInstrument(
         value = NaN;
       }
     }
-    return [line(channels[0], value)];
+    // Its temperature as its label has it; what else one frame gives of it — over a measuring area, σ,
+    // Tmax and Tmin — by the sensors' arithmetic, the thermometer read as a sensor.
+    const sensor = thermometerSensor(instrument.source, instrument.place);
+    const more = frame ? readSensor(sensor, frame, cal).values : {};
+    return sensorChannels(sensor)
+      .filter((channel) => !channel.time)
+      .map((channel) => line(channel, channel.key === TEMPERATURE ? value : number(more[channel.key])));
   }
+  const channels = instrument.spec.channels;
   if (instrument.store === 'profileLines') {
     const source = instrument.source;
     const flow = flowOf(source);

@@ -106,7 +106,12 @@ const ReadingsTable = ({ expId, buffer, alone = false, frameLabel }: Props) => {
       }),
     );
   // A reading no single photo gives is not in the table; the note says why, where a sensor has one.
-  const leftOut = instruments.some((i) => i.spec.channels.some((c) => c.time));
+  // (A thermometer's dT/dt is one such, but only where it was asked for: every thermometer could read it.)
+  const leftOut = instruments.some((i) =>
+    i.store === 'thermometers'
+      ? i.source.primary === 'rate' || !!i.source.log?.includes('rate')
+      : i.spec.channels.some((c) => c.time),
+  );
 
   return (
     <div className="chart-container vsensor-log" style={{ position: 'relative' }} ref={containerRef}>

@@ -52,7 +52,7 @@ const fig = (x: number): number | null => (Number.isFinite(x) ? Number(x.toPreci
  * itself, as a set of photos' `note` does.
  */
 export const VIRTUAL_SENSORS_NOTE =
-  "virtualSensors are the other instruments the user put on the picture in the website's analyzer, beside the thermometers and temperature lines in `sensors`: each with its label, what the instrument measures, where it stands (fractions of the picture), what it was set up with and its readings. A reading has its symbol, what it reads and its unit; its numbers are the ones the user sees on the instrument's label and on its chart, so cite a reading by the instrument's label. A length is in pixels of the thermal image unless a length scale is among them. A reading that is null could not be taken there; its note says what it waits for.";
+  "virtualSensors are the other instruments the user put on the picture in the website's analyzer, beside the thermometers and temperature lines in `sensors`: each with its label, what the instrument measures, where it stands (fractions of the picture), what it was set up with and its readings. A thermometer of `sensors` that the user has reading more than its temperature — how fast it changes, or how uneven its area is and its hottest and coldest points — is listed here again under the same label, with those readings. A reading has its symbol, what it reads and its unit; its numbers are the ones the user sees on the instrument's label and on its chart, so cite a reading by the instrument's label. A length is in pixels of the thermal image unless a length scale is among them. A reading that is null could not be taken there; its note says what it waits for.";
 
 /** The most points of a reading's curve the overview carries. */
 const CURVE_POINTS = 30;
@@ -89,8 +89,14 @@ const spot = (
 export function virtualSensorPlace(s: VirtualSensor, rotation: PictureRotation): Json {
   const spec = SENSOR_SPECS[s.kind];
   switch (spec.geometry) {
-    case 'point':
-      return { at: point(s.x1, s.y1, rotation) };
+    case 'point': {
+      // (A thermometer read as a sensor may measure over an area about its point.)
+      const placed = s.areaA ? spot(s.x1, s.y1, { kind: s.areaA.shape, w: s.areaA.w, h: s.areaA.h }, rotation) : null;
+      return {
+        at: point(s.x1, s.y1, rotation),
+        ...(placed?.area ? { area: { kind: placed.area.kind, w: r3(placed.area.w), h: r3(placed.area.h) } } : {}),
+      };
+    }
     case 'pair':
       // Each probe, A first: A is the one the others are read against.
       return {
@@ -136,6 +142,18 @@ export function virtualSensorPlace(s: VirtualSensor, rotation: PictureRotation):
     }
   }
 }
+
+/**
+ * A thermometer that shows more than its temperature, as the sensor the arithmetic reads it as
+ * (measure/core/instruments.ts thermometerAsSensor), under the thermometer's own label. Such ones are told
+ * AFTER the take's sensors (a sensor without a name is "S" and its place), are not drawn again on the
+ * pictures — the thermometer is there already — and leave their temperature to `sensors`, which has it.
+ */
+export const isThermometerView = (s: Pick<VirtualSensor, 'kind'>) => s.kind === 'thermometer';
+
+/** The readings told of a sensor: all it takes — but not a thermometer's temperature (see isThermometerView). */
+const toldChannels = (s: VirtualSensor): SensorChannel[] =>
+  isThermometerView(s) ? sensorChannels(s).filter((c) => c.key !== 'T') : sensorChannels(s);
 
 /** A sensor's label: its own name, else its place ("S2"), as the analyzer writes it. */
 const labelOf = (s: VirtualSensor, place: number) => s.name?.trim() || `S${place + 1}`;
@@ -213,7 +231,7 @@ export function virtualSensorsOnFrames(
     const readings = rows.map((row) => row[place]?.values ?? {});
     return {
       ...describe(s, place, rotation),
-      readings: sensorChannels(s).map((c) => {
+      readings: toldChannels(s).map((c) => {
         const values = readings.map((v) => fig(shown(c, v[c.key] ?? NaN, cal).value));
         const why = values.every((v) => v == null) ? waiting(c, cal, false) : null;
         return {
@@ -248,7 +266,7 @@ export function virtualSensorsOverTake(
     const charted = new Set(loggedChannels(s).map((c) => c.key));
     return {
       ...describe(s, place, rotation),
-      readings: sensorChannels(s).map((c) => {
+      readings: toldChannels(s).map((c) => {
         const pts = (series[c.key] ?? [])
           .map((v, i) => [times[i], shown(c, v, cal).value] as [number, number])
           .filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
@@ -288,6 +306,7 @@ function thinned(pts: [number, number][]): [number, number][] {
 export function virtualSensorMarks(sensors: readonly VirtualSensor[], rotation: PictureRotation): Mark[] {
   const marks: Mark[] = [];
   sensors.forEach((s, place) => {
+    if (isThermometerView(s)) return;
     const label = labelOf(s, place);
     const at = virtualSensorPlace(s, rotation) as {
       at?: number[];

@@ -53,7 +53,8 @@ export const HeatFlowIcon: IconSVG = (props) => (
   </svg>
 );
 
-// The area sensor's glyph: the region it reads, with the hottest and the coldest point it finds in it.
+// A thermometer over an area ("Area"): the region it reads, with the hottest and the coldest point it finds
+// in it.
 export const AreaIcon: IconSVG = (props) => (
   <svg viewBox="0 0 24 24" {...props}>
     <rect x="3" y="5" width="18" height="14" rx="1.2" fill="none" strokeWidth="1.6" />

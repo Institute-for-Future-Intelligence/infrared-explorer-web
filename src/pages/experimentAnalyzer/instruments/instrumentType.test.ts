@@ -37,26 +37,17 @@ const labels = () => instrumentsOf(E).map((i) => `${i.label}:${i.kind}`);
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-12, `${a} ≈ ${b}`);
 
 describe('what an instrument’s Type lists', () => {
-  test('a thermometer: a rate sensor at a point, a region’s sensors over an area', () => {
+  test('a thermometer: none at a point, a region’s sensors over an area', () => {
     open([thermometer('p'), thermometer('a', area)]);
-    assert.deepEqual(instrumentTypes(instrumentOf(E, 'thermometers', 'p')!), ['thermometer', 'rate']);
+    // (Fewer than two: no Type. How fast it changes is a reading of its own, not another instrument.)
+    assert.deepEqual(instrumentTypes(instrumentOf(E, 'thermometers', 'p')!), ['thermometer']);
     assert.deepEqual(instrumentTypes(instrumentOf(E, 'thermometers', 'a')!), ['thermometer', ...REGION_KINDS]);
     assert.equal(spotOfThermometer(thermometer('d', { measuringAreaType: MeasuringAreaType.Rectangle })).width, 0.15);
   });
 
   test('a sensor: its group, with the thermometer before it where it can be one', () => {
-    open(
-      [],
-      [
-        sensor('r', 'rate', { x2: 0.3, y2: 0.2 }),
-        sensor('a', 'loss'),
-        sensor('g', 'gradient'),
-        sensor('d', 'delta'),
-        sensor('f', 'flux'),
-      ],
-    );
+    open([], [sensor('a', 'loss'), sensor('g', 'gradient'), sensor('d', 'delta'), sensor('f', 'flux')]);
     const types = (id: string) => instrumentTypes(instrumentOf(E, 'sensors', id)!);
-    assert.deepEqual(types('r'), ['thermometer', 'rate']);
     assert.deepEqual(types('a'), ['thermometer', ...REGION_KINDS]);
     assert.deepEqual(types('g'), ['gradient', 'front', 'edge', 'width']);
     assert.deepEqual(types('d'), ['delta', 'emissivity']);
@@ -65,17 +56,14 @@ describe('what an instrument’s Type lists', () => {
 });
 
 describe('turning an instrument into another of its types', () => {
-  test('a point thermometer becomes a rate sensor where it stood, under the next S-number', () => {
-    open([thermometer('t1'), thermometer('t2')], [later, sensor('s1', 'area', { name: 'S1' })]);
-    const turned = turnInto(E, instrumentOf(E, 'thermometers', 't2')!, 'rate');
+  test('a thermometer over an area becomes a region’s sensor where it stood, under the next S-number', () => {
+    open([thermometer('t1'), thermometer('t2', area)], [later, sensor('s1', 'spread', { name: 'S1' })]);
+    const turned = turnInto(E, instrumentOf(E, 'thermometers', 't2')!, 'hotSpot');
     assert.equal(turned?.store, 'sensors');
     assert.equal(turned?.moved, true);
-    assert.deepEqual(labels(), ['T1:thermometer', 'S1:area', 'S2:rate']);
+    assert.deepEqual(labels(), ['T1:thermometer', 'S1:spread', 'S2:hotSpot']);
     const made = sensorsOf(E)[1];
-    assert.deepEqual(
-      [made.id, made.x1, made.y1, made.x2, made.y2, made.colorIndex, made.log],
-      [turned?.id, 0.4, 0.6, 0.4, 0.6, 1, ['rate', 'T']],
-    );
+    assert.deepEqual([made.id, made.ellipse, made.colorIndex], [turned?.id, true, 1]);
     const state = useCommonStore.getState();
     assert.deepEqual(state.experimentMap.get(E)?.thermometersId, ['t1']);
     assert.ok(!state.thermometerMap.has('t2'));
@@ -85,13 +73,15 @@ describe('turning an instrument into another of its types', () => {
     assert.ok((state.experimentMap.get(E)?.sensors as unknown[]).includes(later));
   });
 
-  test('…and back: a thermometer at that point, under the next T-number, in its color', () => {
-    open([thermometer('t1')], [sensor('r', 'rate', { x1: 0.4, y1: 0.6, x2: 0.4, y2: 0.6, name: 'S1', colorIndex: 4 })]);
+  test('…and back: a thermometer over that region, under the next T-number, in its color', () => {
+    open([thermometer('t1')], [sensor('r', 'hotSpot', { name: 'S1', colorIndex: 4 })]);
     const turned = turnInto(E, instrumentOf(E, 'sensors', 'r')!, 'thermometer');
     assert.equal(turned?.store, 'thermometers');
     assert.deepEqual(labels(), ['T1:thermometer', 'T2:thermometer']);
     const t = useCommonStore.getState().thermometerMap.get(turned!.id)!;
-    assert.deepEqual([t.x, t.y, t.measuringAreaType, t.colorIndex], [0.4, 0.6, undefined, 4]);
+    near(t.x, 0.5);
+    near(t.y, 0.4);
+    assert.deepEqual([t.measuringAreaType, t.colorIndex], [MeasuringAreaType.Rectangle, 4]);
     assert.deepEqual(sensorsOf(E), []);
     assert.deepEqual(useCommonStore.getState().frameSelection.thermometers, [turned!.id]);
   });
@@ -108,7 +98,7 @@ describe('turning an instrument into another of its types', () => {
     near(made.y2, 0.75);
     assert.deepEqual([made.ellipse, made.colorIndex], [true, 3]);
     // Another type of its group now: still the sensor, in place.
-    const same = turnInto(E, instrumentOf(E, 'sensors', there.id)!, 'area')!;
+    const same = turnInto(E, instrumentOf(E, 'sensors', there.id)!, 'spread')!;
     assert.deepEqual([same.id, same.moved], [there.id, false]);
     const back = turnInto(E, instrumentOf(E, 'sensors', there.id)!, 'thermometer')!;
     assert.deepEqual(labels(), ['Mug:thermometer']);
@@ -123,7 +113,7 @@ describe('turning an instrument into another of its types', () => {
   test('nothing is done for a kind that is not one of its types, or the kind it is', () => {
     open([thermometer('t1')], [sensor('g', 'gradient')]);
     const before = analyzerSnapshotSig(buildAnalyzerSnapshot(useCommonStore.getState(), E));
-    assert.equal(turnInto(E, instrumentOf(E, 'thermometers', 't1')!, 'area'), null);
+    assert.equal(turnInto(E, instrumentOf(E, 'thermometers', 't1')!, 'spread'), null);
     assert.equal(turnInto(E, instrumentOf(E, 'sensors', 'g')!, 'thermometer'), null);
     assert.equal(turnInto(E, instrumentOf(E, 'thermometers', 't1')!, 'thermometer')?.moved, false);
     assert.equal(analyzerSnapshotSig(buildAnalyzerSnapshot(useCommonStore.getState(), E)), before);
@@ -131,27 +121,27 @@ describe('turning an instrument into another of its types', () => {
 
   test('a picture that is full of sensors keeps the thermometer', () => {
     open(
-      [thermometer('t1')],
-      Array.from({ length: MAX_SENSORS }, (_, i) => sensor(`s${i}`, 'area')),
+      [thermometer('t1', area)],
+      Array.from({ length: MAX_SENSORS }, (_, i) => sensor(`s${i}`, 'spread')),
     );
-    assert.equal(turnInto(E, instrumentOf(E, 'thermometers', 't1')!, 'rate'), null);
+    assert.equal(turnInto(E, instrumentOf(E, 'thermometers', 't1')!, 'hotSpot'), null);
     assert.deepEqual(useCommonStore.getState().experimentMap.get(E)?.thermometersId, ['t1']);
     assert.equal(sensorsOf(E).length, MAX_SENSORS);
   });
 
   test('one step of the history takes the turn back whole', () => {
-    open([thermometer('t1'), thermometer('t2', area)], [sensor('s1', 'area', { name: 'S1' })]);
+    open([thermometer('t1'), thermometer('t2', area)], [sensor('s1', 'spread', { name: 'S1' })]);
     const state = () => useCommonStore.getState();
     const snapshot = () => buildAnalyzerSnapshot(state(), E);
     state().initAnalyzerHistory(E, snapshot());
     const before = analyzerSnapshotSig(snapshot());
     turnInto(E, instrumentOf(E, 'thermometers', 't2')!, 'hotSpot');
     state().commitAnalyzerHistory(snapshot());
-    assert.deepEqual(labels(), ['T1:thermometer', 'S1:area', 'S2:hotSpot']);
+    assert.deepEqual(labels(), ['T1:thermometer', 'S1:spread', 'S2:hotSpot']);
     state().undoAnalyzer();
     assert.equal(analyzerSnapshotSig(snapshot()), before);
-    assert.deepEqual(labels(), ['T1:thermometer', 'T2:thermometer', 'S1:area']);
+    assert.deepEqual(labels(), ['T1:thermometer', 'T2:thermometer', 'S1:spread']);
     state().redoAnalyzer();
-    assert.deepEqual(labels(), ['T1:thermometer', 'S1:area', 'S2:hotSpot']);
+    assert.deepEqual(labels(), ['T1:thermometer', 'S1:spread', 'S2:hotSpot']);
   });
 });

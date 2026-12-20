@@ -13,6 +13,7 @@ import {
   updateDoc,
   type UpdateData,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { ref, uploadString } from 'firebase/storage';
 import { firebaseAuth, firebaseDatabase, firebaseStorage } from './firebase';
@@ -38,6 +39,7 @@ import {
 } from '../types';
 import useCommonStore from '../stores/common';
 import { cleanSensors, sensorsToKeep } from '../measure/core/virtualSensors';
+import { thermometersOfRetiredSensors } from '../utils/thermometerSpot';
 import { listedDurationSec } from '../utils/frameTime';
 import { unknownLineFields } from '../utils/lineProfile';
 import { cleanArc, cleanFlow, cleanPath } from '../measure/core/probeShapes';
@@ -402,6 +404,33 @@ const serializeProfileLines = (lines: ProfileLine[]) =>
     ...(cleanFlow(l.flow) ? { flow: cleanFlow(l.flow) } : {}),
   }));
 
+// Which of its readings a thermometer shows beyond its temperature (Thermometer.primary / .log), as its
+// document keeps them: only where there is something to keep — a thermometer that shows its temperature
+// alone is written with the fields it always had, and no others.
+const thermometerPicksToKeep = (t: Pick<Thermometer, 'primary' | 'log'>) => ({
+  ...(typeof t.primary === 'string' && t.primary ? { primary: t.primary } : {}),
+  ...(Array.isArray(t.log) && t.log.length ? { log: t.log } : {}),
+});
+
+// A thermometer's document: the placement and what it shows, never the frame-dependent `value`.
+const thermometerDocOf = (t: Thermometer, ownerId: string, visibility: Visibility) => ({
+  id: t.id,
+  name: t.name ?? null,
+  // Which series colour it draws in, kept with it (utils/sensorIdentity); null = by its place.
+  colorIndex: t.colorIndex ?? null,
+  x: t.x,
+  y: t.y,
+  unit: t.unit,
+  measuringAreaType: t.measuringAreaType ?? null,
+  measuringAreaWidth: t.measuringAreaWidth ?? null,
+  measuringAreaHeight: t.measuringAreaHeight ?? null,
+  ...thermometerPicksToKeep(t),
+  // Always a boolean, never undefined (Firestore rejects undefined): provenance of the placement.
+  aiPlaced: t.aiPlaced ?? false,
+  ownerId,
+  visibility,
+});
+
 /**
  * Persist the current analysis (graph options + thermometer positions/areas) for an owned,
  * recording-sourced experiment. Thermometers are stored in the subcollection that the analyzer
@@ -434,25 +463,44 @@ export async function saveAnalysis(
   await updateDoc(doc(firebaseDatabase, `experiments/${expId}`), expFields);
   await Promise.all([
     ...thermometers.map((t) =>
-      setDoc(doc(firebaseDatabase, `experiments/${expId}/thermometers/${t.id}`), {
-        id: t.id,
-        name: t.name ?? null,
-        // Which series colour it draws in, kept with it (utils/sensorIdentity); null = by its place.
-        colorIndex: t.colorIndex ?? null,
-        x: t.x,
-        y: t.y,
-        unit: t.unit,
-        measuringAreaType: t.measuringAreaType ?? null,
-        measuringAreaWidth: t.measuringAreaWidth ?? null,
-        measuringAreaHeight: t.measuringAreaHeight ?? null,
-        // Always a boolean, never undefined (Firestore rejects undefined): provenance of the placement.
-        aiPlaced: t.aiPlaced ?? false,
-        ownerId: user.id,
-        visibility,
-      }),
+      setDoc(
+        doc(firebaseDatabase, `experiments/${expId}/thermometers/${t.id}`),
+        thermometerDocOf(t, user.id, visibility),
+      ),
     ),
     ...deletedThermometerIds.map((id) => deleteDoc(doc(firebaseDatabase, `experiments/${expId}/thermometers/${id}`))),
   ]);
+}
+
+/**
+ * The owner's recording had rate or area sensors in its `sensors` — instruments that are the thermometer
+ * since 2026-12-18 (utils/thermometerSpot.ts): write the thermometers they became (`thermometers`) and the
+ * list without them, together, so the recording holds each once. `rawSensors` is the document's list as it
+ * came (what it holds of kinds this version does not know stays in it). Not a new version of the
+ * recording: `updatedAt` is left alone, as when an instrument is moved. `markCustomThermometers`: a
+ * video source, whose thermometers are read from its preset until the document says they are its own —
+ * `thermometers` is then every one it has, the preset's with the new ones.
+ */
+export async function adoptRetiredSensors(
+  expId: string,
+  user: User,
+  thermometers: Thermometer[],
+  rawSensors: unknown,
+  visibility: Visibility = Visibility.Unlisted,
+  markCustomThermometers = false,
+): Promise<void> {
+  const batch = writeBatch(firebaseDatabase);
+  thermometers.forEach((t) =>
+    batch.set(
+      doc(firebaseDatabase, `experiments/${expId}/thermometers/${t.id}`),
+      thermometerDocOf(t, user.id, visibility),
+    ),
+  );
+  batch.update(doc(firebaseDatabase, `experiments/${expId}`), {
+    sensors: sensorsToKeep(cleanSensors(rawSensors), rawSensors),
+    ...(markCustomThermometers ? { customThermometers: true } : {}),
+  });
+  await batch.commit();
 }
 
 /**
@@ -622,24 +670,12 @@ export interface CloneLiveState {
 async function writeThermometers(newExpId: string, thermometers: Thermometer[], user: User): Promise<void> {
   await Promise.all(
     thermometers.map((t) =>
-      setDoc(doc(firebaseDatabase, `experiments/${newExpId}/thermometers/${t.id}`), {
-        id: t.id,
-        name: t.name ?? null,
-        // Which series colour it draws in, kept with it (utils/sensorIdentity); null = by its place.
-        colorIndex: t.colorIndex ?? null,
-        x: t.x,
-        y: t.y,
-        unit: t.unit,
-        measuringAreaType: t.measuringAreaType ?? null,
-        measuringAreaWidth: t.measuringAreaWidth ?? null,
-        measuringAreaHeight: t.measuringAreaHeight ?? null,
-        // Provenance survives the clone: a probe the Lab Assistant placed must not arrive on the copy
-        // re-attributed to the student. (The doc-copy clone branch preserves it by spreading the source
-        // doc; this live-placement branch used to drop it — and the probe's name with it.)
-        aiPlaced: t.aiPlaced ?? false,
-        ownerId: user.id,
-        visibility: Visibility.Unlisted,
-      }),
+      // (Provenance survives the clone — a probe the Lab Assistant placed must not arrive on the copy
+      // re-attributed to the student — and so does the probe's name: both are in the whitelist.)
+      setDoc(
+        doc(firebaseDatabase, `experiments/${newExpId}/thermometers/${t.id}`),
+        thermometerDocOf(t, user.id, Visibility.Unlisted),
+      ),
     ),
   );
 }
@@ -798,9 +834,11 @@ export async function cloneExperimentById(
     } else if (pinned) {
       // The pinned view's placements, not the owner's working set (which this visitor never saw — and
       // the rules may not even let them read). `value` is frame-dependent and never stored anyway.
+      // (With the thermometers its rate and area sensors are now: utils/thermometerSpot.ts.)
+      const placed = pinned.thermometers.map((t) => ({ ...t, value: 0 }));
       await writeThermometers(
         ref.id,
-        pinned.thermometers.map((t) => ({ ...t, value: 0 })),
+        [...placed, ...thermometersOfRetiredSensors(pinned.sensors ?? src.sensors, placed)],
         user,
       );
     } else {
@@ -819,6 +857,16 @@ export async function cloneExperimentById(
               visibility: Visibility.Unlisted,
             }),
           ),
+        );
+        // A source its owner has not opened since its rate and area sensors became thermometers still
+        // lists them as sensors: the copy is given the thermometers they are (utils/thermometerSpot.ts).
+        await writeThermometers(
+          ref.id,
+          thermometersOfRetiredSensors(
+            src.sensors,
+            therms.docs.map((d) => ({ ...(d.data() as Thermometer), id: d.id })),
+          ),
+          user,
         );
       }
     }

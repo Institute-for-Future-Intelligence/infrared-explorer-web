@@ -2,6 +2,7 @@ import { ReactNode } from 'react';
 import { ExperimentGraphOption } from '../../../types';
 import useCommonStore, { chartsOnPlayer } from '../../../stores/common';
 import LinePlot from './linePlot';
+import RatePlot from './ratePlot';
 import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
@@ -47,7 +48,10 @@ const PlayerChartOverlay = ({
   // Only charts that are still enabled — and never T(t) on a photo set, which has no time axis, nor the
   // Readings table where there is one (the instruments' readings are T(t) there).
   const shown = chartsOnPlayer(graphsOptions, savedOnPlayer).filter(
-    (o) => o !== (hideTime ? ExperimentGraphOption.time : ExperimentGraphOption.sensorLog),
+    (o) =>
+      o !== (hideTime ? ExperimentGraphOption.time : ExperimentGraphOption.sensorLog) &&
+      // (dT/dt is against time too.)
+      !(hideTime && o === ExperimentGraphOption.rate),
   );
   if (shown.length === 0) return null;
   // Honoured only while that chart is actually up here (the store clears it on the way out; this guards the
@@ -69,6 +73,14 @@ const PlayerChartOverlay = ({
           />
         ) : (
           <ChartPlaceholder expId={expId} option={ExperimentGraphOption.time} kind="loading">
+            loading plot…
+          </ChartPlaceholder>
+        );
+      case ExperimentGraphOption.rate:
+        return thermalData ? (
+          <RatePlot expId={expId} thermalData={thermalData} currFrameIndex={currFrameIndex} updateFrame={updateFrame} />
+        ) : (
+          <ChartPlaceholder expId={expId} option={ExperimentGraphOption.rate} kind="loading">
             loading plot…
           </ChartPlaceholder>
         );

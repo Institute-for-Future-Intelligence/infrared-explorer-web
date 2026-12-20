@@ -282,13 +282,18 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
     });
   };
 
-  /** Add a thermometer at [0,1] image coords (default centre), reading its value from the current frame. */
-  const addThermometerAt = (x = 0.5, y = 0.5, aiPlaced = false) => {
+  /** Add a thermometer at [0,1] image coords (default centre) — `overArea`: with a rectangle to measure
+   *  in — reading its value from the current frame. */
+  const addThermometerAt = (x = 0.5, y = 0.5, aiPlaced = false, overArea = false) => {
     const id = crypto.randomUUID ? crypto.randomUUID() : `t-${Date.now()}-${Math.round(performance.now())}`;
     const arrayBuffer = thermalData?.[currFrameIndex];
-    const value = arrayBuffer ? getThermometerValue(arrayBuffer, { x, y }) : 0;
+    // (Over an area: a rectangle about the point, of the size a measuring area starts at.)
+    const spot = overArea
+      ? { x, y, measuringAreaType: MeasuringAreaType.Rectangle, measuringAreaWidth: 0.15, measuringAreaHeight: 0.15 }
+      : { x, y };
+    const value = arrayBuffer ? getThermometerValue(arrayBuffer, spot) : 0;
     const store = useCommonStore.getState();
-    store.addThermometer(experiment.id, { id, x, y, value, unit: TemperatureUnit.celsius, aiPlaced });
+    store.addThermometer(experiment.id, { id, ...spot, value, unit: TemperatureUnit.celsius, aiPlaced });
     store.selectFrameItem('thermometers', id);
     return id;
   };
@@ -380,6 +385,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
     onAddAnnotation: onAddAnnotationFromMenu,
     onPickMeasuringArea,
     onPickThermometerType,
+    frame: { expId: experiment.id, buffer: thermalData?.[currFrameIndex], thermalData: lineplotData, currFrameIndex },
     onDeleteAllAnnotations,
     hiddenOnFrame,
     onDeleteEverything: () =>
@@ -979,6 +985,12 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
                   showDiff={showDiff}
                   refBuffer={thermalData?.[diffRefIndex]}
                   referenceId={timeReferenceId}
+                  frame={{
+                    expId: experiment.id,
+                    buffer: thermalData?.[currFrameIndex],
+                    thermalData: lineplotData,
+                    currFrameIndex,
+                  }}
                 />
               </div>
             )}
@@ -1035,7 +1047,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
               buffer={thermalData?.[currFrameIndex]}
               thermalData={lineplotData}
               currFrameIndex={currFrameIndex}
-              onAddThermometer={() => addThermometerAt()}
+              onAddThermometer={(overArea) => addThermometerAt(0.5, 0.5, false, overArea)}
             />
 
             {/* Charts sent to the player, over everything else on the frame (it stops short of the native
@@ -1072,7 +1084,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
             page={toolPage}
             availablePages={availablePages}
             onChangePage={goToPage}
-            onAddThermometer={() => addThermometerAt()}
+            onAddThermometer={(overArea) => addThermometerAt(0.5, 0.5, false, overArea)}
             // A toggle, like the other overlay buttons: while a 3D view is up — in place OR the miniplayer —
             // the button is lit and clicking it closes that view instead of opening another.
             onShow3D={() => setSurface3DOpen((o) => !o)}

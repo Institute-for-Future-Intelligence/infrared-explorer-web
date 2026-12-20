@@ -49,7 +49,9 @@ import { loadFrameIndex } from '../utils/frameIndexLoader';
 import { isCameraTimed, playerClock, type PlayerClock } from '../utils/frameTime';
 import { getTemperatureAtPosition, getThermometerValue } from '../utils/temperatureReader';
 import { getDecodedFrame } from '../utils/thermalFrame';
+import { showsMoreThanTemperature, thermometerAsSensor } from '../measure/core/instruments';
 import { cleanSensors, type VirtualSensor } from '../measure/core/virtualSensors';
+import { spotOfThermometer, thermometersOfRetiredSensors } from '../utils/thermometerSpot';
 import { virtualSensorMarks } from './virtualSensorReadings';
 import { parseFrameStats, type FrameStatsFile } from './core/frameSelection';
 import type { Take } from './core/types';
@@ -345,7 +347,17 @@ export class CloudTake {
     this.photoTurns = shape.photoTurns;
     this.storedSensors = sensors;
     this.sensors = sensors.map((s) => uprightSensor(s, shape.rotation));
-    this.virtualSensors = cleanSensors(d.sensors);
+    // (And, after them, the thermometers that read more than their temperature — each as the sensor the
+    // arithmetic reads it as, under its own label: virtualSensorReadings.ts isThermometerView.)
+    this.virtualSensors = [
+      ...cleanSensors(d.sensors),
+      ...sensors.flatMap((s) => {
+        const t = s.thermometer;
+        if (!t) return [];
+        const at = spotOfThermometer(t);
+        return showsMoreThanTemperature(at, t) ? [{ ...thermometerAsSensor(at, t, t.id), name: s.label }] : [];
+      }),
+    ];
     const whole = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
     const rects =
       photos && Array.isArray(d.photoGridRects)
@@ -624,8 +636,10 @@ async function readSensors(expId: string, d: ExperimentDoc): Promise<CloudSensor
         ? query(coll, where('ownerId', '==', me))
         : query(coll, where('visibility', 'in', [Visibility.Public, Visibility.Unlisted]));
     const snap = await getDocs(q);
-    snap.docs.forEach((s, i) => {
-      const t = s.data() as Thermometer;
+    const kept = snap.docs.map((s) => ({ ...(s.data() as Thermometer), id: s.id }));
+    // (With the thermometers the list's rate and area sensors are since 2026-12-18, where the owner has
+    // not opened the recording since: utils/thermometerSpot.ts.)
+    [...kept, ...thermometersOfRetiredSensors(d.sensors, kept)].forEach((t, i) => {
       if (typeof t.x !== 'number' || typeof t.y !== 'number') {
         return;
       }

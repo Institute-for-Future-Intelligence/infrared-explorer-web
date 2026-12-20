@@ -1,8 +1,10 @@
 /*
  * The instruments put on a thermal picture, as one list.
  *
- * There are twenty: a thermometer, a thermoruler, a thermoprotractor, a heat
- * flow arrow, and the sixteen virtual sensors (virtualSensors.ts). They are
+ * There are eighteen: a thermometer, a thermoruler, a thermoprotractor, a
+ * heat flow arrow, and the fourteen virtual sensors (virtualSensors.ts; an
+ * area sensor and a rate sensor were two more until 2026-12-18, and are a
+ * thermometer's readings now). They are
  * kept in three places on a recording — the thermometers, the profile lines,
  * the sensors — each with the fields it was first written with, and that is
  * not changed here: a recording made by any version opens in every other.
@@ -24,6 +26,7 @@ import {
   MAX_PROBES,
   ReadingKind,
   REGION_KINDS,
+  RETIRED_SENSOR_KINDS,
   SENSOR_KINDS,
   SENSOR_SPECS,
   SensorChannel,
@@ -32,6 +35,7 @@ import {
   VirtualSensor,
   defaultThreshold,
   isRegionKind,
+  sensorChannels,
 } from './virtualSensors';
 
 /** The four instruments that are not virtual sensors, by the names the code has for them. */
@@ -102,12 +106,14 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
     group: 'points',
     shapeClass: 'spot',
     forms: ['point', 'rect', 'ellipse'],
-    reading: 'temperature',
-    channels: [{ key: 'T', label: 'T', name: 'Temperature', quantity: 'temp' }],
+    // (What it reads is the sensors' arithmetic's too: virtualSensors.ts reads a thermometer as a kind of
+    // its own, and says its readings there.)
+    reading: SENSOR_SPECS.thermometer.reading,
+    channels: SENSOR_SPECS.thermometer.channels,
     store: 'thermometers',
     labelPrefix: 'T',
-    what: 'The temperature at a point, or the mean over a rectangle or an ellipse.',
-    use: 'How one place warms or cools: its curve against time is the first thing a recording shows.',
+    what: SENSOR_SPECS.thermometer.what,
+    use: SENSOR_SPECS.thermometer.use,
   },
   ruler: {
     kind: 'ruler',
@@ -190,7 +196,7 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
 // Everything else of a sensor's row is read from SENSOR_SPECS — what it makes of the pixels and the law
 // laid over that too, which its arithmetic runs on.
 const SENSOR_ROWS: Record<
-  SensorKind,
+  Exclude<SensorKind, 'thermometer'>,
   {
     group: InstrumentGroup;
     shapeClass: ShapeClass;
@@ -201,11 +207,6 @@ const SENSOR_ROWS: Record<
     group: 'points',
     shapeClass: 'spot',
     forms: ['point', 'rect', 'ellipse'],
-  },
-  rate: {
-    group: 'points',
-    shapeClass: 'spot',
-    forms: ['point'],
   },
   emissivity: {
     group: 'points',
@@ -242,11 +243,6 @@ const SENSOR_ROWS: Record<
     shapeClass: 'path',
     forms: ['segment'],
   },
-  area: {
-    group: 'areas',
-    shapeClass: 'spot',
-    forms: ['rect', 'ellipse'],
-  },
   spread: {
     group: 'areas',
     shapeClass: 'spot',
@@ -279,7 +275,9 @@ const SENSOR_ROWS: Record<
   },
 };
 
-const sensorRow = (kind: SensorKind): InstrumentSpec => {
+const sensorRow = (
+  kind: Exclude<SensorKind, 'thermometer'>,
+): InstrumentSpec => {
   const spec = SENSOR_SPECS[kind];
   const row = SENSOR_ROWS[kind];
   return {
@@ -306,7 +304,10 @@ const sensorRow = (kind: SensorKind): InstrumentSpec => {
 export const INSTRUMENT_SPECS: Record<InstrumentKind, InstrumentSpec> = {
   ...BASIC,
   ...(Object.fromEntries(
-    SENSOR_KINDS.map(kind => [kind, sensorRow(kind)]),
+    SENSOR_KINDS.map(kind => [
+      kind,
+      sensorRow(kind as Exclude<SensorKind, 'thermometer'>),
+    ]),
   ) as Record<SensorKind, InstrumentSpec>),
 };
 
@@ -343,14 +344,14 @@ export const usesLengthScale = (kind: InstrumentKind) =>
   INSTRUMENT_SPECS[kind].channels.some(c => c.scale);
 
 // ---- From one store to another ------------------------------------------------------------------------
-// A thermometer and some of the sensors are one instrument read in different ways, as the kinds of one
-// type group are (virtualSensors.ts asSensorType): a thermometer at a point and a rate sensor read the
-// same point, a thermometer over an area and every sensor of a region the same rectangle or ellipse. But
-// they are kept in different places, so turning one into the other is taking it out of its store and
-// putting what it becomes into the other's — where it stood, with the outline it had, under a label of
-// the other's letter. Which may become which, and what the shape of the one is as the other, is said
-// here; the taking out and the putting in is whoever holds the stores. (A version that knows no sensors
-// does not show a thermometer that has become one.)
+// A thermometer over an area and the sensors of a region are one instrument read in different ways, as
+// the kinds of one type group are (virtualSensors.ts asSensorType): they read the same rectangle or
+// ellipse. But they are kept in different places, so turning one into the other is taking it out of its
+// store and putting what it becomes into the other's — where it stood, with the outline it had, under a
+// label of the other's letter. Which may become which, and what the shape of the one is as the other, is
+// said here; the taking out and the putting in is whoever holds the stores. (A version that knows no
+// sensors does not show a thermometer that has become one.) A thermometer at a point is turned into
+// nothing: how fast it changes is a reading of its own.
 
 /** A thermometer's place and measuring area, as every version keeps them: fractions of the frame. */
 export interface ThermometerSpot {
@@ -364,11 +365,11 @@ export interface ThermometerSpot {
 
 /** The sensors a thermometer with this measuring area can be turned into, in the library's order. */
 export const thermometerTypes = (area: ThermometerSpot['area']): SensorKind[] =>
-  area === 'point' ? ['rate'] : REGION_KINDS;
+  area === 'point' ? [] : REGION_KINDS;
 
-/** Whether a sensor can be turned into a thermometer: a rate sensor (a point), or one that reads a region. */
+/** Whether a sensor can be turned into a thermometer: one that reads a region. */
 export const becomesThermometer = (kind: SensorKind): boolean =>
-  kind === 'rate' || isRegionKind(kind);
+  isRegionKind(kind);
 
 /** What a thermometer brings to the sensor it becomes: its kind, its place and shape, and what it draws. */
 export type SensorOfThermometer = Pick<
@@ -379,12 +380,11 @@ export type SensorOfThermometer = Pick<
 const inFrame = (v: number) => Math.min(1, Math.max(0, v));
 
 /**
- * A thermometer as a sensor of `kind`: at its point, or over its rectangle or ellipse (what of it hangs
- * off the picture cut away — a thermometer reads nothing there either). The temperature the thermometer
- * read stays on the chart beside the new kind's own first reading, where the kind takes it: a rate
- * sensor's T, a region's mean. A kind that counts past a temperature starts from the middle of what is
- * under it in `frame`, as a new one does. Null where a thermometer of this measuring area is not turned
- * into that kind.
+ * A thermometer over an area as a sensor of `kind`: over its rectangle or ellipse (what of it hangs off
+ * the picture cut away — a thermometer reads nothing there either). The temperature the thermometer read
+ * stays on the chart beside the new kind's own first reading, where the kind takes it: a region's mean.
+ * A kind that counts past a temperature starts from the middle of what is under it in `frame`, as a new
+ * one does. Null where a thermometer of this measuring area is not turned into that kind.
  */
 export function sensorOfThermometer(
   spot: ThermometerSpot,
@@ -392,29 +392,16 @@ export function sensorOfThermometer(
   frame?: SensorFrame | null,
 ): SensorOfThermometer | null {
   if (!thermometerTypes(spot.area).includes(kind)) return null;
-  const out: SensorOfThermometer =
-    spot.area === 'point'
-      ? {
-          kind,
-          x1: inFrame(spot.x),
-          y1: inFrame(spot.y),
-          x2: inFrame(spot.x),
-          y2: inFrame(spot.y),
-        }
-      : {
-          kind,
-          x1: inFrame(spot.x - spot.width / 2),
-          y1: inFrame(spot.y - spot.height / 2),
-          x2: inFrame(spot.x + spot.width / 2),
-          y2: inFrame(spot.y + spot.height / 2),
-        };
+  const out: SensorOfThermometer = {
+    kind,
+    x1: inFrame(spot.x - spot.width / 2),
+    y1: inFrame(spot.y - spot.height / 2),
+    x2: inFrame(spot.x + spot.width / 2),
+    y2: inFrame(spot.y + spot.height / 2),
+  };
   if (spot.area === 'ellipse') out.ellipse = true;
   const { channels, params } = SENSOR_SPECS[kind];
-  const same = channels.find(c =>
-    spot.area === 'point'
-      ? c.key === 'T' && c.quantity === 'temp'
-      : c.meaning === 'regionMean',
-  );
+  const same = channels.find(c => c.meaning === 'regionMean');
   if (same && same !== channels[0])
     out.log = channels
       .filter(c => c === channels[0] || c === same)
@@ -427,21 +414,198 @@ export function sensorOfThermometer(
 }
 
 /**
- * A sensor as a thermometer: at a rate sensor's point, or with a region's rectangle or ellipse as its
- * measuring area. What the sensor was set up with — a temperature to count past, a mass — is not a
- * thermometer's to keep. Null for a sensor that is not turned into one.
+ * A sensor of a region as a thermometer: its rectangle or ellipse is the measuring area. What the sensor
+ * was set up with — a temperature to count past, a mass — is not a thermometer's to keep. Null for a
+ * sensor that is not turned into one.
  */
 export function thermometerOfSensor(
   sensor: Pick<VirtualSensor, 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'ellipse'>,
 ): ThermometerSpot | null {
   if (!becomesThermometer(sensor.kind)) return null;
-  if (!isRegionKind(sensor.kind))
-    return { x: sensor.x1, y: sensor.y1, area: 'point', width: 0, height: 0 };
-  return {
-    x: (sensor.x1 + sensor.x2) / 2,
-    y: (sensor.y1 + sensor.y2) / 2,
-    area: sensor.ellipse ? 'ellipse' : 'rect',
-    width: Math.abs(sensor.x2 - sensor.x1),
-    height: Math.abs(sensor.y2 - sensor.y1),
+  return boxAsSpot(sensor);
+}
+
+const boxAsSpot = (
+  box: Pick<VirtualSensor, 'x1' | 'y1' | 'x2' | 'y2' | 'ellipse'>,
+): ThermometerSpot => ({
+  x: (box.x1 + box.x2) / 2,
+  y: (box.y1 + box.y2) / 2,
+  area: box.ellipse ? 'ellipse' : 'rect',
+  width: Math.abs(box.x2 - box.x1),
+  height: Math.abs(box.y2 - box.y1),
+});
+
+// ---- A thermometer's readings --------------------------------------------------------------------------
+// A thermometer reads more than its temperature: how fast that changes, and — over a measuring area —
+// how uneven the area is and its hottest and coldest points (until 2026-12-18 those were two sensors of
+// their own, a rate sensor and an area sensor, put where a thermometer could stand). It is read by the
+// sensors' arithmetic, as a sensor of the kind 'thermometer' made of it here — never kept as one: a
+// thermometer stays where a recording keeps its thermometers, and takes two optional fields there, which
+// of its readings its label shows and which the chart draws (the same two picks a sensor has:
+// virtualSensors.ts primaryChannel / loggedChannels). A version that knows neither field shows the
+// thermometer as it always did: its temperature.
+
+/** The key of a thermometer's temperature: the reading it always has, and the chart always draws. */
+export const THERMOMETER_TEMPERATURE = 'T';
+
+/** Which of its readings a thermometer shows, as its document keeps them: both absent = its temperature. */
+export interface ThermometerPicks {
+  /** The reading on its label, by key. */
+  primary?: string;
+  /** The readings on the chart, by key — its temperature always among them. */
+  log?: string[];
+}
+
+/**
+ * A thermometer as the sensors' arithmetic reads it (readSensor, sensorSeries, sensorChannels,
+ * primaryChannel, loggedChannels, withPrimary, withLogged…): at its point, with its measuring area as
+ * that point's. Its temperature is always one of the readings the chart draws.
+ */
+export function thermometerAsSensor(
+  spot: ThermometerSpot,
+  picks: ThermometerPicks | null | undefined,
+  id: string,
+): VirtualSensor {
+  const out: VirtualSensor = {
+    id,
+    kind: 'thermometer',
+    x1: spot.x,
+    y1: spot.y,
+    x2: spot.x,
+    y2: spot.y,
   };
+  if (spot.area !== 'point')
+    out.areaA = { shape: spot.area, w: spot.width, h: spot.height };
+  const keys = sensorChannels(out).map(c => c.key);
+  const logged = Array.isArray(picks?.log) ? picks.log : [];
+  out.log = keys.filter(
+    k => k === THERMOMETER_TEMPERATURE || logged.includes(k),
+  );
+  if (typeof picks?.primary === 'string' && keys.includes(picks.primary))
+    out.primary = picks.primary;
+  return out;
+}
+
+/**
+ * What a thermometer keeps of the picks made on it as a sensor (after withPrimary, withLogged): nothing
+ * where they say only the default — its temperature on the label, and that alone on the chart.
+ */
+export function thermometerPicks(
+  sensor: Pick<VirtualSensor, 'kind' | 'areaA' | 'primary' | 'log'>,
+): ThermometerPicks {
+  const keys = sensorChannels(sensor).map(c => c.key);
+  const more = keys.filter(
+    k => k !== THERMOMETER_TEMPERATURE && sensor.log?.includes(k),
+  );
+  const out: ThermometerPicks = {};
+  if (
+    sensor.primary &&
+    sensor.primary !== THERMOMETER_TEMPERATURE &&
+    keys.includes(sensor.primary)
+  )
+    out.primary = sensor.primary;
+  if (more.length) out.log = [THERMOMETER_TEMPERATURE, ...more];
+  return out;
+}
+
+/**
+ * Whether a thermometer shows more than its temperature — on its label or on the chart: one that does has
+ * a row of its own under a time chart, as a sensor has; one that does not is a curve among the others.
+ */
+export const showsMoreThanTemperature = (
+  spot: ThermometerSpot,
+  picks: ThermometerPicks | null | undefined,
+): boolean => {
+  const kept = thermometerPicks(thermometerAsSensor(spot, picks, ''));
+  return !!kept.primary || !!kept.log;
+};
+
+// ---- The two sensors that are a thermometer now -----------------------------------------------------------
+// A list of sensors written before 2026-12-18 may hold an area sensor or a rate sensor. Each is the
+// thermometer that stands where it stood and shows what it showed; the list is written back without it
+// (virtualSensors.ts unknownSensors does not carry a retired kind).
+
+/** What a retired sensor is as a thermometer. */
+export interface RetiredSensor {
+  /** The sensor's id in its list: whoever makes the thermometer can tell it has been made already. */
+  id: string;
+  name?: string;
+  colorIndex?: number;
+  spot: ThermometerSpot;
+  picks: ThermometerPicks;
+}
+
+// A reading of the retired kind, as the thermometer's own key.
+const RETIRED_KEYS: Record<string, Record<string, string>> = {
+  rate: { rate: 'rate', T: THERMOMETER_TEMPERATURE },
+  area: { mean: THERMOMETER_TEMPERATURE, sd: 'sd', max: 'max', min: 'min' },
+};
+
+const finite = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v);
+
+/** One entry of a list of sensors as the thermometer it is now; null for anything but a retired kind. */
+export function thermometerOfRetiredSensor(raw: unknown): RetiredSensor | null {
+  const s = raw as
+    | (Partial<VirtualSensor> & { kind?: unknown; colorIndex?: unknown })
+    | null
+    | undefined;
+  if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !s.id)
+    return null;
+  const kind = s.kind as unknown;
+  if (typeof kind !== 'string' || !RETIRED_SENSOR_KINDS.includes(kind))
+    return null;
+  if (!finite(s.x1) || !finite(s.y1) || !finite(s.x2) || !finite(s.y2))
+    return null;
+  const keys = RETIRED_KEYS[kind];
+  const spot: ThermometerSpot =
+    kind === 'rate'
+      ? { x: s.x1, y: s.y1, area: 'point', width: 0, height: 0 }
+      : boxAsSpot({
+          x1: s.x1,
+          y1: s.y1,
+          x2: s.x2,
+          y2: s.y2,
+          ellipse: !!s.ellipse,
+        });
+  // What it drew and what its label showed, as it said them — or as its kind did when it said nothing:
+  // its first reading (a rate sensor's rate, an area sensor's mean).
+  const first = Object.keys(keys)[0];
+  const said = Array.isArray(s.log)
+    ? s.log.filter((k): k is string => typeof k === 'string' && k in keys)
+    : null;
+  const logged = said && (said.length || s.log!.length === 0) ? said : [first];
+  const shown =
+    typeof s.primary === 'string' && s.primary in keys
+      ? s.primary
+      : logged[0] ?? first;
+  const out: RetiredSensor = {
+    id: s.id,
+    spot,
+    picks: thermometerPicks(
+      thermometerAsSensor(
+        spot,
+        { primary: keys[shown], log: logged.map(k => keys[k]) },
+        s.id,
+      ),
+    ),
+  };
+  if (typeof s.name === 'string' && s.name.trim()) out.name = s.name.trim();
+  if (finite(s.colorIndex)) out.colorIndex = s.colorIndex;
+  return out;
+}
+
+/** The retired sensors of a document's list, each once, in the list's order. */
+export function retiredSensors(raw: unknown): RetiredSensor[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RetiredSensor[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const t = thermometerOfRetiredSensor(item);
+    if (t && !seen.has(t.id)) {
+      seen.add(t.id);
+      out.push(t);
+    }
+  }
+  return out;
 }

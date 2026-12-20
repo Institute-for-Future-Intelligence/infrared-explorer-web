@@ -59,7 +59,7 @@ interface Props {
   thermalData?: LineplotData | null;
   currFrameIndex?: number;
   /** Put a thermometer on the frame: the catalog lists every instrument, the four basic ones among them. */
-  onAddThermometer?: () => void;
+  onAddThermometer?: (overArea?: boolean) => void;
   /** The frames have no clock (a set of photos): what reads only against time cannot be had here. */
   still?: boolean;
 }

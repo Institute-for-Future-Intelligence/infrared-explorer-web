@@ -23,7 +23,7 @@ const slope = frame((x) => 20 + 0.5 * x);
 
 test('T(r) takes the four line sensors and T(θ) the ring, each under its name on the frame', () => {
   const sensors = [
-    sensor('area', 0.2, 0.2, 0.4, 0.4),
+    sensor('spread', 0.2, 0.2, 0.4, 0.4),
     sensor('front', 0.1, 0.5, 0.9, 0.5),
     sensor('ring', 0.5, 0.5, 0.7, 0.5),
     { ...sensor('gradient', 0.1, 0.6, 0.9, 0.6), name: 'Rod' },

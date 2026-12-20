@@ -6,6 +6,7 @@ import { MeasuringAreaType, TemperatureUnit, Thermometer } from '../types';
 import { INTSIZE, IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from './constants';
 import { celsiusToFahrenheit, kelvinToCelsius } from './helpers';
 import { getDecodedFrame } from './thermalFrame';
+import { regionAverageCelsius } from '../measure/core/regionSample';
 
 // These readers are thin shells over getDecodedFrame (utils/thermalFrame.ts): the frame is inflated and
 // walked ONCE and cached, so reading many probes off one frame — or a probe and the isotherm grid off the
@@ -27,9 +28,12 @@ const rawPointCelsius = (raw: Uint16Array, x: number, y: number) => {
   return kelvinToCelsius((raw[idx] ?? 0) / 100);
 };
 
-// Average over a measuring area (rectangle or ellipse centred on x,y), sampled on a 7x7 grid. Samples that
-// fall outside the image are skipped; a fully-clipped area (unreachable with clamped probes — the centre
-// sample is always in-frame) falls back to the nearest in-image pixel at the probe centre, never -273.15.
+// The mean over a measuring area (a rectangle or an ellipse centred on x,y): every pixel whose centre is
+// in it, as the app's thermometer takes them (measure/core/regionSample.ts — the same cells, so the app
+// and this page read the same thermometer the same, and so does everything else a thermometer reads over
+// its area: virtualSensors.ts readThermometer). Until 2026-12-18 this was a 7 × 7 grid of sample points
+// across the area, whatever its size. A pixel with no reading (a frame cut short) is left out; an area
+// with none at all reads the pixel under its centre, never -273.15.
 const rawAreaAverageCelsius = (
   raw: Uint16Array,
   x: number,
@@ -38,24 +42,18 @@ const rawAreaAverageCelsius = (
   height: number,
   shape: MeasuringAreaType,
 ) => {
-  const SAMPLES = 7; // grid resolution per axis
-  let sum = 0;
-  let count = 0;
-  for (let i = 0; i < SAMPLES; i++) {
-    for (let j = 0; j < SAMPLES; j++) {
-      const dx = i / (SAMPLES - 1) - 0.5; // -0.5 .. 0.5
-      const dy = j / (SAMPLES - 1) - 0.5;
-      if (shape === MeasuringAreaType.Ellipse && dx * dx + dy * dy > 0.25) continue; // outside the ellipse
-      const px = x + dx * width;
-      const py = y + dy * height;
-      if (px < 0 || px >= 1 || py < 0 || py >= 1) continue;
-      const idx = Math.floor(py * IR_ARRAY_HEIGHT) * IR_ARRAY_WIDTH + Math.floor(px * IR_ARRAY_WIDTH);
-      sum += kelvinToCelsius(raw[idx] / 100);
-      count += 1;
-    }
-  }
-  if (count) return sum / count;
-  return rawPointCelsius(raw, x, y);
+  const mean = regionAverageCelsius(
+    x,
+    y,
+    { kind: shape === MeasuringAreaType.Ellipse ? 'ellipse' : 'rect', w: width, h: height },
+    (px, py) => {
+      const celsius = kelvinToCelsius(raw[py * IR_ARRAY_WIDTH + px] / 100);
+      return celsius > -273 ? celsius : NaN;
+    },
+    IR_ARRAY_WIDTH,
+    IR_ARRAY_HEIGHT,
+  );
+  return Number.isFinite(mean) ? mean : rawPointCelsius(raw, x, y);
 };
 
 export const getTemperatureAtPosition = (

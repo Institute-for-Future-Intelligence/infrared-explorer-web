@@ -315,8 +315,9 @@ interface Props {
   page: ToolPage;
   availablePages: ToolPage[];
   onChangePage: (page: ToolPage) => void;
-  // Add a thermometer at the image centre (the button is also draggable onto the image).
-  onAddThermometer?: () => void;
+  // Add a thermometer at the image centre (the button is also draggable onto the image) — or, asked for
+  // one over an area, with a rectangle to measure in (the "Area" key).
+  onAddThermometer?: (overArea?: boolean) => void;
   // The View key (app-captured recordings only): it shows the current mode's glyph, and pointing at it
   // lays the three modes out beside it to pick from (see ToolBar). Omit viewMode to hide it.
   viewMode?: ViewMode;
@@ -478,7 +479,7 @@ const ToolBar = ({
             Img: ThermometerIcon,
             name: 'Thermometer',
             hint: 'Click to add a thermometer at the center, or drag it onto the image',
-            add: onAddThermometer,
+            add: () => onAddThermometer(),
             draggable: true,
             group: 'points' as const,
           },
@@ -504,16 +505,21 @@ const ToolBar = ({
       add: () => addShapedLine(expId, 'arc'),
       group: 'lines',
     },
-    // The way in to the six instruments a region is read by: put down as an area sensor, and turned into
-    // any of the others by Type in its menu.
-    {
-      kind: 'area',
-      Img: AreaIcon,
-      name: 'Area',
-      hint: 'Add an area sensor: the mean, spread, hottest and coldest of a region — its menu turns it into an isotherm area, a hot-spot tracker, a calorimeter…',
-      add: () => useSensorUi.getState().requestAdd('area'),
-      group: 'areas',
-    },
+    // A thermometer over an area — and so the way in to every instrument a region is read by: Type in its
+    // menu turns it into any of them. (Until 2026-12-18 this put down an area sensor, which read what a
+    // thermometer over an area reads; the two are one now.)
+    ...(onAddThermometer
+      ? [
+          {
+            kind: 'area',
+            Img: AreaIcon,
+            name: 'Area',
+            hint: 'Add a thermometer over an area: its mean, how uneven it is, its hottest and coldest points — its menu turns it into an isotherm area, a hot-spot tracker, a calorimeter…',
+            add: () => onAddThermometer(true),
+            group: 'areas' as const,
+          },
+        ]
+      : []),
     {
       kind: 'flow',
       Img: HeatFlowIcon,
