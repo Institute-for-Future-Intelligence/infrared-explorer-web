@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { Button, InputNumber, Modal, Select, Switch } from 'antd';
+import { Button, InputNumber, Modal, Segmented, Select, Switch } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import useCommonStore from '../../../stores/common';
 import { seriesColor } from '../../../utils/constants';
@@ -9,6 +9,7 @@ import {
   SensorParam,
   VirtualSensor,
   defaultThreshold,
+  listedKind,
   sensorParam,
 } from '../../../measure/core/virtualSensors';
 import { confirmDelete } from '../thermometers/playerContextMenu';
@@ -74,6 +75,8 @@ const SensorSettings = ({ expId, buffer, view }: Props) => {
   };
   // The readings that wait for a length scale (a heat flux, an area in cm²): without one on the picture
   // the way to it is here, not back through the library.
+  // (An edge sensor goes by the name of the front sensor it is a way of working of.)
+  const name = SENSOR_SPECS[listedKind(sensor.kind)].name;
   const scaled = spec.channels.filter((c) => c.scale);
   const needsScale = scaled.length > 0 && !cal.cmPerPx;
   const addScale = () => {
@@ -90,7 +93,7 @@ const SensorSettings = ({ expId, buffer, view }: Props) => {
       className="vsensor-settings"
       title={
         <span>
-          <span style={{ color: seriesColor(sensor, place) }}>{sensorLabel(sensor, place)}</span> · {spec.name}
+          <span style={{ color: seriesColor(sensor, place) }}>{sensorLabel(sensor, place)}</span> · {name}
         </span>
       }
       footer={
@@ -98,7 +101,7 @@ const SensorSettings = ({ expId, buffer, view }: Props) => {
           <Button
             danger
             onClick={() =>
-              confirmDelete(`Delete this ${spec.name.toLowerCase()}?`, () => {
+              confirmDelete(`Delete this ${name.toLowerCase()}?`, () => {
                 removeSensor(expId, sensor.id);
               })
             }
@@ -112,6 +115,24 @@ const SensorSettings = ({ expId, buffer, view }: Props) => {
       }
     >
       <p className="vsensor-settings-what">{spec.what}</p>
+
+      {/* Which side of its temperature an isotherm area sensor counts, as a pick of two that reads on into
+          the temperature below — in place of the switch "Count what is colder" (user, 2026-12-20: "改成二选一"). */}
+      {sensor.kind === 'isoArea' && (
+        <div className="vsensor-field">
+          <label>Count what is</label>
+          <div className="vsensor-field-input">
+            <Segmented<'above' | 'below'>
+              value={sensor.below ? 'below' : 'above'}
+              options={[
+                { value: 'above', label: 'Hotter than' },
+                { value: 'below', label: 'Colder than' },
+              ]}
+              onChange={(side) => patch({ below: side === 'below' })}
+            />
+          </div>
+        </div>
+      )}
 
       {spec.params.map((param) => {
         const paramUnit = param.unit === 'temp' ? temperatureSymbol(unit) : param.unit;
@@ -191,7 +212,7 @@ const SensorSettings = ({ expId, buffer, view }: Props) => {
         </div>
       )}
 
-      {spec.belowLabel && (
+      {spec.belowLabel && sensor.kind !== 'isoArea' && (
         <div className="vsensor-field vsensor-field-row">
           <label htmlFor="vsensor-below">{spec.belowLabel}</label>
           <Switch id="vsensor-below" size="small" checked={!!sensor.below} onChange={(v) => patch({ below: v })} />

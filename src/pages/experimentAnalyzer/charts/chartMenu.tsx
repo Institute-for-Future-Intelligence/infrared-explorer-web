@@ -78,6 +78,8 @@ export interface ChartReference {
 }
 
 interface Props {
+  /** A Show menu of the chart's own (the eye button), its rows given whole: a reading chart's kinds of instrument. */
+  show?: ReactNode;
   // The options menu (☰): its save actions, plus the display `controls`. Omit the saves while there's
   // nothing plotted yet — the ☰ then stays out of the row.
   onSavePNG?: () => void;
@@ -397,7 +399,10 @@ const ChartMenu = ({
   onSensors,
   overlay,
   onClose,
+  show,
 }: Props) => {
+  // The chart's own Show menu (Props.show), held open like the others.
+  const [showOpen, setShowOpen] = useState(false);
   const onPlayer = !!overlay?.active;
   // Held open while the options menu is: the pointer leaves the chart for the (portalled) menu. (Only
   // while the ☰ exists — one dropped mid-open must not pin the row up.)
@@ -534,7 +539,11 @@ const ChartMenu = ({
     <div
       data-html2canvas-ignore
       className={
-        (menuOpen && hasMenu) || (referenceOpen && hasReference) || (sensorsOpen && hasSensors) || (fitOpen && !!onFit)
+        (menuOpen && hasMenu) ||
+        (referenceOpen && hasReference) ||
+        (sensorsOpen && hasSensors) ||
+        (fitOpen && !!onFit) ||
+        (showOpen && !!show)
           ? 'chart-corner is-open'
           : 'chart-corner'
       }
@@ -558,6 +567,22 @@ const ChartMenu = ({
       )}
       {/* The Show menu: which sensors the chart plots. First of the chart's own tools, the others working
           on what it lets through. */}
+      {/* …or the chart's own, its rows given by the chart (a reading chart's kinds of instrument). */}
+      {show && (
+        <Dropdown
+          trigger={['click']}
+          placement="bottomRight"
+          popupRender={() => (
+            <div className="chart-menu-panel" onClick={(e) => e.stopPropagation()}>
+              {show}
+            </div>
+          )}
+          open={showOpen}
+          onOpenChange={setShowOpen}
+        >
+          <EyeOutlined title="Show — which sensors this chart plots" style={ICON_STYLE} />
+        </Dropdown>
+      )}
       {hasSensors && sensors && onSensors && (
         <Dropdown
           trigger={['click']}

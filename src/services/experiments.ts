@@ -402,6 +402,10 @@ const serializeProfileLines = (lines: ProfileLine[]) =>
     // (The app's cleanFlow: the region, its outline and how its arrows are drawn, where those are not the
     // defaults; nothing at all for a region that is not whole.)
     ...(cleanFlow(l.flow) ? { flow: cleanFlow(l.flow) } : {}),
+    // The reading its label shows, and what a heat flow arrow lies on (ProfileLine.primary / .k): only
+    // where there is something to keep — a line that shows what it always showed is written as it was.
+    ...(typeof l.primary === 'string' && l.primary ? { primary: l.primary } : {}),
+    ...(typeof l.k === 'number' && Number.isFinite(l.k) && l.k > 0 ? { k: l.k } : {}),
   }));
 
 // Which of its readings a thermometer shows beyond its temperature (Thermometer.primary / .log), as its

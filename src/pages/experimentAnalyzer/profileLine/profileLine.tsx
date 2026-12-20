@@ -1,3 +1,6 @@
+import { conductivityOf, lineReading, lineReadingText, lineValues } from '../../../utils/lineReadings';
+import { calibrationOf } from '../sensors/sensorReadings';
+import { useSensors } from '../sensors/sensorStore';
 import { CSSProperties, PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useState } from 'react';
 import {
   BAND_FILL,
@@ -213,6 +216,9 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
   const updateProfileLine = useCommonStore((s) => s.updateProfileLine);
   const selectFrameItem = useCommonStore((s) => s.selectFrameItem);
   const hoverProfileLine = useCommonStore((s) => s.hoverProfileLine);
+  // The picture's length scale: what a gradient and a heat flux on a line's label are written by. (Which
+  // reading each line's label shows is the line's own, utils/lineReadings.ts lineReading.)
+  const cal = calibrationOf(useSensors(expId));
   const hoveredId = useCommonStore((s) => s.hoveredProfileLineId);
   // …and which ring of it, when it is a thermoprotractor's ring that is hovered (here or on a chart).
   const hoveredRing = useCommonStore((s) => s.hoveredProfileRing);
@@ -495,13 +501,21 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
                 key={line.id}
                 arc={arc}
                 {...marker}
+                reading={lineReading(line)}
                 hoveredRing={hovered ? hoveredRing : null}
                 onRing={(ring) => hoverProfileLine(line.id, ring)}
                 probeAngle={hoveredAngle}
                 probeRadius={hoveredRadius}
               />
             ) : (
-              <FlowMarker key={line.id} flow={flow!} {...marker} />
+              <FlowMarker
+                key={line.id}
+                flow={flow!}
+                {...marker}
+                reading={lineReading(line)}
+                cal={cal}
+                k={conductivityOf(line)}
+              />
             );
           }
           const x1 = line.x1 * w;
@@ -520,7 +534,11 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
           const angle = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
           const name = lineLabel(line, i);
           const nameW = textWidth(name, LABEL_FONT_CSS);
-          const stats = lineStats(frame, line, unit);
+          // Under its name: its lowest, highest and mean — or, picked in its menu, the slope from A to B.
+          const stats =
+            lineReading(line) === 'grad'
+              ? lineReadingText(line, 'grad', lineValues(line, frame, cal), cal, unit)
+              : lineStats(frame, line, unit);
           const statsW = stats ? textWidth(stats, LABEL_FONT_CSS) : 0;
           const edge = selected ? SELECTED : hovered ? HOVERED : '#fff';
           // Probe point mirrored from the T(r) chart hover: interpolate the hovered position along A→B.

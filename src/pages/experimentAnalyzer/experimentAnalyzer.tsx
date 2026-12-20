@@ -275,7 +275,7 @@ const ExperimentAnalyzer = () => {
     Modal.confirm({
       title: 'Reset all your changes?',
       content:
-        'This discards the thermometers, annotations and view changes you made here and restores the original recording. It never affects the owner’s copy.',
+        'This discards the thermometers, notes and view changes you made here and restores the original recording. It never affects the owner’s copy.',
       okText: 'Reset',
       okButtonProps: { danger: true },
       onOk: async () => {

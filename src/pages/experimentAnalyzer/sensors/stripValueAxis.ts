@@ -1,6 +1,7 @@
-// The value axis of a sensor's strip under the time chart (sensorRows.tsx).
+// The value axis of a chart of one reading against time (charts/readingPlot.tsx, charts/ratePlot.tsx).
+// (A "strip" is what these were until 2026-12-20: a band under T(t), one for each sensor.)
 //
-// A strip may be a few dozen pixels tall or the whole chart, and what it draws may be a few degrees, a
+// Such a chart may be a few dozen pixels tall or a whole panel, and what it draws may be a few degrees, a
 // hundredth of a degree a second or tens of thousands of joules. Left to recharts the axis took five round
 // values whatever the height and then left out the labels that would not fit, so a short strip read
 // "6, 2, 0" (user, 2026-12-20). Here the ticks are chosen FOR the height: evenly spaced, as many as have
@@ -9,8 +10,7 @@
 /** The least a tick's label needs of the axis's height, in px. */
 const TICK_ROOM = 22;
 const MOST_TICKS = 7;
-// What a label may be long and still stand whole in the axis's width (sensorReadings.ts
-// STRIP_Y_AXIS_WIDTH): "-0.25", "12000". A finer step that needs more ("-0.035") gives way to a coarser one.
+// What a label may be long and still stand whole in the axis's width: "-0.25", "12000". A finer step that needs more ("-0.035") gives way to a coarser one.
 const LABEL_ROOM = 5;
 // The room left empty above and below the readings, as a part of their span: the same as on the
 // temperature axes (utils/helpers.ts TEMPERATURE_AXIS_MARGIN), so the curve fills the middle 80%.
@@ -110,24 +110,4 @@ export function stripTickScale(axis: StripValueAxis | null, room: number, fontPx
   const widest = Math.max(...axis.ticks.map((v) => [...write(v)].reduce((w, c) => w + charEm(c), 0) * fontPx));
   // (Never under two thirds: smaller than that it is not read, and the step's own rule keeps it rare.)
   return widest <= room ? 1 : Math.max(0.66, Math.floor((room / widest) * 100) / 100);
-}
-
-/** One line of a strip, as far as its axis's title goes. */
-interface TitledCurve {
-  /** The reading's symbol: "ΔT", "dT/dt". */
-  label: string;
-  /** The unit it is shown in; empty for a bare number. */
-  unit: string;
-}
-
-/**
- * What a strip's axis is of, written at its head: the reading and its unit, "ΔT (°C)" — the unit alone
- * where the strip draws several readings of one unit, and the reading alone where it has no unit.
- */
-export function stripAxisTitle(curves: readonly TitledCurve[]): string {
-  if (!curves.length) return '';
-  const unit = curves[0].unit.trim();
-  const label = curves.every((c) => c.label === curves[0].label) ? curves[0].label : '';
-  if (!label) return unit;
-  return unit ? `${label} (${unit})` : label;
 }

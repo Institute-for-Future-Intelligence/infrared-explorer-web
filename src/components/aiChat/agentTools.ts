@@ -14,7 +14,7 @@ import useCommonStore, {
   chartsOnPlayer,
   MAX_KEY_MOMENTS,
   MAX_VISIBLE_CHARTS,
-  visibleChartCount,
+  gridChartCount,
   WorkspaceMode,
 } from '../../stores/common';
 import { Experiment, ExperimentDoc, ExperimentGraphOption, ExperimentType, KeyMoment, ProfileLine } from '../../types';
@@ -1199,7 +1199,7 @@ export async function executeAgentTool(
             return err('A photo set has no time axis, so T(t) is not available on it.');
           }
           // Charts laid over the player take no place in the grid, so they don't count toward its cap.
-          if (visibleChartCount(options, open.exp.chartSettings?.onPlayer) >= MAX_VISIBLE_CHARTS) {
+          if (gridChartCount(store, open.id) >= MAX_VISIBLE_CHARTS) {
             return err(`At most ${MAX_VISIBLE_CHARTS} charts show in the Charts tab at once — hide one first.`);
           }
           store.toggleGraphOption(open.id, chart.option);
@@ -1233,7 +1233,7 @@ export async function executeAgentTool(
           if (chart.option === ExperimentGraphOption.time && isPhotoSet(open.exp)) {
             return err('A photo set has no time axis, so T(t) is not available on it.');
           }
-          if (visibleChartCount(options, open.exp.chartSettings?.onPlayer) >= MAX_VISIBLE_CHARTS) {
+          if (gridChartCount(store, open.id) >= MAX_VISIBLE_CHARTS) {
             return err(
               `${chart.name} is not shown and at most ${MAX_VISIBLE_CHARTS} charts show in the Charts tab at once — hide one first.`,
             );
@@ -1245,7 +1245,7 @@ export async function executeAgentTool(
         const now = useCommonStore.getState().experimentMap.get(open.id);
         const onPlayer = chartsOnPlayer(now?.graphsOptions, now?.chartSettings?.onPlayer);
         if (onPlayer.includes(chart.option)) {
-          if (visibleChartCount(now?.graphsOptions, onPlayer) >= MAX_VISIBLE_CHARTS) {
+          if (gridChartCount(useCommonStore.getState(), open.id) >= MAX_VISIBLE_CHARTS) {
             return err(
               `${chart.name} is laid over the player and the Charts tab already holds ${MAX_VISIBLE_CHARTS} charts — hide one first.`,
             );

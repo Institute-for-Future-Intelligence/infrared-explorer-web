@@ -32,7 +32,7 @@ const delta: VirtualSensor = { id: 'd', kind: 'delta', x1: 0.25, y1: 0.5, x2: 0.
 const gradient: VirtualSensor = { id: 'g', kind: 'gradient', x1: 0.25, y1: 0.5, x2: 0.75, y2: 0.5, name: 'Rod' };
 const region: VirtualSensor = { id: 'a', kind: 'hotSpot', x1: 0.2, y1: 0.3, x2: 0.6, y2: 0.5 };
 // Two thermometers that read more than their temperature, as the take hands them over (cloudTake.ts): one
-// over an area with its spread on the chart, one at a point with its rate there and on its label.
+// over an area with its unevenness on its label, one at a point with its rate there.
 const over: VirtualSensor = {
   id: 't1',
   kind: 'thermometer',
@@ -42,7 +42,8 @@ const over: VirtualSensor = {
   x2: 0.4,
   y2: 0.4,
   areaA: { shape: 'rect', w: 0.4, h: 0.2 },
-  log: ['T', 'sd'],
+  log: ['T'],
+  primary: 'sd',
 };
 const rate: VirtualSensor = {
   id: 't2',
@@ -52,7 +53,7 @@ const rate: VirtualSensor = {
   y1: 0.5,
   x2: 0.5,
   y2: 0.5,
-  log: ['T', 'rate'],
+  log: ['T'],
   primary: 'rate',
 };
 const scale: VirtualSensor = { id: 's', kind: 'scale', x1: 0.25, y1: 0.9, x2: 0.75, y2: 0.9, lengthCm: 12 };
@@ -121,7 +122,7 @@ describe('what the AI is told of the virtual sensors', () => {
     const told = virtualSensorsOnFrames(sensors, rows(sensors, [frame()]), 0) as Told[];
     assert.deepEqual(
       told[0].readings.map((r) => r.symbol),
-      ['σ', 'Tmax', 'Tmin', 'dT/dt'],
+      ['σ', 'Tmax', 'Tmin', 'dT/dt', 'T₅₀', 'ΔT₉₀'],
     );
     assert.deepEqual(
       told[1].readings.map((r) => r.symbol),
@@ -144,13 +145,30 @@ describe('what the AI is told of the virtual sensors', () => {
     assert.equal(dTdt.unit, '°C/s');
     assert.ok(Math.abs((dTdt.end as number[])[1] - 0.5) < 0.01);
     assert.ok(Array.isArray(dTdt.curve));
-    // The area's spread is on the chart; its hottest temperature is told without a curve.
-    const spread = reading(told[1], 'σ');
-    assert.equal((spread.start as number[])[0], 0);
-    assert.equal((spread.curve as unknown[]).length, times.length);
+    // What the area's label shows — how uneven it is — is on a chart; its hottest temperature is told
+    // without a curve.
+    const uneven = reading(told[1], 'σ');
+    assert.equal((uneven.start as number[])[0], 0);
+    assert.equal((uneven.curve as unknown[]).length, times.length);
     const hottest = reading(told[1], 'Tmax');
     assert.ok(Math.abs((hottest.end as number[])[1] - (hottest.start as number[])[1] - 3.5) < 0.01);
     assert.equal(hottest.curve, undefined);
+    assert.equal(reading(told[1], 'ΔT₉₀').curve, undefined);
+  });
+
+  test('a thermometer’s curves: what T(t) draws of it, and what its label shows', () => {
+    const times = [0, 1, 2, 3, 4, 5, 6, 7];
+    const frames = times.map((t) => frame(0.5 * t));
+    const curved = (s: VirtualSensor) =>
+      (virtualSensorsOverTake([s], times, rows([s], frames), 0) as Told[])[0].readings
+        .filter((r) => Array.isArray(r.curve))
+        .map((r) => r.symbol);
+    // Its coldest and hottest, drawn on T(t) while its label shows the two.
+    assert.deepEqual(curved({ ...over, primary: 'max', log: ['T', 'max', 'min'] }), ['Tmax', 'Tmin']);
+    // Its distribution: the median on T(t), the range of the middle 90% on a chart of its own.
+    assert.deepEqual(curved({ ...over, primary: 'median', log: ['T', 'median'] }), ['T₅₀', 'ΔT₉₀']);
+    // (A list kept before 2026-12-20 names σ and the rate: still told with their curves.)
+    assert.deepEqual(curved({ ...over, primary: undefined, log: ['T', 'sd', 'rate'] }), ['σ', 'dT/dt']);
   });
 
   test('a sensor is placed on the upright picture', () => {

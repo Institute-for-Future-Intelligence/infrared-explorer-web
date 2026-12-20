@@ -1,5 +1,3 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
 import { Checkbox, Modal } from 'antd';
 import { MeasuringAreaType, ProfileLine, Thermometer } from '../../../types';
@@ -11,7 +9,10 @@ import { PATH_MAX_POINTS } from '../../../measure/core/probeShapes';
 import type { InstrumentKind } from '../../../measure/core/instruments';
 import { framePointAt } from '../../../measure/framePointer';
 import { setArcRings, setFlowOption } from '../profileLine/addShapedLine';
+import { flowSettingsItem, lineReadingItem } from '../profileLine/lineReadingMenu';
 import { instrumentOf } from '../instruments/instruments';
+import { pickType } from '../instruments/instrumentType';
+import { calibrationOf, frameOf as frameOfBuffer } from '../sensors/sensorReadings';
 import { sensorsOf } from '../sensors/sensorStore';
 import {
   deleteItem,
@@ -21,7 +22,7 @@ import {
   selectionMenuItems,
   typeItem,
 } from '../instruments/instrumentMenu';
-import { thermometerReadingItem } from '../instruments/thermometerMenu';
+import { thermometerRateUnitItem, thermometerReadingItem } from '../instruments/thermometerMenu';
 import type { FrameOnScreen } from '../instruments/thermometerReadings';
 
 // Shared "Delete?" confirm (red OK) for every destructive thermometer action — the player menu and
@@ -48,14 +49,6 @@ export const confirmDelete = (title: string, onOk: () => void, content?: string,
 export const confirmDeleteThermometer = (expId: string, id: string) =>
   confirmDelete('Delete this thermometer?', () => useCommonStore.getState().removeThermometer(expId, id));
 
-export const confirmDeleteAllThermometers = (expId: string) =>
-  confirmDelete(
-    'Clear all thermometers?',
-    () => useCommonStore.getState().removeAllThermometers(expId),
-    undefined,
-    'Clear',
-  );
-
 // Same confirm flow for the lines — thermorulers, thermoprotractors and heat flow arrows (used by the menu
 // AND the overlay's Delete shortcut). The question names what the line is.
 export const confirmDeleteProfileLine = (expId: string, id: string) => {
@@ -68,96 +61,14 @@ export const confirmDeleteProfileLine = (expId: string, id: string) => {
   );
 };
 
-// The kinds on the frame — what the Clear and Hide submenus list: thermometers, the three line tools (a
-// folded thermoruler is a thermoruler), the virtual sensors and annotations — each with its plural and its
-// icon.
-const FRAME_KINDS: { kind: FrameHideKind; noun: string; icon: ReactNode }[] = [
-  { kind: 'thermometers', noun: 'thermometers', icon: MENU_ICONS.thermometer },
-  { kind: 'ruler', noun: 'thermorulers', icon: MENU_ICONS.line },
-  { kind: 'arc', noun: 'thermoprotractors', icon: MENU_ICONS.protractor },
-  { kind: 'flow', noun: 'heat flow arrows', icon: MENU_ICONS.heatFlow },
-  { kind: 'sensors', noun: 'sensors', icon: MENU_ICONS.sensorType },
-  { kind: 'annotations', noun: 'annotations', icon: MENU_ICONS.annotation },
-];
+// The kinds on the frame — what "Clear all" and "Hide all" act on: thermometers, the three line tools (a
+// folded thermoruler is a thermoruler), the virtual sensors and the notes.
+const FRAME_KINDS: FrameHideKind[] = ['thermometers', 'ruler', 'arc', 'flow', 'sensors', 'annotations'];
 
 // A menu row's checkbox, in its icon slot. The row's click toggles it; the box itself only shows the state.
 const rowCheckbox = (checked: boolean, indeterminate = false) => (
   <Checkbox checked={checked} indeterminate={indeterminate} style={{ pointerEvents: 'none' }} />
 );
-
-// The keys of the Hide submenu's rows — the checkboxes a click on which leaves the menu up.
-const HIDE_ROW_KEY = 'hide-';
-
-/**
- * Keeps the player's right-click menu up after a click on one of the Hide submenu's checkboxes, so several
- * kinds can be hidden or shown in one visit (the app's menus do the same for a checkbox row); every other
- * row closes it as before. antd closes a Dropdown on any item click, and rc-menu the open submenu with it,
- * so both are controlled here and the two closes such a click sets off are let pass. `open` / `setOpen`
- * are the player's own menu state. Spread `menu` into the Dropdown's `menu` beside its items, and give
- * the Dropdown `onOpenChange` and, as its `open`, the `open` returned here.
- */
-export const usePlayerMenuHold = (open: boolean, setOpen: (open: boolean) => void) => {
-  const [openKeys, setOpenKeys] = useState<string[]>([]);
-  // True from a click on a Hide checkbox until that click's event is over.
-  const held = useRef(false);
-  // What the Dropdown is given as `open`: it closes one render after the player's own flag does. A closed
-  // Dropdown's content is frozen (rc-trigger renders a closed popup from its cache), so the Menu inside
-  // never hears of open keys that are emptied in the render that closes it — and a submenu that was out
-  // (Add ›, after a click on one of its rows) stayed on screen by itself, its popup being a layer of its
-  // own. So the submenus are closed first, with the Dropdown still up, and the Dropdown after them; both
-  // before the browser paints.
-  const [shown, setShown] = useState(open);
-  useLayoutEffect(() => {
-    if (open) setShown(true);
-    else if (openKeys.length > 0) setOpenKeys([]);
-    else setShown(false);
-  }, [open, openKeys]);
-  const menu: Pick<MenuProps, 'openKeys' | 'onOpenChange' | 'onClick'> = {
-    openKeys,
-    onOpenChange: (keys) => {
-      if (!held.current) setOpenKeys(keys);
-    },
-    onClick: ({ key }) => {
-      if (!key.startsWith(HIDE_ROW_KEY)) return;
-      held.current = true;
-      // The closes come within this click's own event (the Dropdown's, then the submenu's).
-      setTimeout(() => {
-        held.current = false;
-      }, 0);
-    },
-  };
-  const onOpenChange = (next: boolean, info?: { source: 'trigger' | 'menu' }) => {
-    if (!next && info?.source === 'menu' && held.current) return;
-    setOpen(next);
-  };
-  return { menu, onOpenChange, open: open || shown };
-};
-
-// Ask, then delete every line of one kind (the rest stay).
-const confirmClearLineKind = (expId: string, kind: FrameHideKind, noun: string) => {
-  const ids = (useCommonStore.getState().experimentMap.get(expId)?.profileLines ?? [])
-    .filter((l) => lineHideKind(l) === kind)
-    .map((l) => l.id);
-  if (ids.length === 0) return;
-  confirmDelete(
-    `Clear all ${noun}?`,
-    () => useCommonStore.getState().removeFrameItems(expId, { thermometers: [], profileLines: ids }),
-    undefined,
-    'Clear',
-  );
-};
-
-// Ask, then delete every virtual sensor (the length scale with them).
-const confirmClearSensors = (expId: string) => {
-  const ids = sensorsOf(expId).map((s) => s.id);
-  if (ids.length === 0) return;
-  confirmDelete(
-    'Clear all sensors?',
-    () => useCommonStore.getState().removeFrameItems(expId, { thermometers: [], profileLines: [], sensors: ids }),
-    undefined,
-    'Clear',
-  );
-};
 
 // The one entry a right-click menu offers while several items are selected on the frame.
 export const deleteSelectedLabel = (count: number) => `Delete ${count} selected items`;
@@ -206,9 +117,9 @@ interface MenuArgs {
   selectedProfileLine?: ProfileLine;
   profileLines?: ProfileLine[];
   onAddProfileLine?: () => void;
-  // Add a thermoprotractor / a heat flow arrow where the menu was opened. Absent → not offered.
+  // Add a thermoprotractor / a thermometer over an area where the menu was opened. Absent → not offered.
   onAddProtractor?: () => void;
-  onAddHeatFlow?: () => void;
+  onAddArea?: () => void;
   // A thermoruler's Add Point / Delete Point, where the menu was opened. Absent → not offered.
   onAddRulerPoint?: (lineId: string) => void;
   onDeleteRulerPoint?: (lineId: string) => void;
@@ -220,14 +131,15 @@ interface MenuArgs {
   // A thermometer's Type: turn it into a sensor that reads the same place (instruments/instrumentType.ts).
   // The thermometer is then gone, and the player closes this menu. Absent → not offered.
   onPickThermometerType?: (kind: InstrumentKind) => void;
+  // Close this menu: a heat flow arrow turned into another instrument (its Type) is gone, and the menu was
+  // its own.
+  onCloseMenu?: () => void;
   // The picture has no clock (a photo, a set of them): a type that needs a recording says so.
   noClock?: boolean;
   // The frame on screen: a thermometer's Reading lists what each of its readings is there. Absent → the
   // thermometer's menu has no Reading.
   frame?: FrameOnScreen;
-  onDeleteAllAnnotations: () => void;
-  // The Clear submenu's "Clear all": every thermometer, line and annotation on the frame, asking once.
-  // Absent → not offered.
+  // "Clear all": every thermometer, line, sensor and note on the frame, asking once. Absent → not offered.
   onDeleteEverything?: () => void;
   // The kinds hidden on the frame (store hiddenOnFrame[expId]): the state of the Hide submenu's checkboxes.
   hiddenOnFrame?: FrameHideKind[];
@@ -266,7 +178,7 @@ export const buildPlayerContextMenu = ({
   profileLines,
   onAddProfileLine,
   onAddProtractor,
-  onAddHeatFlow,
+  onAddArea,
   onAddRulerPoint,
   onDeleteRulerPoint,
   canAddAnnotation,
@@ -274,9 +186,9 @@ export const buildPlayerContextMenu = ({
   onAddAnnotation,
   onPickMeasuringArea,
   onPickThermometerType,
+  onCloseMenu,
   noClock,
   frame,
-  onDeleteAllAnnotations,
   onDeleteEverything,
   hiddenOnFrame,
   onSetDiffReference,
@@ -319,6 +231,7 @@ export const buildPlayerContextMenu = ({
       read: [
         onPickThermometerType && typeItem(thermometer, !!noClock, onPickThermometerType),
         frame && thermometerReadingItem(selectedThermometer, thermometer.place, frame),
+        frame && thermometerRateUnitItem(selectedThermometer, thermometer.place, expId),
       ],
       shape: [measuringAreaSubmenuItem(selectedThermometer, onPickMeasuringArea)],
       // An empty name clears it: back to a T-number (renameThermometer). The chart label follows.
@@ -335,6 +248,23 @@ export const buildPlayerContextMenu = ({
     const rulerPoints = isRuler(selectedProfileLine) ? (pathOf(selectedProfileLine)?.points.length ?? 2) : 0;
     return instrumentMenuItems({
       title: instrumentTitle(line),
+      read: [
+        // A heat flow arrow's Type (user, 2026-12-20: "Type 加热流"): a thermometer over its region, or any
+        // sensor of one (instruments/instrumentType.ts). It is then gone, and this menu with it.
+        flow &&
+          typeItem(line, !!noClock, (kind) => {
+            if (pickType(expId, line, kind, frame?.buffer)) onCloseMenu?.();
+          }),
+        // What its label shows: a straight thermoruler's slope, where a thermoprotractor's arc is hottest
+        // and coldest, a heat flow arrow's gradient and flux (profileLine/lineReadingMenu.tsx).
+        lineReadingItem(
+          expId,
+          selectedProfileLine,
+          frameOfBuffer(frame?.buffer),
+          calibrationOf(sensorsOf(expId)),
+          useCommonStore.getState().temperatureUnit,
+        ),
+      ],
       shape: [
         // A heat flow arrow's region's outline.
         flow && flowOutlineItem(flow, setFlow),
@@ -360,16 +290,27 @@ export const buildPlayerContextMenu = ({
       ],
       // A heat flow arrow's arrows: their style, how many, how large.
       display: [flow && flowArrowsItem(flow, setFlow)],
-      own: [renameItem(expId, line)],
+      // …and a heat flow arrow's Settings: what it lies on, for its q (profileLine/lineReadingMenu.tsx).
+      own: [
+        renameItem(expId, line),
+        flow &&
+          flowSettingsItem(
+            expId,
+            selectedProfileLine.id,
+            <span>
+              <span style={{ color: line.color }}>{line.label}</span> · {line.spec.name}
+            </span>,
+            frameOfBuffer(frame?.buffer),
+          ),
+      ],
       remove: [deleteItem(() => confirmDeleteProfileLine(expId, selectedProfileLine.id))],
     });
   }
   // Over the empty image, two groups with a divider between them. First what is on the frame: the Add
-  // submenu (a thermometer, the three line tools, an annotation), the Clear submenu (each kind, or all of
-  // them) and the Hide submenu (a checkbox for each kind, or all of them) — both list a kind only when
-  // there is something of it (left out, not greyed out), and are left
-  // out when there is nothing at all. Then what is done with the frame on screen: ask about this moment, make it
-  // the Δ reference, set it as the thumbnail, save a screenshot.
+  // submenu (a thermometer, a thermoruler, a thermoprotractor, an area thermometer, a note), then "Clear
+  // all" and "Hide all" — both left out while there is nothing on the frame. Then what is done with the
+  // frame on screen: ask about this moment, make it the Δ reference, set it as the thumbnail, save a
+  // screenshot.
   const items: NonNullable<MenuProps['items']> = [];
   const addItems: NonNullable<MenuProps['items']> = [
     { key: 'add', label: 'Thermometer', icon: MENU_ICONS.thermometer, onClick: onAdd },
@@ -385,20 +326,21 @@ export const buildPlayerContextMenu = ({
       onClick: onAddProtractor,
     });
   }
-  if (onAddHeatFlow) {
-    addItems.push({ key: 'addHeatFlow', label: 'Heat flow arrow', icon: MENU_ICONS.heatFlow, onClick: onAddHeatFlow });
+  if (onAddArea) {
+    // A thermometer over an area, as the toolbar's Area key puts one down. (A heat flow arrow is a Type of it.)
+    addItems.push({ key: 'addArea', label: 'Area', icon: MENU_ICONS.measuringArea, onClick: onAddArea });
   }
   if (canAddAnnotation) {
     addItems.push({
       key: 'addAnnotation',
-      label: 'Annotation',
+      label: 'Note',
       icon: MENU_ICONS.annotation,
       onClick: onAddAnnotation,
     });
   }
   items.push({ key: 'addMenu', label: 'Add', icon: MENU_ICONS.add, children: addItems });
   // The kinds there are something of on the frame — what Clear and Hide act on.
-  const present = FRAME_KINDS.filter(({ kind }) =>
+  const present = FRAME_KINDS.filter((kind) =>
     kind === 'thermometers'
       ? thermometersId.length > 0
       : kind === 'annotations'
@@ -408,60 +350,23 @@ export const buildPlayerContextMenu = ({
             sensorsOf(expId).length > 0
           : (profileLines ?? []).some((l) => lineHideKind(l) === kind),
   );
+  // Clear and Hide do not tell the kinds apart (user, 2026-12-20: "clear和hide统一改成all，不再区分"): one
+  // "Clear all" — everything on the frame, shown or hidden, behind one confirm — and one "Hide all", a
+  // checkbox: ticking hides every kind, unticking shows them all again. Hidden items are only not drawn:
+  // they stay in the experiment, the charts and the AI's data. Adding an item while they are hidden shows
+  // its own kind only (the store does that), which leaves the box half-ticked; a click then hides the rest.
+  const hiddenKinds = present.filter((kind) => !!hiddenOnFrame?.includes(kind)).length;
+  const everythingHidden = present.length > 0 && hiddenKinds === present.length;
   if (present.length > 0) {
-    const clearItems: NonNullable<MenuProps['items']> = present.map(({ kind, noun, icon }) => ({
-      key: `clear-${kind}`,
-      label: `All ${noun}`,
-      icon,
-      onClick: () =>
-        kind === 'thermometers'
-          ? confirmDeleteAllThermometers(expId)
-          : kind === 'annotations'
-            ? onDeleteAllAnnotations()
-            : kind === 'sensors'
-              ? confirmClearSensors(expId)
-              : confirmClearLineKind(expId, kind, noun),
-    }));
     if (onDeleteEverything) {
-      // Everything on the frame — thermometers, lines and notes, shown or hidden — behind one confirm.
-      clearItems.push(
-        { type: 'divider' },
-        { key: 'clearAll', label: 'Clear all', icon: MENU_ICONS.delete, danger: true, onClick: onDeleteEverything },
-      );
+      items.push({ key: 'clearAll', label: 'Clear all', icon: MENU_ICONS.delete, onClick: onDeleteEverything });
     }
-    items.push({ key: 'clearMenu', label: 'Clear', icon: MENU_ICONS.delete, children: clearItems });
-
-    // The Hide submenu, laid out like Clear: a checkbox for each kind there is something of — ticked while
-    // that kind is hidden — then "Hide all". It was a single "Show all" checkbox for everything on the
-    // frame. Hidden items are only not drawn: they stay in the experiment, the charts and the AI's data.
-    // A click on one of these rows leaves the menu up (usePlayerMenuHold), so their keys share a prefix.
-    const isHidden = (kind: FrameHideKind) => !!hiddenOnFrame?.includes(kind);
-    const hideItems: NonNullable<MenuProps['items']> = present.map(({ kind, noun }) => ({
-      key: `${HIDE_ROW_KEY}${kind}`,
-      label: `All ${noun}`,
-      icon: rowCheckbox(isHidden(kind)),
-      onClick: () => useCommonStore.getState().setHiddenOnFrame(expId, [kind], !isHidden(kind)),
-    }));
-    // Everything at once: ticking hides every kind, unticking shows them all again. Adding an item while
-    // they are hidden shows its own kind only (the store does that), which leaves the box half-ticked; a
-    // click then hides the rest.
-    const hiddenCount = present.filter(({ kind }) => isHidden(kind)).length;
-    const allHidden = hiddenCount === present.length;
-    hideItems.push(
-      { type: 'divider' },
-      {
-        key: `${HIDE_ROW_KEY}all`,
-        label: 'Hide all',
-        icon: rowCheckbox(allHidden, hiddenCount > 0 && !allHidden),
-        onClick: () =>
-          useCommonStore.getState().setHiddenOnFrame(
-            expId,
-            FRAME_KINDS.map((k) => k.kind),
-            !allHidden,
-          ),
-      },
-    );
-    items.push({ key: 'hideMenu', label: 'Hide', icon: MENU_ICONS.hide, children: hideItems });
+    items.push({
+      key: 'hideAll',
+      label: 'Hide all',
+      icon: rowCheckbox(everythingHidden, hiddenKinds > 0 && !everythingHidden),
+      onClick: () => useCommonStore.getState().setHiddenOnFrame(expId, FRAME_KINDS, !everythingHidden),
+    });
   }
   // The second group: what is done with the frame on screen.
   const frameItems: NonNullable<MenuProps['items']> = [];

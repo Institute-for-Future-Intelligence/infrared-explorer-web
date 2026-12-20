@@ -124,16 +124,24 @@ describe('the catalog', () => {
     );
   });
 
-  test('a thermometer reads its temperature and its rate at a point, and three more over an area', () => {
+  test('a thermometer reads its temperature and its rate at a point, and five more over an area', () => {
     const keys = (s: VirtualSensor) => sensorChannels(s).map((c) => c.key);
     assert.deepEqual(keys(thermometer(0.5, 0.5)), ['T', 'rate']);
-    assert.deepEqual(keys(thermometer(0.5, 0.5, { shape: 'rect', w: 0.2, h: 0.2 })), ['T', 'sd', 'max', 'min', 'rate']);
+    assert.deepEqual(keys(thermometer(0.5, 0.5, { shape: 'rect', w: 0.2, h: 0.2 })), [
+      'T',
+      'sd',
+      'max',
+      'min',
+      'rate',
+      'median',
+      'spread',
+    ]);
     // One frame gives all of them but the rate.
     const read = readSensor(
       thermometer(0.5, 0.5, { shape: 'ellipse', w: 0.2, h: 0.2 }),
       frame((x) => 20 + x / 10),
     );
-    assert.deepEqual(Object.keys(read.values).sort(), ['T', 'max', 'min', 'sd']);
+    assert.deepEqual(Object.keys(read.values).sort(), ['T', 'max', 'median', 'min', 'sd', 'spread']);
     assert.deepEqual(
       Object.keys(
         readSensor(
@@ -581,7 +589,7 @@ describe('over time', () => {
       ),
     );
     wide.rate.forEach((v) => close(v, 0.3, 1e-4));
-    assert.deepEqual(Object.keys(wide).sort(), ['T', 'max', 'min', 'rate', 'sd']);
+    assert.deepEqual(Object.keys(wide).sort(), ['T', 'max', 'median', 'min', 'rate', 'sd', 'spread']);
     const s = thermometer(0.5, 0.5);
     const readings = times.map((t) =>
       readSensor(

@@ -105,6 +105,11 @@ export interface HistogramChartSettings {
   tMax?: number | null;
   horizontalGrid: boolean;
   verticalGrid: boolean;
+  // Whose distribution it draws: the id of a thermometer with a measuring area — that area's pixels, with
+  // their median and middle 90% marked — or null / absent for the whole frame's (the chart's Show menu;
+  // picking Distribution in a thermometer's Reading sets it). A thermometer that is gone, or is at a point
+  // again, reads as the whole frame. Never undefined — chartSettings is persisted whole.
+  source?: string | null;
 }
 export interface IsothermSettings {
   // Locked contour temperatures in Celsius, drawn on every frame regardless of that frame's own range —
@@ -126,6 +131,18 @@ export interface ChartSettings {
   // there (top to bottom). Kept here so it is saved, copied and reloaded with the rest of the chart setup.
   // Each must also be enabled in graphsOptions; read it through chartsOnPlayer (stores/common).
   onPlayer?: ExperimentGraphOption[];
+  // The readings that are charts of their own and are on, by chart key, in the order they were turned on
+  // (utils/readingCharts.ts: one chart for each reading that is not a temperature — σ, ΔT, dT/dx, q … —
+  // with a curve for every instrument that takes it). They are not graph options: which of them there are
+  // depends on what is on the frame. One whose instruments are all gone stays listed and is back with the
+  // next that takes the reading. Absent = none.
+  readings?: string[];
+  // The kinds of instrument a reading's chart does not draw (its Show menu), each as the chart's key and
+  // the kind (an InstrumentKind). Absent = every chart draws every kind.
+  readingsHidden?: { chart: string; kind: string }[];
+  // The time unit every thermometer's dT/dt is written per — on its label, in its menu and on the dT/dt
+  // chart: a second (absent), a minute or an hour. The arithmetic reads per second all the same.
+  ratePer?: 's' | 'min' | 'h';
   // Which render of each frame the player shows — infrared / visible / blended (the toolbar's view
   // button; app-captured recordings only). Absent = infrared.
   viewMode?: ViewMode;
@@ -245,6 +262,15 @@ export interface ProfileLine {
   // the straight thermorulers, against the position along its whole length). The app's
   // ThermorulerProbe.path. x1,y1 / x2,y2 are its first and last points; absent / null = not folded.
   path?: PathShape | null;
+  // The reading its label shows, by the key of its kind's channel (measure/core/instruments.ts
+  // INSTRUMENT_SPECS; picked in its menu's Reading, utils/lineReadings.ts): a straight thermoruler's `grad`
+  // (dT/dx), a thermoprotractor's `range` / `hot` / `max` / `min`, a heat flow arrow's `grad` / `dir` /
+  // `mean` / `q`. Absent = what a line always showed (a thermoruler's and a thermoprotractor's lowest –
+  // highest and mean, an arrow's drop). The website's own field: the app's upload does not write it.
+  primary?: string;
+  // A heat flow arrow's: the thermal conductivity of what it lies on, W/(m·K) (its menu's Settings) — what
+  // its conducted heat flux, q = k·|∇T|, is worked out with. Absent = not set: no q.
+  k?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------

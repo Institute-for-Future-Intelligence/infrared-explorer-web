@@ -1,8 +1,9 @@
 // Which charts have something to draw on a recording, and which one a new instrument brings with it.
 //
-// The Charts tab offers a chart only while it has something to draw on this recording, or is on (user,
-// 2026-12-20): a chip for a chart that would open empty is one more thing to read past. What each chart
-// draws is said here once — the chips (charts/chartToggles.tsx) and the stores' own adds read it.
+// The Charts tab offers a chart only while it has something to draw on this recording (user, 2026-12-20):
+// a chip for a chart that would open empty is one more thing to read past. What each chart draws is said
+// here once — the chips (charts/chartToggles.tsx), the grid (charts/chartManager.tsx), the count the grid
+// is capped by and the stores' own adds read it.
 //
 //  · T(t) and N(T) are always offered: T(t) is where a recording's readings go (and draws the whole frame's
 //    min / max / mean with no instrument at all), N(T) reads the whole frame.
@@ -13,10 +14,14 @@
 //    can never draw them.
 //  · Readings (a photo set's, in T(t)'s place): any instrument.
 //
-// A chart that is on keeps its chip whatever is on the frame: it is how the chart is turned off.
+// A chart that is on and has nothing left to draw is neither shown nor offered (user, 2026-12-20: "删掉
+// 温度计之后对应图表的标签也应该消失") — and takes no place in the grid. It stays on in graphsOptions, so it is
+// back with the next instrument it draws. The readings that are charts of their own (readingCharts.ts)
+// go the same way: there is one while an instrument takes its reading.
 
-import { ExperimentGraphOption, ProfileLine } from '../types';
+import { ChartSettings, ExperimentGraphOption, ProfileLine } from '../types';
 import { isRuler, lineKind } from './lineProfile';
+import { FrameInstruments, ReadingChart, readingCharts } from './readingCharts';
 import type { SensorKind } from '../measure/core/virtualSensors';
 
 /** Which profile chart: T(r), along a line; T(θ), round a ring. */
@@ -69,6 +74,54 @@ export function chartsToDraw(frame: OnTheFrame, recording: RecordingKind): Set<E
   if (protractor || onProfile('arc', frame.sensors)) out.add(G.angleProfile);
   if (protractor) out.add(G.radialProfile);
   return out;
+}
+
+/** The charts that take a place in the Charts grid (the on-image overlays are not among them). */
+export const GRID_CHARTS: readonly ExperimentGraphOption[] = [
+  ExperimentGraphOption.time,
+  ExperimentGraphOption.rate,
+  ExperimentGraphOption.spaceX,
+  ExperimentGraphOption.spaceY,
+  ExperimentGraphOption.lineProfile,
+  ExperimentGraphOption.angleProfile,
+  ExperimentGraphOption.radialProfile,
+  ExperimentGraphOption.histogram,
+  ExperimentGraphOption.colorTemp,
+  ExperimentGraphOption.hueTemp,
+  ExperimentGraphOption.sensorLog,
+];
+
+/** What is shown of an experiment's charts, with what is on its frame now. */
+export interface ChartsShown {
+  /** The charts that have something to draw (chartsToDraw): the ones a chip is offered for. */
+  toDraw: Set<ExperimentGraphOption>;
+  /** Of those, the ones that are on — in the grid or over the player — in graphsOptions' order. */
+  options: ExperimentGraphOption[];
+  /** The readings that are charts of their own, one for every reading an instrument takes. None on a photo set. */
+  readingCharts: ReadingChart[];
+  /** Of those, the ones that are on, in the order they were turned on. */
+  readings: ReadingChart[];
+}
+
+/**
+ * Which charts an experiment shows: its graph options that have something to draw, and its reading charts
+ * that an instrument still takes the reading of. `hasScale`: the picture carries a length scale.
+ */
+export function chartsShown(
+  frame: FrameInstruments,
+  exp: { graphsOptions?: readonly ExperimentGraphOption[]; chartSettings?: Pick<ChartSettings, 'readings'> },
+  recording: RecordingKind,
+  hasScale: boolean,
+): ChartsShown {
+  const toDraw = chartsToDraw(
+    { thermometers: frame.thermometers.length, profileLines: frame.profileLines, sensors: frame.sensors },
+    recording,
+  );
+  const options = (exp.graphsOptions ?? []).filter((o) => GRID_CHARTS.includes(o) && toDraw.has(o));
+  const all = recording.photoSet ? [] : readingCharts(frame, hasScale);
+  const on = exp.chartSettings?.readings ?? [];
+  const readings = on.flatMap((key) => all.filter((chart) => chart.key === key));
+  return { toDraw, options, readingCharts: all, readings };
 }
 
 /** An instrument being put on the frame: a profile line, or a sensor of a kind. */

@@ -10,7 +10,7 @@ import { useChartClose, useChartMaximize, useChartOverlay } from '../charts/useC
 import { isToggleClick } from '../frameItemSelection';
 import { calibrationOf, frameOf, isFahrenheit } from '../sensors/sensorReadings';
 import { useEmphasizedSensors, useSensorUi } from '../sensors/sensorStore';
-import { Instrument, useInstruments } from './instruments';
+import { Instrument, instrumentName, useInstruments } from './instruments';
 import { ReadingLine, readInstrument } from './instrumentReadings';
 
 interface Props {
@@ -97,7 +97,7 @@ const ReadingsTable = ({ expId, buffer, alone = false, frameLabel }: Props) => {
         const shown = shownValue(l.channel.quantity, l.value, cal, fahrenheit);
         return {
           instrument: l.instrument.label,
-          kind: l.instrument.spec.name,
+          kind: instrumentName(l.instrument),
           reading: l.channel.name,
           symbol: l.channel.label,
           value: Number.isFinite(shown.value) ? Number(shown.value.toFixed(4)) : '',
@@ -150,7 +150,7 @@ const ReadingsTable = ({ expId, buffer, alone = false, frameLabel }: Props) => {
                   }
                 >
                   <td style={{ color: instrument.color, fontWeight: 600 }}>{first ? instrument.label : ''}</td>
-                  <td>{first ? instrument.spec.name : ''}</td>
+                  <td>{first ? instrumentName(instrument) : ''}</td>
                   <td>
                     <b>{channel.label}</b> {channel.name}
                   </td>

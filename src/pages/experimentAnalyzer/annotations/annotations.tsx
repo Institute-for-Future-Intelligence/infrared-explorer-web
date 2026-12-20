@@ -33,13 +33,12 @@ const ARROWS: Record<string, [number, number]> = {
   ArrowRight: [1, 0],
 };
 
-// Imperative handle so the toolbar's "Add Annotation" button can open the add dialog (telelab parity),
-// the player's right-click menu can clear every annotation at once, and deleting a frame selection can
-// remove the notes in it (the notes are this component's state).
+// Imperative handle so the toolbar's "Add Note" button can open the add dialog (telelab parity), and
+// deleting a frame selection — or the right-click menu's "Clear all" — can remove the notes in it (the
+// notes are this component's state).
 export interface AnnotationsHandle {
   // `pos` (a [0,1] anchor) drops the new note where the user right-clicked; omitted → centre default.
   add: (pos?: { x: number; y: number }) => void;
-  deleteAll: () => void;
   // Remove these notes straight away (the caller has already asked).
   remove: (ids: string[]) => void;
   // Every note's id (the right-click menu's "Clear all" takes them with the thermometers and lines).
@@ -325,20 +324,10 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
     removeManyRef.current = removeMany;
     const remove = (id: string) => removeManyRef.current([id]);
 
-    const confirmDelete = (id: string) => confirmDeleteShared('Delete this annotation?', () => remove(id));
+    const confirmDelete = (id: string) => confirmDeleteShared('Delete this note?', () => remove(id));
 
-    // Clear all annotations at once (player's right-click "Delete all annotations"), asking first.
-    const deleteAll = () => {
-      if (items.length === 0) return;
-      confirmDeleteShared(
-        'Clear all annotations?',
-        () => removeManyRef.current(items.map((a) => a.id)),
-        undefined,
-        'Clear',
-      );
-    };
-
-    // Keep the player's "Delete all annotations" enablement in sync (anyone can clear them locally).
+    // Keep the player's count of notes in step: its menu offers "Clear all" and "Hide all" while there is
+    // anything on the frame.
     useEffect(() => {
       onCountChange?.(items.length);
     }, [items, onCountChange]);
@@ -353,15 +342,12 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
     // Always invoke the latest handlers (avoids a stale closure captured at mount).
     const onAddRef = useRef(onAdd);
     onAddRef.current = onAdd;
-    const deleteAllRef = useRef(deleteAll);
-    deleteAllRef.current = deleteAll;
     const itemsRef = useRef(items);
     itemsRef.current = items;
     useImperativeHandle(
       ref,
       () => ({
         add: (pos) => onAddRef.current(pos),
-        deleteAll: () => deleteAllRef.current(),
         remove: (ids) => removeManyRef.current(ids),
         ids: () => itemsRef.current.map((a) => a.id),
       }),
@@ -719,7 +705,7 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
           )}
 
         <Modal
-          title={draft?.id ? 'Edit Annotation' : 'Add Annotation'}
+          title={draft?.id ? 'Edit Note' : 'Add Note'}
           open={!!draft}
           onOk={saveDraft}
           onCancel={() => {
@@ -742,7 +728,7 @@ const Annotations = forwardRef<AnnotationsHandle, Props>(
                   value={draft.note}
                   onChange={(e) => setDraft({ ...draft, note: e.target.value })}
                   onPressEnter={saveDraft}
-                  placeholder="Annotation text"
+                  placeholder="Note text"
                 />
               </Form.Item>
               <Row gutter={12}>

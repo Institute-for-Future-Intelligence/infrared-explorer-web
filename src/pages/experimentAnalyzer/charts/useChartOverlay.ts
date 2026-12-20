@@ -3,7 +3,7 @@ import useCommonStore, {
   MAX_OVERLAY_CHARTS,
   MAX_VISIBLE_CHARTS,
   chartsOnPlayer,
-  visibleChartCount,
+  gridChartCount,
 } from '../../../stores/common';
 import { ExperimentGraphOption } from '../../../types';
 
@@ -30,7 +30,7 @@ export const useChartOverlay = (expId: string, option: ExperimentGraphOption): C
     const exp = state.experimentMap.get(expId);
     const onPlayer = chartsOnPlayer(exp?.graphsOptions, exp?.chartSettings?.onPlayer);
     return onPlayer.includes(option)
-      ? visibleChartCount(exp?.graphsOptions, onPlayer) >= MAX_VISIBLE_CHARTS
+      ? gridChartCount(state, expId) >= MAX_VISIBLE_CHARTS
       : onPlayer.length >= MAX_OVERLAY_CHARTS;
   });
   const toggleChartOverlay = useCommonStore((state) => state.toggleChartOverlay);

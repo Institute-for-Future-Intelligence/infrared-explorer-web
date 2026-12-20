@@ -11,7 +11,6 @@ import { DND_ADD_THERMOMETER } from './thermometers/thermometers';
 import { addShapedLine } from './profileLine/addShapedLine';
 import {
   AreaIcon,
-  HeatFlowIcon,
   IconSVG,
   MoreInstrumentsIcon,
   ProtractorIcon,
@@ -514,20 +513,14 @@ const ToolBar = ({
             kind: 'area',
             Img: AreaIcon,
             name: 'Area',
-            hint: 'Add a thermometer over an area: its mean, how uneven it is, its hottest and coldest points — its menu turns it into an isotherm area, a hot-spot tracker, a calorimeter…',
+            hint: 'Add a thermometer over an area: its mean, how uneven it is, its hottest and coldest points — its menu turns it into a heat flow arrow, an isotherm area, a hot-spot tracker, a calorimeter…',
             add: () => onAddThermometer(true),
             group: 'areas' as const,
           },
         ]
       : []),
-    {
-      kind: 'flow',
-      Img: HeatFlowIcon,
-      name: 'Heat flow',
-      hint: 'Add a heat flow arrow: it points from hot to cold across its area, and reads the drop',
-      add: () => addShapedLine(expId, 'flow'),
-      group: 'areas',
-    },
+    // (No key for the heat flow arrow — user, 2026-12-20: "工具栏去掉 Heat flow". It is a Type of the area
+    // thermometer, and a card in the catalog.)
     // Every instrument there is — these, and the differences, gradients, fronts, heat loss… — is in the
     // catalog (sensors/sensorLibrary.tsx), which puts the one picked on the frame.
     // "More" only reads as "more sensors" in the row, so it never becomes the key (MORE_SENSORS below).
@@ -841,7 +834,7 @@ const ToolBar = ({
               hint={
                 processOpen
                   ? tipProcess
-                  : 'Discard your changes (thermometers, annotations, isotherms & view) and restore the original'
+                  : 'Discard your changes (thermometers, notes, isotherms & view) and restore the original'
               }
               disabled={processOpen}
               onClick={onResetView}

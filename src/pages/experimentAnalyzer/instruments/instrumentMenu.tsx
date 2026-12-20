@@ -25,7 +25,8 @@ import { SlidersHorizontal } from 'lucide-react';
 import { MENU_ICONS, MENU_ICON_SIZE } from '../../../components/menuIcons';
 import RenameInput from '../../../components/renameInput';
 import { INSTRUMENT_SPECS, InstrumentKind } from '../../../measure/core/instruments';
-import { Instrument, instrumentNoun, renameInstrument } from './instruments';
+import { isSensorKind, listedKind } from '../../../measure/core/virtualSensors';
+import { Instrument, instrumentName, instrumentNoun, renameInstrument } from './instruments';
 import { instrumentTypes } from './instrumentType';
 import './instruments.css';
 
@@ -64,12 +65,12 @@ const titleRow = (content: ReactNode): MenuItem => ({
 });
 
 /** "● S3 · Heat loss sensor": whose menu this is. */
-export const instrumentTitle = (instrument: Pick<Instrument, 'label' | 'color' | 'spec'>): MenuItem =>
+export const instrumentTitle = (instrument: Pick<Instrument, 'label' | 'color' | 'kind' | 'spec'>): MenuItem =>
   titleRow(
     <span className="instrument-menu-title-row">
       <i style={{ background: instrument.color }} />
       <b>{instrument.label}</b>
-      <span>· {instrument.spec.name}</span>
+      <span>· {instrumentName(instrument)}</span>
     </span>,
   );
 
@@ -241,6 +242,9 @@ export const typeItem = (
   noClock: boolean,
   onPick: (kind: InstrumentKind) => void,
 ): MenuItem | null => {
+  // (A kind that is no longer one to pick — a gradient ruler, which is a thermoruler's reading now, an
+  // edge sensor, which is a front sensor's other way of finding its place: sensorMenu.tsx, Locate By — is
+  // not listed, except as the row of a sensor that is one: instrumentTypes.)
   const kinds = instrumentTypes(instrument);
   if (kinds.length < 2) return null;
   return radioSubmenu<InstrumentKind>({
@@ -252,7 +256,8 @@ export const typeItem = (
       const spec = INSTRUMENT_SPECS[kind];
       return {
         value: kind,
-        label: spec.typeName,
+        // (A second way of working goes by the name of the kind it is one of: an edge sensor is "Front".)
+        label: INSTRUMENT_SPECS[isSensorKind(kind) ? listedKind(kind) : kind].typeName,
         note: symbolsOf(kind),
         title:
           noClock && spec.channels[0]?.time ? `${spec.name}: ${spec.channels[0].label} needs a recording` : spec.what,

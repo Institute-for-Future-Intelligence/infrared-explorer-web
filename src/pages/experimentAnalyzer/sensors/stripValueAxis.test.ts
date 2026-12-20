@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { stripAxisTitle, stripTick, stripTickScale, stripValueAxis } from './stripValueAxis';
+import { stripTick, stripTickScale, stripValueAxis } from './stripValueAxis';
 
 const even = (ticks: number[]) => {
   const step = ticks[1] - ticks[0];
@@ -82,21 +82,6 @@ test('no reading, no axis', () => {
   assert.equal(stripValueAxis(NaN, 1, 80), null);
   // (recharts then finds its own, and its ticks are written to four figures.)
   assert.equal(stripTick(null)(0.123456), '0.1235');
-});
-
-test('the axis says what it is of', () => {
-  assert.equal(stripAxisTitle([{ label: 'ΔT', unit: '°C' }]), 'ΔT (°C)');
-  assert.equal(stripAxisTitle([{ label: 'dT/dt', unit: '°C/s' }]), 'dT/dt (°C/s)');
-  // Several readings of one unit in a strip: the unit; each curve is named in the row's heading.
-  assert.equal(
-    stripAxisTitle([
-      { label: 'ΔT B', unit: '°F' },
-      { label: 'ΔT C', unit: '°F' },
-    ]),
-    '°F',
-  );
-  assert.equal(stripAxisTitle([{ label: 'ε', unit: '' }]), 'ε');
-  assert.equal(stripAxisTitle([]), '');
 });
 
 test('labels too long for the axis are written smaller, and never by much', () => {

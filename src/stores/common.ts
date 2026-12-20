@@ -8,6 +8,7 @@ import {
   TComment,
   Experiment,
   ExperimentGraphOption,
+  ExperimentType,
   LineChartSettings,
   ScatterChartSettings,
   ProfileChartSettings,
@@ -34,12 +35,13 @@ import {
 } from '../utils/lineProfile';
 import { newThermometerIdentity, settleThermometers } from '../utils/sensorIdentity';
 import type { RulerGeometry } from '../measure/core/probeShapes';
+import { cleanSensors, scaleOf } from '../measure/core/virtualSensors';
 import type { VirtualSensor } from '../measure/core/virtualSensors';
-import { chartBroughtBy } from '../utils/chartsToDraw';
+import { GRID_CHARTS, chartBroughtBy, chartsShown } from '../utils/chartsToDraw';
 import { readViewerPref, writeViewerPref } from '../utils/viewerPrefs';
 import { TransportClock } from '../utils/frameTime';
 import type { FitChoice } from '../utils/curveFit';
-import { validColorIndex } from '../utils/constants';
+import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH, validColorIndex } from '../utils/constants';
 
 enableMapSet();
 
@@ -130,19 +132,7 @@ export const MAX_VISIBLE_CHARTS = 4;
 /** Whether the colour-scale bar is shown: unless it was turned off (ExperimentGraphOption.scaleBarOff). */
 export const scaleBarShown = (graphsOptions?: ExperimentGraphOption[]) =>
   !graphsOptions?.includes(ExperimentGraphOption.scaleBarOff);
-export const CHART_GRAPH_OPTIONS: ExperimentGraphOption[] = [
-  ExperimentGraphOption.time,
-  ExperimentGraphOption.rate,
-  ExperimentGraphOption.spaceX,
-  ExperimentGraphOption.spaceY,
-  ExperimentGraphOption.lineProfile,
-  ExperimentGraphOption.angleProfile,
-  ExperimentGraphOption.radialProfile,
-  ExperimentGraphOption.histogram,
-  ExperimentGraphOption.colorTemp,
-  ExperimentGraphOption.hueTemp,
-  ExperimentGraphOption.sensorLog,
-];
+export const CHART_GRAPH_OPTIONS: ExperimentGraphOption[] = [...GRID_CHARTS];
 // How many charts can be moved out of the Charts grid and laid over the player at once (stacked top to
 // bottom, each taking half the frame — a third would leave them too short to read).
 export const MAX_OVERLAY_CHARTS = 2;
@@ -162,19 +152,89 @@ export const visibleChartCount = (opts?: ExperimentGraphOption[], onPlayer?: Exp
   (opts ?? []).reduce((n, o) => (CHART_GRAPH_OPTIONS.includes(o) ? n + 1 : n), 0) -
   chartsOnPlayer(opts, onPlayer).length;
 
+// ---- What the Charts grid holds ----
+// A chart that is on takes a place in the grid only while it has something to draw (utils/chartsToDraw.ts
+// chartsShown): the graph options an instrument on the frame is drawn by, and the readings that are charts
+// of their own (ChartSettings.readings) that an instrument still takes. One that is on with nothing to
+// draw is "idle": not shown, not offered, back with the next instrument it draws. So that their coming
+// back never overfills the grid, all that are on — shown and idle together — are held to the cap: turning
+// a chart on drops as many idle ones as it takes (withRoomInGrid).
+
+type Thermometers = ReadonlyMap<string, Thermometer>;
+
+const gridOf = (exp: Experiment, thermometerMap: Thermometers) => {
+  const thermometers = (exp.thermometersId ?? [])
+    .map((id) => thermometerMap.get(id))
+    .filter((t): t is Thermometer => !!t);
+  const sensors = cleanSensors(exp.sensors);
+  const shown = chartsShown(
+    { thermometers, profileLines: exp.profileLines ?? [], sensors },
+    exp,
+    // (Whether the capture kept its visible-light pictures is the player's to find out: a Color or a Hue
+    // chart that is on is counted as drawn.)
+    { photoSet: exp.sourceType === ExperimentType.Photos, visible: true },
+    !!scaleOf(sensors, IR_ARRAY_WIDTH, IR_ARRAY_HEIGHT).cmPerPx,
+  );
+  const onPlayer = chartsOnPlayer(exp.graphsOptions, exp.chartSettings?.onPlayer);
+  const inGrid = (o: ExperimentGraphOption) => CHART_GRAPH_OPTIONS.includes(o) && !onPlayer.includes(o);
+  const readings = shown.readings.map((chart) => chart.key);
+  return {
+    count: shown.options.filter(inGrid).length + readings.length,
+    idleOptions: (exp.graphsOptions ?? []).filter((o) => inGrid(o) && !shown.toDraw.has(o)),
+    idleReadings: (exp.chartSettings?.readings ?? []).filter((key) => !readings.includes(key)),
+  };
+};
+
+/** How many charts the Charts grid holds for an experiment as it stands — what MAX_VISIBLE_CHARTS caps. */
+export const gridChartCount = (
+  state: { experimentMap: ReadonlyMap<string, Experiment>; thermometerMap: Thermometers },
+  expId: string,
+): number => {
+  const exp = state.experimentMap.get(expId);
+  return exp ? gridOf(exp, state.thermometerMap).count : 0;
+};
+
+/**
+ * The experiment with room in its grid for one more chart: itself where there is, with idle charts taken
+ * off (the readings' first, the last turned on first) where those and the shown ones would not all fit
+ * with the new one — or null where the grid is full of charts that are shown.
+ */
+const withRoomInGrid = (exp: Experiment, thermometerMap: Thermometers): Experiment | null => {
+  const grid = gridOf(exp, thermometerMap);
+  if (grid.count >= MAX_VISIBLE_CHARTS) return null;
+  let over = grid.count + grid.idleOptions.length + grid.idleReadings.length + 1 - MAX_VISIBLE_CHARTS;
+  if (over <= 0) return exp;
+  const dropReadings = grid.idleReadings.slice(Math.max(0, grid.idleReadings.length - over));
+  over -= dropReadings.length;
+  const dropOptions = over > 0 ? grid.idleOptions.slice(Math.max(0, grid.idleOptions.length - over)) : [];
+  const next = { ...exp };
+  if (dropOptions.length) next.graphsOptions = (exp.graphsOptions ?? []).filter((o) => !dropOptions.includes(o));
+  if (dropReadings.length && exp.chartSettings) {
+    next.chartSettings = {
+      ...exp.chartSettings,
+      readings: (exp.chartSettings.readings ?? []).filter((key) => !dropReadings.includes(key)),
+    };
+  }
+  return next;
+};
+
 /**
  * The experiment with a chart turned on because the first instrument it draws was just put on the frame
- * (utils/chartsToDraw.ts chartBroughtBy; `option` null = the instrument brings none). The chart was not
- * offered until now, so it opens with what it was missing. Left as it is where the chart is already on, or
+ * (utils/chartsToDraw.ts chartBroughtBy; `option` null = the instrument brings none), or because a reading
+ * picked on an instrument is that chart's to show. Left as it is where the chart is already on, or
  * the grid is full — its chip is there to turn it on once there is room. The workspace tab is not changed,
  * nor a maximized chart put back in the grid: the new instrument on the frame is what the add shows.
  */
-export const withChartOpened = (exp: Experiment, option: ExperimentGraphOption | null): Experiment => {
+export const withChartOpened = (
+  exp: Experiment,
+  option: ExperimentGraphOption | null,
+  thermometerMap: Thermometers,
+): Experiment => {
   if (option == null) return exp;
-  const options = exp.graphsOptions ?? [];
-  if (options.includes(option)) return exp;
-  if (visibleChartCount(options, exp.chartSettings?.onPlayer) >= MAX_VISIBLE_CHARTS) return exp;
-  return { ...exp, graphsOptions: [...options, option] };
+  if (exp.graphsOptions?.includes(option)) return exp;
+  const roomy = withRoomInGrid(exp, thermometerMap);
+  if (!roomy) return exp;
+  return { ...roomy, graphsOptions: [...(roomy.graphsOptions ?? []), option] };
 };
 
 // Restore the last-picked Q&A model from localStorage (default model); mirrors the panel's persistence.
@@ -692,6 +752,17 @@ interface CommonStoreState {
   // when its chart is toggled off and on leaving the analyzer.
   maximizedChart: ExperimentGraphOption | null;
   setMaximizedChart: (option: ExperimentGraphOption | null) => void;
+  // The same for a reading's own chart (utils/readingCharts.ts), by its key: one chart fills the panel,
+  // so setting either clears the other.
+  maximizedReading: string | null;
+  setMaximizedReading: (key: string | null) => void;
+  // Turn a reading's own chart on or off (ChartSettings.readings), as toggleGraphOption does a graph
+  // option: capped with the rest of the grid, and any toggle leaves the maximized view.
+  toggleReadingChart: (expId: string, key: string) => void;
+  // Whether a reading's chart draws the instruments of one kind (its Show menu; ChartSettings.readingsHidden).
+  toggleReadingChartKind: (expId: string, key: string, kind: string) => void;
+  // The time unit every thermometer's dT/dt is written per (ChartSettings.ratePer).
+  setRatePer: (expId: string, per: 's' | 'min' | 'h') => void;
   // The same for a chart laid over the player: it fills the whole frame instead of its half, and any other
   // chart up there steps aside meanwhile. Session-only too; cleared when that chart is turned off, whenever
   // a chart moves to or from the player, and on leaving the analyzer.
@@ -1286,20 +1357,25 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
 
     toggleGraphOption(expId, option) {
       immerSet((state) => {
-        const experiment = state.experimentMap.get(expId);
+        let experiment = state.experimentMap.get(expId);
         if (!experiment) return;
-        const options = experiment.graphsOptions ? [...experiment.graphsOptions] : [];
+        let options = experiment.graphsOptions ? [...experiment.graphsOptions] : [];
         const idx = options.indexOf(option);
         if (idx === -1) {
           // The Charts grid holds at most MAX_VISIBLE_CHARTS plots; refuse to enable a further chart beyond
           // that (overlays render on the image, not the grid, so they're never capped — nor is a chart laid
           // over the player). The chip UI disables inactive chips at the cap and the add-line handlers
           // warn, so this is the last-line invariant.
-          if (
-            CHART_GRAPH_OPTIONS.includes(option) &&
-            visibleChartCount(options, experiment.chartSettings?.onPlayer) >= MAX_VISIBLE_CHARTS
-          )
-            return;
+          // (Charts that are on with nothing to draw take no place, and give theirs up where the new one
+          // needs it: withRoomInGrid.)
+          if (CHART_GRAPH_OPTIONS.includes(option)) {
+            const roomy = withRoomInGrid(experiment, state.thermometerMap);
+            if (!roomy) return;
+            if (roomy !== experiment) {
+              experiment = roomy;
+              options = [...(roomy.graphsOptions ?? [])];
+            }
+          }
           options.push(option);
         } else {
           options.splice(idx, 1);
@@ -1320,6 +1396,7 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         // chart in place and the change invisible, which reads as a dead button. Drop back to the grid so
         // the result shows. (Turning off the maximized chart itself lands here too.)
         if (state.maximizedChart !== null) state.maximizedChart = null;
+        if (state.maximizedReading !== null) state.maximizedReading = null;
         // On the player only the chart's own toggle matters: a chart turned on lands in the grid, and one
         // turned off behind a maximized player chart was out of sight anyway.
         if (state.maximizedPlayerChart === option) state.maximizedPlayerChart = null;
@@ -1339,6 +1416,61 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
     setMaximizedChart(option) {
       immerSet((state) => {
         state.maximizedChart = option;
+        if (option !== null) state.maximizedReading = null;
+      });
+    },
+
+    maximizedReading: null,
+    setMaximizedReading(key) {
+      immerSet((state) => {
+        state.maximizedReading = key;
+        if (key !== null) state.maximizedChart = null;
+      });
+    },
+    toggleReadingChart(expId, key) {
+      immerSet((state) => {
+        let exp = state.experimentMap.get(expId);
+        if (!exp) return;
+        const on = exp.chartSettings?.readings ?? [];
+        let readings: string[];
+        if (on.includes(key)) readings = on.filter((k) => k !== key);
+        else {
+          // The chips are disabled at the cap; this is the last-line invariant.
+          const roomy = withRoomInGrid(exp, state.thermometerMap);
+          if (!roomy) return;
+          exp = roomy;
+          readings = [...(exp.chartSettings?.readings ?? []), key];
+        }
+        // (Any chip pressed leaves the maximized view, as with the other charts: the change must show.)
+        state.maximizedChart = null;
+        state.maximizedReading = null;
+        const prev = exp.chartSettings;
+        const line = prev?.line ?? DEFAULT_LINE_CHART_SETTINGS;
+        const scatter = prev?.scatter ?? DEFAULT_SCATTER_CHART_SETTINGS;
+        state.experimentMap.set(expId, { ...exp, chartSettings: { ...prev, line, scatter, readings } });
+      });
+    },
+    toggleReadingChartKind(expId, key, kind) {
+      immerSet((state) => {
+        const exp = state.experimentMap.get(expId);
+        if (!exp) return;
+        const prev = exp.chartSettings;
+        const now = prev?.readingsHidden ?? [];
+        const same = (h: { chart: string; kind: string }) => h.chart === key && h.kind === kind;
+        const readingsHidden = now.some(same) ? now.filter((h) => !same(h)) : [...now, { chart: key, kind }];
+        const line = prev?.line ?? DEFAULT_LINE_CHART_SETTINGS;
+        const scatter = prev?.scatter ?? DEFAULT_SCATTER_CHART_SETTINGS;
+        state.experimentMap.set(expId, { ...exp, chartSettings: { ...prev, line, scatter, readingsHidden } });
+      });
+    },
+    setRatePer(expId, per) {
+      immerSet((state) => {
+        const exp = state.experimentMap.get(expId);
+        if (!exp || (exp.chartSettings?.ratePer ?? 's') === per) return;
+        const prev = exp.chartSettings;
+        const line = prev?.line ?? DEFAULT_LINE_CHART_SETTINGS;
+        const scatter = prev?.scatter ?? DEFAULT_SCATTER_CHART_SETTINGS;
+        state.experimentMap.set(expId, { ...exp, chartSettings: { ...prev, line, scatter, ratePer: per } });
       });
     },
 
@@ -1361,7 +1493,7 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         if (current.includes(option)) {
           // Back into the grid — which a chart on the player doesn't count against, so it may have filled
           // up meanwhile. The return button warns; this is the last-line invariant.
-          if (visibleChartCount(exp.graphsOptions, current) >= MAX_VISIBLE_CHARTS) return;
+          if (gridOf(exp, state.thermometerMap).count >= MAX_VISIBLE_CHARTS) return;
           onPlayer = current.filter((o) => o !== option);
         } else {
           // The chart buttons warn at the cap; this is the last-line invariant.
@@ -1489,7 +1621,10 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         const line = { ...made, ...newLineIdentity(made, lines) };
         // The first thermoruler on the frame brings T(r) with it (withChartOpened).
         const brought = chartBroughtBy({ line }, { profileLines: lines, sensors: exp.sensors ?? [] });
-        state.experimentMap.set(expId, withChartOpened({ ...exp, profileLines: [...lines, line] }, brought));
+        state.experimentMap.set(
+          expId,
+          withChartOpened({ ...exp, profileLines: [...lines, line] }, brought, state.thermometerMap),
+        );
         showOrHideOnFrame(state, expId, [lineHideKind(line)], false);
         // Select the new line so it's highlighted on the image — the visible feedback for the add, now
         // that adding a line no longer opens the Charts panel.
@@ -1508,7 +1643,10 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         const line = { ...made, ...newLineIdentity(made, lines) };
         // The first thermoprotractor brings T(θ) with it; a heat flow arrow has no chart of its own.
         const brought = chartBroughtBy({ line }, { profileLines: lines, sensors: exp.sensors ?? [] });
-        state.experimentMap.set(expId, withChartOpened({ ...exp, profileLines: [...lines, line] }, brought));
+        state.experimentMap.set(
+          expId,
+          withChartOpened({ ...exp, profileLines: [...lines, line] }, brought, state.thermometerMap),
+        );
         showOrHideOnFrame(state, expId, [lineHideKind(line)], false);
         const sel = emptyFrameSelection();
         sel.profileLines = [line.id];
@@ -1674,6 +1812,7 @@ const useCommonStore = create<CommonStoreState>()((set, get) => {
         state.saveVideoRequest = null;
         state.workspaceMode = 'info';
         state.maximizedChart = null;
+        state.maximizedReading = null;
         state.maximizedPlayerChart = null;
         state.frameSelection = emptyFrameSelection();
         state.profileGradientMode = false;

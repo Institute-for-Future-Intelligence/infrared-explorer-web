@@ -72,7 +72,7 @@ const describeSelection = (sel: FrameSelection) => {
   if (sel.thermometers.length) parts.push(counted(sel.thermometers.length, 'thermometer'));
   if (sel.profileLines.length) parts.push(linesCounted(sel.profileLines));
   if (sel.sensors.length) parts.push(counted(sel.sensors.length, 'sensor'));
-  if (sel.annotations.length) parts.push(counted(sel.annotations.length, 'annotation'));
+  if (sel.annotations.length) parts.push(counted(sel.annotations.length, 'note'));
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
 };
 
@@ -98,7 +98,7 @@ export const confirmDeleteFrameItems = (
           ? `Delete this ${LINE_NOUN[kindOfLine(sel.profileLines[0])]}?`
           : sel.sensors.length
             ? `Delete this ${sensorNoun(sel.sensors[0])}?`
-            : 'Delete this annotation?';
+            : 'Delete this note?';
   confirmDelete(
     title,
     () => {

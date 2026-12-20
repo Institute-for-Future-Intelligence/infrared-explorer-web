@@ -3,6 +3,8 @@ import { ExperimentGraphOption, LineplotData, ProfileLine } from '../../../types
 import useCommonStore, { chartsOnPlayer } from '../../../stores/common';
 import LinePlot from './linePlot';
 import RatePlot from './ratePlot';
+import ReadingPlot from './readingPlot';
+import { useChartsShown } from './useChartsShown';
 import ScatterPlot from './scatterPlot';
 import ProfilePlot from './profilePlot';
 import TempHistogram from './tempHistogram';
@@ -82,7 +84,10 @@ const ChartManager = ({
   // A chart laid over the player (PlayerChartOverlay) leaves the grid — it shows in one place, never
   // both. Its chip stays lit: the chips get the unfiltered graphsOptions below.
   const onPlayer = chartsOnPlayer(graphsOptions, savedOnPlayer);
-  const options = (graphsOptions ?? []).filter((o) => !onPlayer.includes(o));
+  // A chart with nothing left to draw is not shown, and has no chip (chartToggles) — it stays in
+  // graphsOptions, so it is back with the next instrument it draws, or with Ctrl+Z (utils/chartsToDraw.ts).
+  const shown = useChartsShown(expId, { photoSet: hideTime, visible: !!visibleFrame });
+  const options = shown.options.filter((o) => !onPlayer.includes(o));
   const anyOnPlayer = onPlayer.length > 0;
   const wantsTime = !hideTime && options.includes(ExperimentGraphOption.time);
   // The time plot needs thermal data to build its series; the scatters derive from the store and tolerate null.
@@ -99,9 +104,12 @@ const ChartManager = ({
   const wantsColor = options.includes(ExperimentGraphOption.colorTemp);
   const wantsHue = options.includes(ExperimentGraphOption.hueTemp);
   // Readings (the option the Sensor log had): a photo set's only — where there is a clock the instruments'
-  // readings are T(t), its curves and the sensors' rows under it.
+  // readings are T(t)'s curves and the charts of their own below.
   const wantsReadings = hideTime && options.includes(ExperimentGraphOption.sensorLog);
+  // The readings that are charts of their own (utils/readingCharts.ts), those switched on.
+  const readingCharts = shown.readings;
   const wanted = [
+    ...readingCharts.map(() => true),
     wantsTime,
     wantsRate,
     hasX,
@@ -130,7 +138,6 @@ const ChartManager = ({
       currFrameIndex={currFrameIndex}
       updateFrame={updateFrame}
       alone={alone}
-      buffer={buffer}
     />
   ) : null;
   const rateChart = hasRate ? (
@@ -275,11 +282,30 @@ const ChartManager = ({
   const timeSlot = wantsTime ? (timeChart ?? loadingPlot('time', ExperimentGraphOption.time)) : null;
   // (Next to T(t): the two are read against each other.)
   const rateSlot = wantsRate ? (rateChart ?? loadingPlot('rate', ExperimentGraphOption.rate)) : null;
+  // Each reading's chart, after the two it is read against.
+  const readingSlots = readingCharts.map((chart) =>
+    thermalData ? (
+      <ReadingPlot
+        key={`reading-${chart.key}`}
+        expId={expId}
+        chart={chart}
+        thermalData={thermalData}
+        currFrameIndex={currFrameIndex}
+        updateFrame={updateFrame}
+        alone={alone}
+      />
+    ) : (
+      <div key={`reading-${chart.key}`} className="chart-container chart-loading">
+        loading plot…
+      </div>
+    ),
+  );
   const orderedSlots = (
     hasX && hasY
       ? [
           timeSlot,
           rateSlot,
+          ...readingSlots,
           readingsChart,
           profileChart,
           angleChart,
@@ -293,6 +319,7 @@ const ChartManager = ({
       : [
           timeSlot,
           rateSlot,
+          ...readingSlots,
           readingsChart,
           xChart,
           yChart,
@@ -306,8 +333,13 @@ const ChartManager = ({
   ).filter(Boolean);
   const slotCount = orderedSlots.length;
 
+  // A reading's chart maximized fills the panel, as the others do (the store holds one or the other).
+  const readingMaximizedKey = useCommonStore((state) => state.maximizedReading);
+  const readingMaximizedAt = readingCharts.findIndex((chart) => chart.key === readingMaximizedKey);
   let body: ReactNode;
-  if (maximized) {
+  if (readingMaximizedAt >= 0 && !maximized) {
+    body = readingSlots[readingMaximizedAt];
+  } else if (maximized) {
     body = maximized;
   } else if (anyChart) {
     // Two-column grid: with an odd count the first plot spans the full width (top) and the rest pair up —
@@ -346,10 +378,11 @@ const ChartManager = ({
     rulers: (timeShowing && timeRulers) || showing(ExperimentGraphOption.lineProfile, wantsProfile),
     rings: (timeShowing && timeProtractors) || showing(ExperimentGraphOption.angleProfile, wantsAngle),
     radial: showing(ExperimentGraphOption.radialProfile, wantsRadial),
+    flowMeans: timeShowing,
   });
   const keyThermometers = colorKeyRelevant ? thermometersId : NO_THERMOMETERS;
   // …and the virtual sensors with a curve of their own on T(r) or T(θ), each under its name on the frame.
-  // (On T(t) a sensor's curves are named in its own row under the plot.)
+  // (A reading's own chart names its curves where the pointer is.)
   const keySensors = [
     ...(showing(ExperimentGraphOption.lineProfile, wantsProfile) ? profiledSensors(sensors, 'ruler') : []),
     ...(showing(ExperimentGraphOption.angleProfile, wantsAngle) ? profiledSensors(sensors, 'arc') : []),

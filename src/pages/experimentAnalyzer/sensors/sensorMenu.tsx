@@ -123,6 +123,51 @@ const SensorMenu = ({
   const typeItem = typeMenuItem(instrument, noClock, (kind) => {
     if (pickType(expId, instrument, kind, buffer)) onClose();
   });
+  // A front sensor and an edge sensor are one on screen, which finds its place one way or the other (user,
+  // 2026-12-20: "Front 和 Edge 并成一个"; the core's SensorSpec.variantOf). Under it they are still the two
+  // kinds, turned into one another as Type turns them.
+  const locateItem =
+    sensor.kind === 'front' || sensor.kind === 'edge'
+      ? radioSubmenu<'front' | 'edge'>({
+          key: 'locate',
+          label: 'Locate By',
+          icon: MENU_ICONS.sensorType,
+          value: sensor.kind,
+          options: [
+            {
+              value: 'front',
+              label: 'A Set Temperature',
+              note: 'x · v',
+              title: 'Where the temperature along the line crosses a set value (Settings)',
+            },
+            {
+              value: 'edge',
+              label: 'The Steepest Change',
+              note: 'x · ΔT · v',
+              title: 'Where the temperature along the line changes most sharply, and by how much',
+            },
+          ],
+          onPick: (kind) => {
+            if (kind !== sensor.kind) pickType(expId, instrument, kind, buffer);
+          },
+        })
+      : null;
+  // Which point of its region a hot-spot tracker follows — here, one step away, and not in a settings
+  // window that would hold this one switch (user, 2026-12-20: "挪到菜单"; sensorStore hasSettings).
+  const followItem =
+    sensor.kind === 'hotSpot'
+      ? radioSubmenu<'hottest' | 'coldest'>({
+          key: 'follow',
+          label: 'Follow',
+          icon: MENU_ICONS.sensorType,
+          value: sensor.below ? 'coldest' : 'hottest',
+          options: [
+            { value: 'hottest', label: 'Hottest Point', title: 'Follow the hottest point of the region' },
+            { value: 'coldest', label: 'Coldest Point', title: 'Follow the coldest point of the region' },
+          ],
+          onPick: (point) => updateSensor(expId, { ...sensor, below: point === 'coldest' }),
+        })
+      : null;
   // The reading its label shows: one of all it takes, each with what it is on the frame on screen — so
   // this is also where every reading of a sensor is seen at once. A sensor of probes has none to pick:
   // each of its probes writes its own. Nor has a sensor of one reading.
@@ -270,7 +315,7 @@ const SensorMenu = ({
       ? selectionMenuItems(selection.count, selection.onDelete)
       : instrumentMenuItems({
           title: instrumentTitle(instrument),
-          read: [typeItem, readingItem],
+          read: [typeItem, locateItem, followItem, readingItem],
           shape,
           display,
           // (A length scale is "the length scale": it has no label to rename.)

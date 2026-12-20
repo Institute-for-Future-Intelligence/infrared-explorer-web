@@ -448,7 +448,34 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 
 - **2026-12-20 补记：dT/dt 是一张自己的图。** 合并后每个显示 dT/dt 的温度计在 T(t) 下面各有一条条带，三个温度计就是同一个量的三张小图（用户："应该合并到一个图中"，"rate 图应该也显示在图表区最上方的标签中和时间并排显示"）。现在 dT/dt 是图表区的一张图（`charts/ratePlot.tsx`，`ExperimentGraphOption.rate` = 18，chip 紧跟 T(t)），所有温度计各一条曲线、共用一条纵轴；数值仍是核心里温度计的 `rate` 读数，和标签读的是同一份 log。温度计的 Reading 菜单里 dT/dt 还在（标签可以显示它，用户定），选它会打开这张图；它不再是 T(t) 行里的读数，旧的 `log` 里带 `rate` 的读时忽略、下次写回时去掉。核心文件没有改。
 
-部署：P1–P6 和合并这一期都只动前端，只需 hosting（AI 读取那一项最后没有改提示词，也只需 hosting；P6 的核心文件网站的 functions 不用；温度计文档的两个新字段现有的 firestore.rules 允许，不用部署 rules）。
+- **计划外的又一期：条带变成图表、五种传感器不再可选、线类仪器有了自己的读数（2026-12-20，用户先用"草稿"逐条试，再说"定稿，就按照当前做"）**。仪器仍是 18 种，其中可以放下 / 可以在 Type 里选的是 13 种（4 种基础 + 9 种传感器）。下面写的凡是和 §2–§5、§8、§9 以及上面两条不一致的，以这里为准。
+  - **为什么**：T(t) 下面每个传感器一行、每个读数一条小条带，传感器一多就是一长串看不清的小图（用户："不需要再显示小图表了，所有图表的标签都放到最上方，按照整个大图的方式显示"）。同时有几种传感器读的东西和基础仪器是同一回事：Gradient ruler 和温度尺、Ring 和量角器、Heat flux 和热流箭头、Distribution 和带测温区的温度计、Edge 和 Front。
+  - **模型（核心，app 仓库改、再同步）**：
+    - `SensorSpec` 多两个可选项：`readBy`（它的读数现在由哪种基础仪器来读）和 `variantOf`（它是哪种传感器的另一种工作方式）。带其中一个的就不再可选：`isOfferedKind` 为假的是 `gradient`（readBy ruler）、`ring`（protractor）、`flux`（heatFlow）、`spread`（thermometer）、`edge`（variantOf front）。配套：`listedKind`、`kindVariants`、`offeredTypesOf`（virtualSensors.ts），`isOffered`、`catalogChannels`、`regionTypes(own?)`（instruments.ts）。
+    - 温度计多两个读数：`median`（T₅₀）和 `spread`（ΔT₉₀，中间 90% 的范围），和 σ / Tmax / Tmin 在同一批像素上算；`spotDistribution` 把这批像素交给 N(T)。
+    - 基础线类仪器在 `INSTRUMENT_SPECS` 里有了自己的读数表：温度尺 `mean, grad`；量角器 `mean, range, hot, max, min`；热流箭头 `drop, grad, dir, mean, q`。
+    - 热流箭头和"读一个区域的东西"互转：`heatFlowOfSpot`、`spotOfHeatFlow`。
+  - **存储**（都是可选字段，没设就不写；没有迁移）：
+    - `ProfileLine.primary`（标签显示哪个读数）、`ProfileLine.k`（热流箭头所在材料的导热系数，W/(m·K)）。只有网站写，app 上传不写也不认。
+    - `chartSettings.readings`（开着的读数图表，按 key）、`chartSettings.readingsHidden`（某张图里隐藏的仪器种类）、`chartSettings.ratePer`（dT/dt 按秒 / 分 / 时）、`chartSettings.histogram.source`（N(T) 画整帧还是某支温度计的测温区）。
+    - 温度计的 `log` 的含义收窄：只放 T(t) 上除 T 以外还画的温度（范围时是 max、min，分布时是 median）。σ、dT/dt、ΔT₉₀ 不进 `log`；旧文档里带着的，读时忽略、下次写回时去掉。
+  - **界面规则**：
+    - T(t) 下面没有行和条带了（`sensors/sensorRows.tsx` 删除）。不是温度的读数，每一种是一张图（`utils/readingCharts.ts` 定有哪些图、每张画谁；`charts/readingPlot.tsx` 画），chip 排在 dT/dt 后面，和别的图一样占四格里的一格。同一种读数的所有仪器画在同一张图里、共用纵轴（§8"不让不同仪器共用一条带的轴"作废），图的 Show 菜单可以按仪器种类隐藏。是温度的读数仍画在 T(t) 的公共轴上。
+    - 图表只在有东西可画时才有 chip、才画、才占格子；开着但没东西可画的图不显示，留在设置里，等下一个仪器来了再回来；四格满了要开新图时先让出这些闲置的（`gridChartCount`、`withRoomInGrid`）。
+    - 温度计的 Reading 是 5 项：T、σ、Tmin–Tmax、dT/dt、Distribution（T₅₀ · ΔT₉₀）；点温度计只有 T 和 dT/dt。选 Distribution 会把 N(T) 切到这支温度计的测温区并打开 N(T)；选 dT/dt 不自动开图（用户："rate不需要自动打开右侧图表"）；dT/dt 的时间单位在菜单的 Time Unit。
+    - 线类仪器的菜单多了 Reading（`profileLine/lineReadingMenu.tsx`、`utils/lineReadings.ts`）；热流箭头多了 Settings 填材料（`profileLine/flowSettings.tsx`），有材料并且画面有长度标定才有 q。
+    - Type：带测温区的温度计 ↔ 热流箭头 ↔ 各种可选的面类传感器（三处存储之间互转，一步 Ctrl+Z；§9 第 4 条改了）。Front 的菜单多了 Locate By（A Set Temperature / The Steepest Change），后者就是把它原地变成 Edge。
+    - 工具栏：Thermometer │ Thermoruler, Protractor │ Area │ More，去掉 Heat flow 键（用户："工具栏去掉 Heat flow"）。目录：Points 3 张、Lines 4 张、Areas 6 张（Area thermometer、Heat flow arrow、Isotherm area、Hot-spot tracker、Calorimeter、Heat loss）。
+    - 播放器空白处右键：Clear all、Hide all 各一行，不再按种类分。界面上的 Annotation 一律叫 Note。
+    - 仪器在界面上叫什么统一走 `instruments.ts` `instrumentName`：Edge sensor 在菜单、设置、Readings 表、CSV、提示里都叫 Front sensor。
+  - **旧数据**：已经存着的五种不再可选的传感器照旧读、照旧画、照旧出现在图表和 CSV 里、照旧写回；它自己的 Type 菜单里多列一项它自己的种类。没有转换成基础仪器。
+  - **读数**：基准（`instrumentBaseline.golden.json`）新增 19 项（9 条线各一份 `readings`、带测温区的温度计的 `median` / `spread`），已有的数字一个没动。
+  - **AI**：显示了更多读数的温度计在 `virtualSensors` 里带上 T₅₀ / ΔT₉₀，标签显示的那个读数给曲线；`virtualSensorsNote` 的说明补了一句。**线类仪器的新读数（斜率、最热 / 最冷点、|∇T|、q）没有告诉 AI**；Lab Assistant 不知道读数图表。
+  - **和条带时代相比少了的**：读数图表没有曲线拟合（原来条带上 Front 位置对 √t 的拟合没有了），不能叠到播放器上；传感器的温度读数画不画在 T(t) 上没有开关了（原来是行里的 chip），由放下 / 转换时给的 `log` 决定。
+  - **可选的虚拟传感器现在是 9 种**（Charles 2026-12-15 说的是 10 种以上；被并掉的 5 种的读数都还在，只是算在基础仪器头上）。
+  - 验收：`npm test` 1249 项全过（新增 `utils/lineReadings.test.ts`、`utils/readingCharts.test.ts`，改写 `thermometerReadings.test.ts`、`chartsBrought.test.ts` 等）；`tsc -b`、lint 仍是原有基线（lint 24 条都是旧文件的）；`vite build` 通过；app 侧 `tsc --noEmit`、`jest` 2349 项通过，两边核心文件逐字相同。无头 Chrome 在录像和照片集上实测（`instrument-shots.local/final.mjs`、`final2.mjs`、`final3.mjs`）：chip 的出现和消失、四格上限和闲置图让位、Show 菜单、各仪器的菜单和 Reading、Type 互转、目录、标签文字、华氏度、dT/dt 的时间单位、Readings 表。**没有实测的**：视频播放器、手机宽度、time-lapse 时钟下的读数图表、真实旧文档。
+
+部署：P1–P6、合并这一期和 2026-12-20 这一期都只动前端，只需 hosting（AI 读取那一项最后没有改提示词，也只需 hosting；P6 的核心文件网站的 functions 不用；温度计文档和 `profileLines`、`chartSettings` 的新字段现有的 firestore.rules 允许，不用部署 rules）。
 
 ## 7. 扩展预留（现在不做）
 
@@ -464,8 +491,8 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 
 - 不合并三处存储，不迁移存量实验。
 - 不把 T(r) 和 T(θ) 合成一张图：横轴不同。（T(t) 和 Sensor log 横轴相同，合并，见 §4.4。）
-- 不让不同仪器共用一条带的轴。
-- 不把面类 6 张卡片并成一张。
+- ~~不让不同仪器共用一条带的轴。~~ 2026-12-20 作废：条带没有了，同一种读数的仪器画在同一张图里（§6 最后一条）。
+- 不把面类 6 张卡片并成一张。（2026-12-20 起这 6 张是 Area thermometer、Heat flow arrow 和 4 种面类传感器；Distribution 的卡片没有了。）
 - 不做自由公式或"任意两个仪器相减"。
 - 不把形状 × 读法的组合矩阵直接给用户；用户看到的始终是有名字的仪器。
 - 不动 app 的界面。app 这次只收核心文件的改动。
@@ -477,7 +504,7 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
 | 1 | 工具栏加 Area 后是 6 个按钮 | 加 |
 | 2 | More 弹窗去掉物理主题分组 | 去掉，只按几何分 |
 | 3 | 线类基础仪器的菜单加 "Add sensor on this line ▸"（原位再放一个 Gradient ruler / Front 等，原仪器保留） | 先不做 |
-| 4 | Heat flux sensor 并入 region 这组的 Type | 不并（用户 2026-12-16 定过），旧 Heat flow 工具等 app 有传感器界面后再退 |
+| 4 | Heat flux sensor 并入 region 这组的 Type | ~~不并（用户 2026-12-16 定过），旧 Heat flow 工具等 app 有传感器界面后再退~~ **2026-12-20 用户定：反过来并。Heat flux sensor 不再可选，它的读数归热流箭头；热流箭头成为面类这组的一个 Type（"Type 加热流"），见 §6 最后一条** |
 | 5 | Rate 是否改成温度计上的一个读数 | ~~不改，Rate 仍是一张卡片；P5 提供互转~~ **2026-12-18 用户定：改。Rate 和 Area 都并进温度计，见 §6 末尾"计划外的一期"** |
 | 6 | 核心改动在哪个仓库做 | app 仓库，再同步（CLAUDE.md 的规则） |
 

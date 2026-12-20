@@ -1,4 +1,20 @@
-import { Bar, BarChart, CartesianGrid, Cell, Label, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Label,
+  ReferenceArea,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { Radio } from 'antd';
+import { useThermometerSensors } from '../instruments/thermometerReadings';
+import { spotDistribution } from '../../../measure/core/virtualSensors';
+import { displayTempDelta } from '../../../utils/helpers';
 import { useMemo, useRef } from 'react';
 import useCommonStore, { DEFAULT_HISTOGRAM_CHART_SETTINGS } from '../../../stores/common';
 import { ExperimentGraphOption, HistogramChartSettings, LineplotData } from '../../../types';
@@ -46,7 +62,7 @@ const niceTicks = (min: number, max: number, count = 5): number[] | undefined =>
 // pixel colder or hotter than the domain lands in the edge bin, so every pixel is counted (AUTO range — the
 // domain is the clip's own extent, so only an unsampled frame's outliers spill). Without it (a user-set
 // range) out-of-range pixels are left out, so they don't pile up as a fake spike at the edge.
-const binFrame = (temps: Float32Array, minC: number, widthC: number, bins: number, clamp = true): Int32Array => {
+const binFrame = (temps: ArrayLike<number>, minC: number, widthC: number, bins: number, clamp = true): Int32Array => {
   const counts = new Int32Array(bins);
   for (let i = 0; i < temps.length; i++) {
     let b = Math.floor((temps[i] - minC) / widthC);
@@ -131,6 +147,16 @@ const TempHistogram = ({ expId, buffer, thermalData, alone = false, frameLabel }
 
   const unit = temperatureSymbol(temperatureUnit);
 
+  // Whose distribution this is (user, 2026-12-20: "分布进大图"): the whole frame's, or one thermometer's
+  // measuring area's — the chart's Show menu, or "Distribution" in that thermometer's Reading — kept with
+  // the chart's settings (HistogramChartSettings.source). A thermometer that is gone, or is at a point
+  // again, gives the frame back. The area's pixels are the ones the thermometer's own readings are of (the
+  // core's spotDistribution), so the median and the middle 90% marked here are the T₅₀ and ΔT₉₀ on its label.
+  const allThermometers = useThermometerSensors(expId);
+  const areaThermometers = useMemo(() => allThermometers.filter((sensor) => !!sensor.areaA), [allThermometers]);
+  const sourceId = useCommonStore((state) => state.experimentMap.get(expId)?.chartSettings?.histogram?.source);
+  const source = areaThermometers.find((sensor) => sensor.id === sourceId) ?? null;
+
   // AUTO temperature domain (Celsius), fixed over the sampled frames so it doesn't rescale during playback.
   // It spans the 0.1th–99.9th percentile of all sampled pixels, not the raw min/max: a handful of hot/cold
   // outlier pixels in one frame would otherwise stretch the axis and squash the real distribution into a
@@ -195,8 +221,12 @@ const TempHistogram = ({ expId, buffer, thermalData, alone = false, frameLabel }
       const maxC = clip ? clip.maxC : (tMax ?? f.max);
       if (maxC < minC) return null;
       const widthC = (maxC - minC) / bins || 1e-6; // guard a flat frame (all pixels one temperature)
-      const counts = binFrame(f.temps, minC, widthC, bins, !custom);
-      const total = f.temps.length;
+      // One thermometer's area: its pixels alone, each bar a share of them.
+      const spot = source ? spotDistribution(source, f) : null;
+      const temps = source ? (spot?.temps ?? []) : f.temps;
+      const counts = binFrame(temps, minC, widthC, bins, !custom);
+      const total = temps.length || 1;
+      const marks = spot ? { p5: spot.low, median: spot.median, p95: spot.high } : null;
       const rows: HistRow[] = Array.from(counts, (c, i) => {
         const tC = minC + (i + 0.5) * widthC;
         return {
@@ -207,12 +237,12 @@ const TempHistogram = ({ expId, buffer, thermalData, alone = false, frameLabel }
           ct: (i + 0.5) / bins,
         };
       });
-      return { rows, minC, maxC };
+      return { rows, minC, maxC, marks };
     } catch (e) {
       console.error('failed to build temperature histogram', e);
       return null;
     }
-  }, [buffer, bins, clip, tMin, tMax, custom, temperatureUnit]);
+  }, [buffer, bins, clip, tMin, tMax, custom, temperatureUnit, source]);
 
   if (!built) {
     return (
@@ -222,7 +252,7 @@ const TempHistogram = ({ expId, buffer, thermalData, alone = false, frameLabel }
     );
   }
 
-  const { rows, minC, maxC } = built;
+  const { rows, minC, maxC, marks } = built;
   const xLo = displayTemp(minC, temperatureUnit);
   const xHi = displayTemp(maxC, temperatureUnit);
   // The axis spans exactly the binned range (AUTO or user-set), so the bars fill the plot edge to edge —
@@ -256,6 +286,26 @@ const TempHistogram = ({ expId, buffer, thermalData, alone = false, frameLabel }
         onToggleMaximize={toggleMaximize}
         overlay={overlay}
         onClose={close}
+        // Whose distribution — offered once a thermometer has an area.
+        show={
+          areaThermometers.length > 0 && (
+            <>
+              <div style={{ fontWeight: 600, marginBottom: 6 }}>Distribution of</div>
+              <Radio.Group
+                value={source?.id ?? ''}
+                onChange={(e) => patch({ source: e.target.value || null })}
+                style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+              >
+                <Radio value="">Whole frame</Radio>
+                {areaThermometers.map((sensor) => (
+                  <Radio key={sensor.id} value={sensor.id}>
+                    {sensor.name}
+                  </Radio>
+                ))}
+              </Radio.Group>
+            </>
+          )
+        }
         controls={{
           bins,
           binsMin: 10,
@@ -300,16 +350,86 @@ const TempHistogram = ({ expId, buffer, thermalData, alone = false, frameLabel }
             tickFormatter={(v: number) => `${v.toFixed(yDecimals)}%`}
             {...chrome.axis}
           >
-            <Label content={renderYAxisTitle('Pixels (%)', chrome.text)} />
+            <Label content={renderYAxisTitle(source ? `Pixels of ${source.name} (%)` : 'Pixels (%)', chrome.text)} />
           </YAxis>
           <Tooltip content={<HistTooltip unit={unit} />} cursor={{ fill: 'rgba(0,0,0,0.06)' }} />
+          {/* The middle 90% of the area's pixels as a band, and their median as a line — the two numbers
+              its label reads (T₅₀, ΔT₉₀). */}
+          {marks && (
+            <ReferenceArea
+              x1={displayTemp(marks.p5, temperatureUnit)}
+              x2={displayTemp(marks.p95, temperatureUnit)}
+              ifOverflow="hidden"
+              fill="#5b6b7a"
+              fillOpacity={0.14}
+              stroke="#5b6b7a"
+              strokeOpacity={0.5}
+              strokeDasharray="3 3"
+            />
+          )}
           <Bar dataKey="pct" isAnimationActive={false}>
             {rows.map((r) => (
               <Cell key={r.tC} fill={temp01ToCss(r.ct)} />
             ))}
           </Bar>
+          {marks && (
+            <ReferenceLine
+              x={displayTemp(marks.median, temperatureUnit)}
+              ifOverflow="hidden"
+              stroke={chrome.neutral ?? '#1f2933'}
+              strokeWidth={1.5}
+              strokeDasharray="5 3"
+            />
+          )}
         </BarChart>
       </ResponsiveContainer>
+      {/* What the line and the band are, in the plot's top right corner — not beside them, where the two
+          ran into each other over a narrow band. (Colors inline: html2canvas draws what it is given.) */}
+      {marks && (
+        <div
+          style={{
+            position: 'absolute',
+            top: CHART_MARGIN.top + 6,
+            right: CHART_MARGIN.right + 8,
+            padding: '3px 8px',
+            borderRadius: 6,
+            fontSize: 12,
+            lineHeight: 1.5,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+            color: chrome.neutral ?? '#1f2933',
+            background: chrome.neutral ? 'rgba(0, 0, 0, 0.35)' : 'rgba(255, 255, 255, 0.85)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            <span
+              style={{
+                width: 14,
+                height: 0,
+                marginRight: 6,
+                borderTop: `1.5px dashed ${chrome.neutral ?? '#1f2933'}`,
+              }}
+            />
+            {`T₅₀ ${displayTemp(marks.median, temperatureUnit).toFixed(1)} ${unit}`}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            <span
+              style={{
+                width: 14,
+                height: 9,
+                marginRight: 6,
+                boxSizing: 'border-box',
+                background: 'rgba(91, 107, 122, 0.25)',
+                border: '1px dashed rgba(91, 107, 122, 0.7)',
+              }}
+            />
+            {`ΔT₉₀ ${displayTempDelta(marks.p95 - marks.p5, temperatureUnit).toFixed(1)} ${unit}`}
+            <span style={{ opacity: 0.65, marginLeft: 6 }}>
+              {`${displayTemp(marks.p5, temperatureUnit).toFixed(1)}–${displayTemp(marks.p95, temperatureUnit).toFixed(1)}`}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

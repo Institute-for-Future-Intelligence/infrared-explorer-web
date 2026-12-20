@@ -1,3 +1,5 @@
+import { conductedFlux, flowGradient, lineReadingText, readArc, readFlow } from '../../../utils/lineReadings';
+import type { SensorCalibration } from '../../../measure/core/virtualSensors';
 import { PointerEvent as ReactPointerEvent } from 'react';
 import {
   BAND_FILL,
@@ -51,7 +53,7 @@ import {
 } from '../../../measure/core/probeShapes';
 import { sampleArcProfile, sampleHeatFlow, sampleHeatFlowArrows } from '../../../utils/lineProfile';
 import { DecodedFrame } from '../../../utils/thermalFrame';
-import { displayTemp, displayTempDelta, temperatureSymbol } from '../../../utils/helpers';
+import { displayTemp, temperatureSymbol } from '../../../utils/helpers';
 import { TemperatureUnit } from '../../../types';
 import { turnedCursor } from '../../../measure/framePointer';
 import type { PictureRotation } from '../../../measure/core/pictureRotation';
@@ -104,6 +106,8 @@ interface MarkerProps {
 }
 
 const RAD = Math.PI / 180;
+// No length scale: what a reading that is no length is written by.
+const NO_SCALE: SensorCalibration = { cmPerPx: null };
 // ---- The thermoprotractor's face: a real protractor's -------------------------------------------------
 // Its scale is graduated in degrees from end A, on the outer edge of the band: as fine as the radius leaves
 // room for (the finest of these steps whose ticks stand at least ARC_TICK_MIN_GAP px apart), a tick at
@@ -354,7 +358,10 @@ export const ArcMarker = ({
   onRing,
   probeAngle,
   probeRadius,
+  reading,
 }: MarkerProps & {
+  /** The reading its label shows (utils/lineReadings.ts lineReading); absent or `mean` = its min-max and mean. */
+  reading?: string | null;
   arc: ArcShape;
   hoveredRing: number | null;
   onRing: (ring: number | null) => void;
@@ -468,7 +475,20 @@ export const ArcMarker = ({
       probes.push([cx + rx * k * Math.cos(a), cy - ry * k * Math.sin(a)]);
     }
   }
-  const stats = arcStats(frame, arc, unit);
+  // Where along the arc it is hottest and coldest (utils/lineReadings.ts readArc): the reading picked in
+  // its menu takes the place of the min-max and mean under its label, with a red and a blue dot at the two.
+  const picked = reading && reading !== 'mean' ? reading : null;
+  const arcRead = picked ? readArc(frame, arc) : null;
+  const stats =
+    picked && arcRead
+      ? lineReadingText(
+          { arc },
+          picked,
+          { range: arcRead.range, hot: arcRead.hot, max: arcRead.max, min: arcRead.min },
+          NO_SCALE,
+          unit,
+        )
+      : arcStats(frame, arc, unit);
   const label = `${name} ${Math.round(arc.sweep)}°`;
   const labelTop = cy + CENTRE_R + LABEL_GAP;
   // The degrees written inside the scale. None where the label block stands (it hangs under the centre;
@@ -597,6 +617,28 @@ export const ArcMarker = ({
         />
       ))}
 
+      {/* The hottest and the coldest point along the arc, while the label shows one of its readings.
+          (Colors inline: html2canvas draws what it is given.) */}
+      {picked && arcRead && (
+        <g style={{ pointerEvents: 'none' }}>
+          <circle
+            cx={arcRead.hotAt.x * w}
+            cy={arcRead.hotAt.y * h}
+            r={4.5}
+            fill="#e53935"
+            stroke="#fff"
+            strokeWidth={1.5}
+          />
+          <circle
+            cx={arcRead.coldAt.x * w}
+            cy={arcRead.coldAt.y * h}
+            r={4.5}
+            fill="#1e88e5"
+            stroke="#fff"
+            strokeWidth={1.5}
+          />
+        </g>
+      )}
       <LabelBlock
         x={cx}
         y={labelTop}
@@ -744,7 +786,17 @@ export const FlowMarker = ({
   onMenu,
   onEnter,
   onLeave,
-}: MarkerProps & { flow: FlowShape }) => {
+  reading,
+  cal,
+  k,
+}: MarkerProps & {
+  flow: FlowShape;
+  /** The reading its label shows (utils/lineReadings.ts lineReading; absent = its drop), and the scale it is written by. */
+  reading?: string | null;
+  cal?: SensorCalibration;
+  /** The conductivity of what it lies on, W/(m·K): what its q is worked out with. */
+  k?: number | null;
+}) => {
   // Which way up the frame is shown, for its handles' cursors and where its label stands.
   const frameTurn = useFrameRotation((s) => s.rotation);
   const cx = flow.cx * w;
@@ -775,8 +827,44 @@ export const FlowMarker = ({
       arrows = [];
     }
   }
-  // A temperature DIFFERENCE: the unit's scale converts it, its offset does not.
-  const label = hf ? `${name} Δ${displayTempDelta(hf.drop, unit).toFixed(1)}${temperatureSymbol(unit)}` : name;
+  // Its label: the drop across the region, as it always was — or the reading picked in its menu. (The
+  // size of the gradient and the heat conducted are read in the frame's own pixels, as the charts read them.)
+  const picked = reading ?? 'drop';
+  const scale = cal ?? NO_SCALE;
+  const gradient = picked === 'grad' || picked === 'q' ? flowGradient(readFlow(flow, frame)) : NaN;
+  const label = hf
+    ? `${name} ${lineReadingText(
+        { flow },
+        picked,
+        { drop: hf.drop, dir: hf.angleDeg, mean: hf.mean, grad: gradient, q: conductedFlux(gradient, k, scale) },
+        scale,
+        unit,
+      )}`
+    : name;
+  // The large arrow across the whole region, the way the heat runs, most of the way to its edge — drawn
+  // only while the label shows the direction (user, 2026-12-20: "大箭头只有在显示方向的时候再显示").
+  let needle: { shaft: string; head: string } | null = null;
+  if (picked === 'dir' && hf) {
+    const dx = hf.dirX;
+    const dy = hf.dirY;
+    const toEdge =
+      kind === 'rect'
+        ? Math.min(rx / Math.abs(dx || 1e-6), ry / Math.abs(dy || 1e-6))
+        : 1 / Math.hypot(dx / rx, dy / ry);
+    const reachOut = Math.max(10, toEdge * 0.82);
+    const tip: [number, number] = [cx + dx * reachOut, cy + dy * reachOut];
+    const tail: [number, number] = [cx - dx * reachOut, cy - dy * reachOut];
+    const size = 11;
+    const back: [number, number] = [tip[0] - dx * size, tip[1] - dy * size];
+    needle = {
+      shaft: polyline([tail, tip]),
+      head: polyline([
+        [back[0] + dy * size * 0.55, back[1] - dx * size * 0.55],
+        tip,
+        [back[0] - dy * size * 0.55, back[1] + dx * size * 0.55],
+      ]),
+    };
+  }
 
   // The arrows: one on every measure point, each pointing the way the heat runs THERE and as long as the
   // flow there is strong. What an arrow is made of in the region's style — its strokes and its filled
@@ -853,6 +941,12 @@ export const FlowMarker = ({
       {arrowLayer(
         arrows.filter((a) => a.faint),
         0.4,
+      )}
+      {needle && (
+        <g style={{ pointerEvents: 'none' }} fill="none" strokeLinecap="round" strokeLinejoin="round">
+          <path d={`${needle.shaft} ${needle.head}`} stroke="rgba(0,0,0,0.6)" strokeWidth={8} />
+          <path d={`${needle.shaft} ${needle.head}`} stroke={color} strokeWidth={4} />
+        </g>
       )}
       <LabelBlock
         x={cx}

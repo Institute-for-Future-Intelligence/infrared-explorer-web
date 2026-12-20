@@ -21,7 +21,8 @@
  *
  * A thermometer is read here too, as a kind of its own ('thermometer'): its
  * temperature, how fast that changes and — over a measuring area — how
- * uneven the area is and its hottest and coldest points. It is not kept in a
+ * uneven the area is, its hottest and coldest points and how its
+ * temperatures are spread. It is not kept in a
  * list of sensors (a recording has its thermometers where it always had
  * them); instruments.ts makes the sensor a thermometer is read as.
  *
@@ -338,6 +339,19 @@ export interface SensorSpec {
   typeName: string;
   /** The kinds it can be turned into in place are the others of this group; absent = none. */
   typeGroup?: SensorTypeGroup;
+  /**
+   * Its readings are a basic instrument's own now — a thermoruler's gradient, a thermoprotractor's
+   * hottest and coldest, a heat flow arrow's gradient and flux, an area thermometer's distribution
+   * (instruments.ts; 2026-12-20) — so it is no longer a kind to pick: a catalog has no card for it and
+   * nothing is turned into it (isOfferedKind). One a recording carries is read and drawn as it always was.
+   */
+  readBy?: 'thermometer' | 'ruler' | 'protractor' | 'heatFlow';
+  /**
+   * It is another kind's second way of working — an edge sensor finds a front's place by the steepest
+   * change where a front sensor finds it by a set temperature — so it is picked ON a sensor of that kind
+   * (the two are turned into one another in place, asSensorType) and is not a kind to pick by itself.
+   */
+  variantOf?: SensorKind;
   geometry: SensorGeometry;
   group: SensorGroup;
   /** One line: what it measures. */
@@ -417,7 +431,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     geometry: 'point',
     group: 'region',
     reading: 'thermometer',
-    what: 'The temperature at a point, or over a rectangle or an ellipse: the mean, how uneven it is (σ), its hottest and coldest points — and how fast it changes, dT/dt.',
+    what: 'The temperature at a point, or over a rectangle or an ellipse: the mean, how uneven it is (σ), its hottest and coldest points, how its temperatures are spread (their median, the range of the middle 90%) — and how fast it changes, dT/dt.',
     use: 'How one place warms or cools: its curve against time is the first thing a recording shows. Its rate against a temperature difference is Newton’s law of cooling as a straight line.',
     channels: [
       {
@@ -456,6 +470,22 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
         time: true,
         derive: { op: 'ddt', of: 'T' },
       },
+      // How the area's temperatures are spread (a distribution sensor's two readings until 2026-12-20):
+      // of the same cells the mean, σ and the two extremes are of.
+      {
+        key: 'median',
+        label: 'T₅₀',
+        name: 'Median temperature',
+        quantity: 'temp',
+        area: true,
+      },
+      {
+        key: 'spread',
+        label: 'ΔT₉₀',
+        name: 'Range of the middle 90%',
+        quantity: 'dtemp',
+        area: true,
+      },
     ],
     params: [],
   },
@@ -493,6 +523,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     name: 'Gradient ruler',
     typeName: 'Gradient Ruler',
     typeGroup: 'line',
+    readBy: 'ruler',
     geometry: 'line',
     group: 'gradient',
     reading: 'gradient',
@@ -521,6 +552,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     kind: 'flux',
     name: 'Heat flux sensor',
     typeName: 'Heat Flux',
+    readBy: 'heatFlow',
     geometry: 'ring',
     group: 'gradient',
     reading: 'flow',
@@ -560,7 +592,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     geometry: 'line',
     group: 'line',
     reading: 'front',
-    what: 'Where along a line the temperature crosses a set value, measured from A.',
+    what: 'Where along a line a front stands, measured from A: where the temperature crosses a set value, or where it changes most sharply.',
     use: 'Follows a front as it travels: heat spreading down a rod (x grows as √t), water soaking into paper, a liquid level.',
     channels: [
       {
@@ -619,6 +651,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     name: 'Edge sensor',
     typeName: 'Edge',
     typeGroup: 'line',
+    variantOf: 'front',
     geometry: 'line',
     group: 'line',
     reading: 'edge',
@@ -654,6 +687,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     kind: 'ring',
     name: 'Ring sensor',
     typeName: 'Ring',
+    readBy: 'protractor',
     geometry: 'ring',
     group: 'difference',
     reading: 'extremes',
@@ -888,6 +922,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     name: 'Distribution sensor',
     typeName: 'Distribution',
     typeGroup: 'region',
+    readBy: 'thermometer',
     geometry: 'box',
     group: 'region',
     reading: 'distribution',
@@ -896,7 +931,8 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     channels: [
       {
         key: 'spread',
-        label: 'ΔT',
+        // (Not "ΔT": that is a difference between two places, which this is not.)
+        label: 'ΔT₉₀',
         name: 'Range of the middle 90%',
         quantity: 'dtemp',
       },
@@ -998,6 +1034,24 @@ export const SENSOR_GROUPS: { group: SensorGroup; title: string }[] = [
 
 export const isSensorKind = (v: unknown): v is SensorKind =>
   typeof v === 'string' && SENSOR_KINDS.includes(v as SensorKind);
+
+/**
+ * Whether a kind is one to pick — in a catalog, or as the type another sensor is turned into: not one
+ * whose readings a basic instrument takes now (SensorSpec.readBy), nor one that is another kind's second
+ * way of working (SensorSpec.variantOf). Every kind is still read, drawn and kept.
+ */
+export const isOfferedKind = (kind: SensorKind): boolean =>
+  !SENSOR_SPECS[kind].readBy && !SENSOR_SPECS[kind].variantOf;
+
+/** The kind a sensor is listed under: a second way of working goes by the kind it is one of. */
+export const listedKind = (kind: SensorKind): SensorKind =>
+  SENSOR_SPECS[kind].variantOf ?? kind;
+
+/** The ways of working a kind has: itself, then the kinds that are its other ways. Itself alone for most. */
+export const kindVariants = (kind: SensorKind): SensorKind[] => [
+  kind,
+  ...SENSOR_KINDS.filter(k => SENSOR_SPECS[k].variantOf === kind),
+];
 
 /**
  * The kinds a list of sensors once kept and keeps no longer: an area sensor and a rate sensor are a
@@ -1341,6 +1395,21 @@ export function sensorTypesOf(
 ): SensorKind[] {
   if (SENSOR_SPECS[sensor.kind].probes && sensor.more?.length) return [];
   return sensorTypes(sensor.kind);
+}
+
+/**
+ * The types a "Type" menu lists for THIS sensor: those it can be (sensorTypesOf) that are kinds to pick —
+ * and its own, whatever it is, so a sensor of a kind no longer offered still reads as what it is. A
+ * second way of working stands for its kind in the list (an edge sensor is the list's front sensor), so
+ * the kind itself is not listed beside it. Fewer than two: nothing to choose between.
+ */
+export function offeredTypesOf(
+  sensor: Pick<VirtualSensor, 'kind' | 'more'>,
+): SensorKind[] {
+  const own = sensor.kind;
+  return sensorTypesOf(sensor).filter(
+    k => k === own || (isOfferedKind(k) && k !== listedKind(own)),
+  );
 }
 
 /** A region sensor: one that reads a box, or the ellipse that fills it. */
@@ -2299,6 +2368,21 @@ interface SpotStats {
   sd: number;
 }
 
+/** A spot's readings, coldest first: what its median and the range of its middle 90% are read off. */
+function sortedOf(pixels: SpotPixels): number[] {
+  const all: number[] = [];
+  pixels((_x, _y, t) => {
+    if (valid(t)) all.push(t);
+  });
+  return all.sort((a, b) => a - b);
+}
+
+/** The reading a part `p` of the way up a sorted list (NaN of an empty one). */
+const partWayUp = (sorted: ArrayLike<number>, p: number): number =>
+  sorted.length
+    ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]
+    : NaN;
+
 /** A spot's pixels that have a reading: how many, their mean, their extremes and their spread. */
 function statsOf(pixels: SpotPixels): SpotStats {
   let n = 0;
@@ -2762,10 +2846,27 @@ function extremesOf(
   return { max: mx, min: mn, hot, cold };
 }
 
+/** The cells of a thermometer's measuring area as a spot; null for one at a point, or of no size. */
+function thermometerArea(
+  sensor: Pick<VirtualSensor, 'x1' | 'y1' | 'areaA'>,
+  f: SensorFrame,
+): SpotPixels | null {
+  if (!sensor.areaA) return null;
+  const spec = regionSpec(
+    sensor.x1,
+    sensor.y1,
+    { kind: sensor.areaA.shape, w: sensor.areaA.w, h: sensor.areaA.h },
+    f.width,
+    f.height,
+  );
+  return spec ? visit => eachAreaCell(f, spec, visit) : null;
+}
+
 /**
  * What a thermometer reads: the pixel under its point — or, with a measuring area, the mean of the
- * area's cells (the app's own thermometer, to the bit: regionSample.ts), how uneven they are, and the
- * hottest and coldest places among them.
+ * area's cells (the app's own thermometer, to the bit: regionSample.ts), how uneven they are, the
+ * hottest and coldest places among them, and how they are spread (their median, and the range the
+ * middle 90% of them span).
  */
 const readThermometer: Reader = (sensor, f) => {
   const out = taken();
@@ -2784,11 +2885,15 @@ const readThermometer: Reader = (sensor, f) => {
   values.sd = NaN;
   values.max = NaN;
   values.min = NaN;
+  values.median = NaN;
+  values.spread = NaN;
   // (An area of no size is read as its point: one pixel is neither uneven nor has two ends.)
-  const spec = regionSpec(sensor.x1, sensor.y1, area, W, H);
-  if (!spec) return out;
-  const pixels: SpotPixels = visit => eachAreaCell(f, spec, visit);
+  const pixels = thermometerArea(sensor, f);
+  if (!pixels) return out;
   values.sd = statsOf(pixels).sd;
+  const sorted = sortedOf(pixels);
+  values.median = partWayUp(sorted, 0.5);
+  values.spread = partWayUp(sorted, 0.95) - partWayUp(sorted, 0.05);
   const { max, min, hot, cold } = extremesOf(f, pixels);
   if (hot >= 0) {
     values.max = max;
@@ -2820,16 +2925,8 @@ const readTemperature: Reader = (sensor, f) => {
 const readDistribution: Reader = (sensor, f) => {
   const out = taken();
   const { values, marks } = out;
-  const all: number[] = [];
-  const pixels = spotPixels(f, sensor);
-  pixels((_x, _y, t) => {
-    if (valid(t)) all.push(t);
-  });
-  all.sort((a, b) => a - b);
-  const at = (p: number) =>
-    all.length
-      ? all[Math.min(all.length - 1, Math.floor(p * all.length))]
-      : NaN;
+  const all = sortedOf(spotPixels(f, sensor));
+  const at = (p: number) => partWayUp(all, p);
   values.median = at(0.5);
   values.spread = at(0.95) - at(0.05);
   if (all.length >= 4) {
@@ -2846,6 +2943,44 @@ const readDistribution: Reader = (sensor, f) => {
   }
   return out;
 };
+
+/**
+ * How the temperatures of a spot are spread, for whoever draws them as a histogram: every reading in it,
+ * coldest first, with the median and the two ends of the middle 90% — the numbers a thermometer over an
+ * area (or a distribution sensor) reads as T₅₀ and ΔT₉₀, of the same cells. Null for a sensor that reads
+ * no region (a thermometer at a point, a line, a pair) or a region with no reading in it.
+ */
+export interface SpotDistribution {
+  /** Every reading of the spot, °C, coldest first. */
+  temps: number[];
+  median: number;
+  /** The 5th and the 95th of a hundred: ΔT₉₀ is `high − low`. */
+  low: number;
+  high: number;
+}
+
+export function spotDistribution(
+  sensor: VirtualSensor,
+  f: SensorFrame,
+): SpotDistribution | null {
+  const spec = SENSOR_SPECS[sensor.kind];
+  if (!spec) return null;
+  const pixels =
+    sensor.kind === 'thermometer'
+      ? thermometerArea(sensor, f)
+      : spec.geometry === 'box'
+      ? spotPixels(f, sensor)
+      : null;
+  if (!pixels) return null;
+  const temps = sortedOf(pixels);
+  if (!temps.length) return null;
+  return {
+    temps,
+    median: partWayUp(temps, 0.5),
+    low: partWayUp(temps, 0.05),
+    high: partWayUp(temps, 0.95),
+  };
+}
 
 /** How much of a region is past a temperature. */
 const readIsotherm: Reader = (sensor, f) => {

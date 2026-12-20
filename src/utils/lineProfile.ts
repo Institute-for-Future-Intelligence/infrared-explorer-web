@@ -124,6 +124,8 @@ const PROFILE_LINE_FIELDS = new Set([
   'arc',
   'flow',
   'path',
+  'primary',
+  'k',
 ]);
 export const unknownLineFields = (line: object): Record<string, unknown> =>
   Object.fromEntries(

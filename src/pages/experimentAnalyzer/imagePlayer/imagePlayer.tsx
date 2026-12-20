@@ -27,12 +27,7 @@ import { cleanRotation, nextRotation, type PictureRotation } from '../../../meas
 import { useFrameRotation } from '../../../measure/frameRotation';
 import { FRAME_TURN_ATTR } from '../../../measure/framePointer';
 import Thermometers from '../thermometers/thermometers';
-import {
-  buildPlayerContextMenu,
-  clickFraction,
-  sameMenuTarget,
-  usePlayerMenuHold,
-} from '../thermometers/playerContextMenu';
+import { buildPlayerContextMenu, clickFraction, sameMenuTarget } from '../thermometers/playerContextMenu';
 import Annotations, { AnnotationsHandle } from '../annotations/annotations';
 import Isotherms from '../isotherms/isotherms';
 import ScaleBar from '../scaleBar/scaleBar';
@@ -356,8 +351,6 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // takes over an interaction — rc-dropdown only auto-hides a contextMenu menu on a left click, which
   // a right-click on a callout never produces — and (b) freeze its target while it's open.
   const [menuOpen, setMenuOpen] = useState(false);
-  // A click on one of the menu's Hide checkboxes leaves it up; every other row closes it.
-  const menuHold = usePlayerMenuHold(menuOpen, setMenuOpen);
   // The 3D surface is one view with two presentations (in place over the frame, or the miniplayer), so it's
   // one open flag + which presentation — never a flag each, which is what used to let the toolbar button
   // stack a second view on top of an already-popped-out one. The presentation is sticky: pop the surface
@@ -414,7 +407,6 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // Count of deletable annotations, reported up by <Annotations>, so the background right-click menu
   // only shows "Delete all annotations" when there are some.
   const [annotationCount, setAnnotationCount] = useState(0);
-  const onDeleteAllAnnotations = () => annotationsRef.current?.deleteAll();
   // Selecting several thermometers / lines / notes and deleting them together; the notes are <Annotations>'.
   const removeAnnotations = (ids: string[]) => annotationsRef.current?.remove(ids);
   useFrameSelectionControls(experiment.id, removeAnnotations);
@@ -607,8 +599,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
 
   // The T(t) plot (and its optional whole-frame min/max/mean overlay) builds its series from the
   // ≤25-frame sample, so enabling it turns the sampled loader on.
+  // …and so does a reading's own chart (charts/readingPlot.tsx), which is drawn from the same sample.
   const showLineplotThremoData =
-    graphsOptions?.includes(ExperimentGraphOption.time) || graphsOptions?.includes(ExperimentGraphOption.rate);
+    graphsOptions?.includes(ExperimentGraphOption.time) ||
+    graphsOptions?.includes(ExperimentGraphOption.rate) ||
+    (experiment.chartSettings?.readings?.length ?? 0) > 0;
   const showIsotherms = graphsOptions?.includes(ExperimentGraphOption.isotherm);
   // The scale-bar overlay reads the current frame's decoded grid (its min/max), so it needs the frame's
   // .dat fetched just like isotherms do.
@@ -1037,9 +1032,17 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
   // "Add a line" from the right-click menu — same as the toolbar button: drop a transect on the frame and
   // nothing else. The overlay is independent of the T(r) chart, so this works even when the grid is full.
   const onAddProfileLineFromMenu = () => useCommonStore.getState().addProfileLine(experiment.id);
-  // A thermoprotractor / a heat flow arrow, where the menu was opened.
+  // A thermoprotractor, where the menu was opened.
   const onAddProtractorFromMenu = () => addShapedLine(experiment.id, 'arc', lastContextPos.current);
-  const onAddHeatFlowFromMenu = () => addShapedLine(experiment.id, 'flow', lastContextPos.current);
+  // A thermometer over an area, where the menu was opened — as the toolbar's Area key puts one down at the
+  // center (user, 2026-12-20: "右键菜单的 Add 里把 Heat flow 换成area"; a heat flow arrow is a Type of it now).
+  const onAddAreaFromMenu = () => {
+    const p =
+      lastContextPos.current &&
+      clickFraction('thermometers-wrapper', lastContextPos.current.x, lastContextPos.current.y);
+    if (p) addThermometerAt(p.x, p.y, false, true);
+    else addThermometerAt(0.5, 0.5, false, true);
+  };
   // A thermoruler's Add Point / Delete Point: at, or nearest, where its menu was opened.
   const onAddRulerPointFromMenu = (lineId: string) => addRulerPoint(experiment.id, lineId, lastContextPos.current);
   const onDeleteRulerPointFromMenu = (lineId: string) =>
@@ -1051,6 +1054,8 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
 
   // Right-click menu: a selected thermometer gets Measuring Area + delete it; the empty image gets
   // add thermometer / add annotation / delete all. Every delete confirms first.
+  // (What the menu's radios show — a line's Reading, the recording's Time Unit — is kept on the experiment,
+  // so the menu is built again when one is picked.)
   const contextMenuItems: MenuProps['items'] = buildPlayerContextMenu({
     expId: experiment.id,
     multiSelect: menuSelection
@@ -1066,7 +1071,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     profileLines: experiment.profileLines,
     onAddProfileLine: onAddProfileLineFromMenu,
     onAddProtractor: onAddProtractorFromMenu,
-    onAddHeatFlow: onAddHeatFlowFromMenu,
+    onAddArea: onAddAreaFromMenu,
     onAddRulerPoint: onAddRulerPointFromMenu,
     onDeleteRulerPoint: onDeleteRulerPointFromMenu,
     canAddAnnotation: canAnnotate,
@@ -1074,6 +1079,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     onAddAnnotation: onAddAnnotationFromMenu,
     onPickMeasuringArea,
     onPickThermometerType,
+    onCloseMenu: () => setMenuOpen(false),
     frame: {
       expId: experiment.id,
       buffer: cacheThermoArrayBufferRef.current[imgFrameIdxRef.current],
@@ -1081,7 +1087,6 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       currFrameIndex: currFrameIdxRef.current,
     },
     noClock: isPhotoSet,
-    onDeleteAllAnnotations,
     hiddenOnFrame,
     onDeleteEverything: () =>
       confirmDeleteAllFrameItems(experiment.id, annotationsRef.current?.ids() ?? [], removeAnnotations),
@@ -2997,11 +3002,11 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       >
         <div className="image-player">
           <Dropdown
-            menu={{ items: contextMenuItems, ...menuHold.menu }}
+            menu={{ items: contextMenuItems }}
             trigger={['contextMenu']}
             rootClassName="player-context-menu"
-            open={menuHold.open}
-            onOpenChange={menuHold.onOpenChange}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
           >
             <div
               className={`image-wrapper${frameRotation !== 0 ? ' is-turned' : ''}`}

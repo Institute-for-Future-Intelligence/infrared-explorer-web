@@ -12,8 +12,9 @@
 // (services/experiments.ts adoptRetiredSensors); a visitor, a copy and the AI's overview only read it so.
 
 import { MeasuringAreaType, TemperatureUnit, Thermometer } from '../types';
-import { ThermometerSpot, retiredSensors } from '../measure/core/instruments';
+import { ThermometerSpot, retiredSensors, thermometerAsSensor } from '../measure/core/instruments';
 import { RETIRED_SENSOR_KINDS } from '../measure/core/virtualSensors';
+import type { VirtualSensor } from '../measure/core/virtualSensors';
 import { validColorIndex } from './constants';
 import { freeColorIndex, newThermometerIdentity, settleThermometers } from './sensorIdentity';
 
@@ -51,6 +52,20 @@ export const thermometerOfSpot = (spot: ThermometerSpot): Placed =>
         measuringAreaWidth: spot.width,
         measuringAreaHeight: spot.height,
       };
+
+/** What a thermometer is read as a sensor from: its place, its measuring area and its two picks. */
+export type ReadThermometer = Placed & Pick<Thermometer, 'id' | 'name' | 'colorIndex' | 'primary' | 'log'>;
+
+/**
+ * A thermometer as the sensors' arithmetic reads it (the core's thermometerAsSensor), under its own label
+ * and in its own color. `place` is its place among the recording's thermometers — what one saved without
+ * a name or a color shows by. Made on the spot, never kept.
+ */
+export const thermometerSensor = (t: ReadThermometer, place: number): VirtualSensor => ({
+  ...thermometerAsSensor(spotOfThermometer(t), t, t.id),
+  name: t.name?.trim() || `T${place + 1}`,
+  colorIndex: t.colorIndex ?? place,
+});
 
 // A label that is only an instrument's number in its store ("T3", "S2"): not a name it was given.
 const NUMBERED = /^[TS]\d+$/i;

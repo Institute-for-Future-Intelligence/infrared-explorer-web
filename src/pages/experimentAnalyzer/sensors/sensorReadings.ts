@@ -3,7 +3,7 @@
 // is where the website's frames go into it.
 
 import { LineplotData, TemperatureUnit } from '../../../types';
-import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH, Y_AXIS_WIDTH } from '../../../utils/constants';
+import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from '../../../utils/constants';
 import { DecodedFrame, getDecodedFrame } from '../../../utils/thermalFrame';
 import {
   REFERENCE_PROBE,
@@ -129,9 +129,6 @@ export function shownSeries(
   return series.map((v) => (Number.isFinite(v) ? shownValue(channel.quantity, v, cal, fahrenheit).value : null));
 }
 
-/** What one reading of one sensor is called among a chart's curves. */
-export const stripCurveId = (sensor: VirtualSensor, channel: SensorChannel) => sensor.id + ':' + channel.key;
-
 /** A series at a place between two samples (a player index ÷ the sampling step), read straight across. */
 export function valueAt(series: number[] | undefined, at: number): number {
   if (!series?.length || !Number.isFinite(at)) return NaN;
@@ -149,13 +146,6 @@ export function valueAt(series: number[] | undefined, at: number): number {
 const DASHES = [undefined, '6 3', '2 3', '8 3 2 3', '12 4', '2 2 6 2'];
 /** The dash of a sensor's n-th reading on one axis (the first is drawn solid). */
 export const readingDash = (n: number) => DASHES[Math.max(0, n) % DASHES.length];
-
-/** How wide the strips' value axis is: a chart they stand under gives its own this width, to line up. */
-export const STRIP_Y_AXIS_WIDTH = Y_AXIS_WIDTH + 4;
-
-/** The axis a reading is drawn on, among its own sensor's: by what it measures and the unit it is shown in. */
-export const stripAxis = (channel: SensorChannel, unit: string) =>
-  channel.quantity === 'temp' ? 'T' : channel.quantity === 'dtemp' ? 'ΔT' : unit;
 
 // ---- The frame on screen ------------------------------------------------------------------------------
 

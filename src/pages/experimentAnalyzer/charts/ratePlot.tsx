@@ -28,6 +28,7 @@ import { ExperimentGraphOption, LineChartSettings, LineplotData } from '../../..
 import { CHART_MARGIN, Y_AXIS_WIDTH, seriesColor } from '../../../utils/constants';
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
 import { sensorChannels, sensorDecimals, shownValue } from '../../../measure/core/virtualSensors';
+import { rateFactor, rateUnitText, useRatePer } from '../instruments/rateUnit';
 import { RATE, useThermometerSensors } from '../instruments/thermometerReadings';
 import { calibrationOf, isFahrenheit, shownSeries } from '../sensors/sensorReadings';
 import { useBoxHeight } from '../sensors/useBoxHeight';
@@ -69,6 +70,8 @@ const TICK_LABEL_ROOM = Y_AXIS_WIDTH - 8;
 const FEWEST_SAMPLES = 3;
 
 const RatePlot = ({ expId, thermalData, currFrameIndex, updateFrame, alone = false }: Props) => {
+  // The time unit the rates are written per: a second, a minute or an hour (instruments/rateUnit.ts).
+  const per = useRatePer(expId);
   // The sampled frame the pointer is over: the grey column and its readings.
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -107,7 +110,8 @@ const RatePlot = ({ expId, thermalData, currFrameIndex, updateFrame, alone = fal
       const channel = sensorChannels(sensor).find((c) => c.key === RATE);
       if (!channel) return;
       curves.push({ id: sensor.id, name: sensor.name ?? `T${place + 1}`, color: seriesColor(sensor, place) });
-      shownSeries(sensor, channel, thermalData, cal, fahrenheit).forEach((v, i) => {
+      shownSeries(sensor, channel, thermalData, cal, fahrenheit).forEach((perSecond, i) => {
+        const v = perSecond == null ? perSecond : perSecond * rateFactor(per);
         if (!rows[i]) return;
         rows[i][sensor.id] = v;
         if (v == null) return;
@@ -115,8 +119,8 @@ const RatePlot = ({ expId, thermalData, currFrameIndex, updateFrame, alone = fal
         if (v > max) max = v;
       });
     });
-    return { curves, rows, unitText: shownValue('rate', 0, cal, fahrenheit).unit, min, max };
-  }, [thermometers, thermalData, cal, fahrenheit]);
+    return { curves, rows, unitText: rateUnitText(shownValue('rate', 0, cal, fahrenheit).unit, per), min, max };
+  }, [thermometers, thermalData, cal, fahrenheit, per]);
 
   const maxTime = rows.length ? rows[rows.length - 1].time : 0;
   const timeAxis = useTimeAxis(expId, thermalData, maxTime);
@@ -209,13 +213,11 @@ const RatePlot = ({ expId, thermalData, currFrameIndex, updateFrame, alone = fal
             margin={CHART_MARGIN}
             style={{ cursor: 'pointer' }}
             // A press goes to that instant of the recording, as on T(t).
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             onMouseDown={(s: any) => {
               const t = Number(s?.activeLabel);
               if (s?.activeLabel == null || !Number.isFinite(t)) return;
               updateFrame(thermalData.indexAt ? thermalData.indexAt(t) : Math.floor(t / thermalData.secondPerFrame));
             }}
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             onMouseMove={(s: any) => {
               const i = s?.activeTooltipIndex;
               setHoverIndex(typeof i === 'number' && i >= 0 ? i : null);
@@ -290,7 +292,6 @@ const RatePlot = ({ expId, thermalData, currFrameIndex, updateFrame, alone = fal
                 on the axis — T(t)'s own readout (linePlot.tsx ReadoutLabels), in a rate's unit. */}
             {hoverRow && (
               <Customized
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 component={(rc: any) => (
                   <ReadoutLabels
                     {...rc}

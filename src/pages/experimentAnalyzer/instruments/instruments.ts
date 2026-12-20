@@ -18,7 +18,7 @@ import { ProfileLine, Thermometer } from '../../../types';
 import { seriesColor } from '../../../utils/constants';
 import { LineKind, lineColor, lineKind, lineLabel } from '../../../utils/lineProfile';
 import { INSTRUMENT_SPECS, InstrumentKind, InstrumentSpec, InstrumentStore } from '../../../measure/core/instruments';
-import { VirtualSensor, cleanSensors } from '../../../measure/core/virtualSensors';
+import { VirtualSensor, cleanSensors, isSensorKind, listedKind } from '../../../measure/core/virtualSensors';
 import { removeSensor, renameSensor, sensorLabel, useSensors } from '../sensors/sensorStore';
 
 interface Common {
@@ -157,8 +157,17 @@ export function useInstruments(expId: string): Instrument[] {
 export const instrumentOf = (expId: string, store: InstrumentStore, id: string): Instrument | undefined =>
   instrumentsOf(expId).find((i) => i.store === store && i.id === id);
 
+/**
+ * What an instrument is called ("Heat loss sensor"): its kind's name — and a sensor that is another kind's
+ * second way of working goes by that kind's (an edge sensor is a front sensor that finds its place by the
+ * steepest change: the core's listedKind), wherever it is named: its menu, a table, a message.
+ */
+export const instrumentName = (instrument: Pick<Instrument, 'kind' | 'spec'>) =>
+  isSensorKind(instrument.kind) ? INSTRUMENT_SPECS[listedKind(instrument.kind)].name : instrument.spec.name;
+
 /** What an instrument is called in a sentence ("Delete this heat loss sensor?"). */
-export const instrumentNoun = (instrument: Pick<Instrument, 'spec'>) => instrument.spec.name.toLowerCase();
+export const instrumentNoun = (instrument: Pick<Instrument, 'kind' | 'spec'>) =>
+  instrumentName(instrument).toLowerCase();
 
 // ---- What is done to any instrument --------------------------------------------------------------------
 // Each goes to the store the instrument is kept in, through the action that store already has: so the

@@ -55,7 +55,7 @@ export function useSaveCopy({ getLive }: Options = {}) {
   const signInGate = useSignInGate({
     title: 'Sign in to save',
     text: getLive
-      ? 'Saving a copy — including your thermometer and annotation changes — needs an account. Sign in to continue, then name your copy.'
+      ? 'Saving a copy — including your thermometer and note changes — needs an account. Sign in to continue, then name your copy.'
       : 'Saving a copy to your recordings needs an account. Sign in to continue, then name your copy.',
   });
 

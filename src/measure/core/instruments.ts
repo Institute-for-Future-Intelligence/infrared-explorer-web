@@ -4,7 +4,12 @@
  * There are eighteen: a thermometer, a thermoruler, a thermoprotractor, a
  * heat flow arrow, and the fourteen virtual sensors (virtualSensors.ts; an
  * area sensor and a rate sensor were two more until 2026-12-18, and are a
- * thermometer's readings now). They are
+ * thermometer's readings now). Five of the sensors are no longer kinds to
+ * pick (2026-12-20): what a gradient ruler, a ring sensor, a heat flux
+ * sensor and a distribution sensor read is a reading of the thermoruler, the
+ * thermoprotractor, the heat flow arrow and the area thermometer, and an
+ * edge sensor is a front sensor's second way of finding its place
+ * (isOffered) — a recording that carries one still opens with it. They are
  * kept in three places on a recording — the thermometers, the profile lines,
  * the sensors — each with the fields it was first written with, and that is
  * not changed here: a recording made by any version opens in every other.
@@ -16,11 +21,13 @@
  * menu, a catalog or a chart asks this table what an instrument is, and does
  * not need to know where it is kept.
  *
- * Pure: it imports the sensors' own catalog and nothing else. The website
+ * Pure: it imports the sensors' own catalog and the shape of a heat flow
+ * arrow's region (probeShapes.ts), and nothing else. The website
  * runs the same file (its scripts/sync-lab-core.mjs copies it to
  * src/measure/core/; edit it here, never there).
  */
 
+import type { FlowShape } from './probeShapes';
 import {
   ConversionKind,
   MAX_PROBES,
@@ -34,7 +41,9 @@ import {
   SensorKind,
   VirtualSensor,
   defaultThreshold,
+  isOfferedKind,
   isRegionKind,
+  kindVariants,
   sensorChannels,
 } from './virtualSensors';
 
@@ -130,10 +139,19 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
         name: 'Mean temperature along the line',
         quantity: 'temp',
       },
+      // (A gradient ruler's reading until 2026-12-20. Of a straight thermoruler: a folded one has no one
+      // slope from A to B.)
+      {
+        key: 'grad',
+        label: 'dT/dx',
+        name: 'Temperature gradient, from A to B',
+        quantity: 'grad',
+        signed: true,
+      },
     ],
     store: 'profileLines',
     labelPrefix: 'R',
-    what: 'The temperature at every point along a line, which can be folded to follow what it is laid on.',
+    what: 'The temperature at every point along a line, and its slope from A to B. It can be folded to follow what it is laid on.',
     use: 'How heat spreads along a rod or across a wall: the whole profile at one moment, not one point of it.',
   },
   protractor: {
@@ -151,10 +169,36 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
         name: 'Mean temperature along the arc',
         quantity: 'temp',
       },
+      // (A ring sensor's readings until 2026-12-20: of the arc itself — a full circle or any part of
+      // one — not of its inner rings.)
+      {
+        key: 'range',
+        label: 'ΔT',
+        name: 'Hottest − coldest along the arc',
+        quantity: 'dtemp',
+      },
+      {
+        key: 'hot',
+        label: 'θ',
+        name: 'Angle of the hottest point, from A',
+        quantity: 'angle',
+      },
+      {
+        key: 'max',
+        label: 'Tmax',
+        name: 'Hottest along the arc',
+        quantity: 'temp',
+      },
+      {
+        key: 'min',
+        label: 'Tmin',
+        name: 'Coldest along the arc',
+        quantity: 'temp',
+      },
     ],
     store: 'profileLines',
     labelPrefix: 'P',
-    what: 'The temperature against the angle round an arc, on up to five rings.',
+    what: 'The temperature against the angle round an arc, on up to five rings — and where along it it is hottest and coldest.',
     use: 'Whether heat spreads evenly every way from a point, and how it falls off with distance.',
   },
   heatFlow: {
@@ -172,6 +216,14 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
         name: 'Temperature drop across the region, along the flow',
         quantity: 'dtemp',
       },
+      // (A heat flux sensor's reading until 2026-12-20, as is `q` below: of the arrow's own plane — the
+      // drop over the length it is taken across.)
+      {
+        key: 'grad',
+        label: '|∇T|',
+        name: 'Size of the temperature gradient',
+        quantity: 'grad',
+      },
       {
         key: 'dir',
         label: 'θ',
@@ -184,10 +236,18 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
         name: 'Mean temperature of the region',
         quantity: 'temp',
       },
+      // (With what the surface is made of — its conductivity, kept on the arrow — and a length scale.)
+      {
+        key: 'q',
+        label: 'q',
+        name: 'Conducted heat flux, k·|∇T|',
+        quantity: 'flux',
+        scale: true,
+      },
     ],
     store: 'profileLines',
     labelPrefix: 'H',
-    what: 'Which way heat runs across a region, and how far the temperature falls along the way.',
+    what: 'Which way heat runs across a region, how far the temperature falls along the way, and how steeply.',
     use: 'An arrow from hot to cold: heat flows down the temperature slope, and the arrow shows where to.',
   },
 };
@@ -329,6 +389,29 @@ export const INSTRUMENT_GROUPS: { group: InstrumentGroup; title: string }[] = [
 export const isInstrumentKind = (v: unknown): v is InstrumentKind =>
   typeof v === 'string' && v in INSTRUMENT_SPECS;
 
+/**
+ * Whether a kind is one to pick: every basic instrument, and the sensors that are neither read by one of
+ * those now nor another sensor's second way of working (virtualSensors.ts isOfferedKind). A catalog has a
+ * card for each of these and for no other kind.
+ */
+export const isOffered = (kind: InstrumentKind): boolean =>
+  kind in BASIC || isOfferedKind(kind as SensorKind);
+
+/**
+ * What a catalog's card says a kind reads: its own readings and those of its other ways of working (a
+ * front sensor's edge), each symbol once, the ones that need a clock last.
+ */
+export function catalogChannels(kind: InstrumentKind): SensorChannel[] {
+  const own = INSTRUMENT_SPECS[kind].channels;
+  if (kind in BASIC) return own;
+  const ways = kindVariants(kind as SensorKind);
+  if (ways.length < 2) return own;
+  const all: SensorChannel[] = [];
+  for (const c of ways.flatMap(k => SENSOR_SPECS[k].channels))
+    if (!all.some(a => a.label === c.label)) all.push(c);
+  return [...all.filter(c => !c.time), ...all.filter(c => c.time)];
+}
+
 /** Whether none of a kind's readings can be had from one picture: it needs a recording's clock. */
 export const needsClock = (kind: InstrumentKind) => {
   const { channels } = INSTRUMENT_SPECS[kind];
@@ -363,9 +446,55 @@ export interface ThermometerSpot {
   height: number;
 }
 
-/** The sensors a thermometer with this measuring area can be turned into, in the library's order. */
+/**
+ * The sensors a thermometer with this measuring area can be turned into, in the library's order: the
+ * region sensors that are kinds to pick.
+ */
 export const thermometerTypes = (area: ThermometerSpot['area']): SensorKind[] =>
-  area === 'point' ? [] : REGION_KINDS;
+  area === 'point' ? [] : REGION_KINDS.filter(isOfferedKind);
+
+// A heat flow arrow reads a rectangle or an ellipse too, so it is one more instrument a region is read
+// by (2026-12-20): a thermometer over an area, a sensor of a region and a heat flow arrow are turned
+// into one another. The arrow is kept with the profile lines, so that is a third store a turn crosses.
+
+/**
+ * The instruments a region is read by, as a "Type" menu lists them for any one of them: the thermometer,
+ * the heat flow arrow, then the region sensors that are kinds to pick — and `own`, the kind of the sensor
+ * that asks, whatever it is.
+ */
+export const regionTypes = (own?: SensorKind): InstrumentKind[] => [
+  'thermometer',
+  'heatFlow',
+  ...REGION_KINDS.filter(k => k === own || isOfferedKind(k)),
+];
+
+/** A heat flow arrow's region as the spot a thermometer or a region sensor reads. */
+export const spotOfHeatFlow = (
+  flow: Pick<FlowShape, 'cx' | 'cy' | 'rx' | 'ry' | 'kind'>,
+): ThermometerSpot => ({
+  x: flow.cx,
+  y: flow.cy,
+  area: flow.kind === 'rect' ? 'rect' : 'ellipse',
+  width: 2 * flow.rx,
+  height: 2 * flow.ry,
+});
+
+/**
+ * A thermometer's measuring area, or a region sensor's region (thermometerOfSensor), as a heat flow
+ * arrow's region: the same rectangle or ellipse. Its lattice of measure points is whoever puts it on the
+ * picture's to fit (probeShapes.ts fitFlowGrid). Null for a point: an arrow needs a region.
+ */
+export function heatFlowOfSpot(spot: ThermometerSpot): FlowShape | null {
+  if (spot.area === 'point' || !(spot.width > 0) || !(spot.height > 0))
+    return null;
+  return {
+    cx: spot.x,
+    cy: spot.y,
+    rx: spot.width / 2,
+    ry: spot.height / 2,
+    ...(spot.area === 'rect' ? { kind: 'rect' as const } : {}),
+  };
+}
 
 /** Whether a sensor can be turned into a thermometer: one that reads a region. */
 export const becomesThermometer = (kind: SensorKind): boolean =>
@@ -438,7 +567,8 @@ const boxAsSpot = (
 // ---- A thermometer's readings --------------------------------------------------------------------------
 // A thermometer reads more than its temperature: how fast that changes, and — over a measuring area —
 // how uneven the area is and its hottest and coldest points (until 2026-12-18 those were two sensors of
-// their own, a rate sensor and an area sensor, put where a thermometer could stand). It is read by the
+// their own, a rate sensor and an area sensor, put where a thermometer could stand), and how its
+// temperatures are spread (a distribution sensor's readings until 2026-12-20). It is read by the
 // sensors' arithmetic, as a sensor of the kind 'thermometer' made of it here — never kept as one: a
 // thermometer stays where a recording keeps its thermometers, and takes two optional fields there, which
 // of its readings its label shows and which the chart draws (the same two picks a sensor has:

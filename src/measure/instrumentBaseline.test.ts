@@ -4,9 +4,11 @@
 // over a warm band whose edge creeps up the picture, with a little noise, and in one frame a patch with no
 // reading — and one of every instrument
 // laid on it: the thermometer with each of its measuring areas — its temperature, and everything else it
-// reads (how fast that changes; an area's spread, hottest and coldest) — the thermoruler straight and folded, the
-// thermoprotractor with one ring and with several, the heat flow arrow over each of its outlines, and
-// every virtual sensor in every form it takes. What each reads, frame by frame, is kept in
+// reads (how fast that changes; an area's unevenness, hottest and coldest, median and the range of its middle
+// 90%) — the thermoruler straight and folded, the thermoprotractor with one ring and with several, the heat
+// flow arrow over each of its outlines — each with what its label can show beyond its profile (a slope;
+// the hottest and coldest along an arc; a gradient and a flux) — and every virtual sensor in every form
+// it takes. What each reads, frame by frame, is kept in
 // instrumentBaseline.golden.json beside this file, and compared here number for number.
 //
 // It says what the instruments read NOW, not what is right: the cases with an answer worked out by hand
@@ -43,6 +45,7 @@ import {
   sampleHeatFlowArrows,
   sampleLineProfile,
 } from '../utils/lineProfile';
+import { lineReadingChannels, lineValues } from '../utils/lineReadings';
 import { arcRing, arcRings, flowKind } from './core/probeShapes';
 import { thermometerAsSensor } from './core/instruments';
 import {
@@ -320,6 +323,9 @@ const readThermometerAsSensor = (t: ThermometerFixture) => {
   };
 };
 
+/** A conductivity for the arrows' flux, W/(m·K). */
+const ALUMINUM = 205;
+
 const readLine = (line: ProfileLine) => {
   const mid = frames[MID];
   const arc = arcOf(line);
@@ -348,6 +354,10 @@ const readLine = (line: ProfileLine) => {
     out.profileOf120 = sampleLineProfile(mid.temps, mid.width, mid.height, line, 120).map((p) => p.tempC);
     out.fit = linearFit(own.map((p) => ({ x: p.pos, y: p.tempC })));
   }
+  // What its label can show beyond that (utils/lineReadings.ts), frame by frame: a straight ruler's slope,
+  // the hottest and coldest along a protractor's arc, an arrow's gradient — and, on a material (aluminum)
+  // with the picture's scale, the heat it conducts.
+  out.readings = frames.map((f) => lineValues(flow ? { ...line, k: ALUMINUM } : line, f, SCALED));
   return out;
 };
 
@@ -479,10 +489,10 @@ describe('nothing is left out of the baseline', () => {
     const labels = now.thermometers as Record<string, number[]>;
     for (const [name, t] of Object.entries(THERMOMETERS)) {
       const channels = sensorChannels(sensorOf(t, name));
-      // (At a point: its temperature and its rate. Over an area: three more.)
+      // (At a point: its temperature and its rate. Over an area: five more.)
       assert.equal(
         channels.length,
-        t.measuringAreaType && t.measuringAreaType !== MeasuringAreaType.Point ? 5 : 2,
+        t.measuringAreaType && t.measuringAreaType !== MeasuringAreaType.Point ? 7 : 2,
         name,
       );
       for (const channel of channels)
@@ -622,6 +632,24 @@ describe('nothing is left out of the baseline', () => {
     const flows = lines.map(flowOf).filter((f) => f != null);
     assert.ok(flows.some((f) => flowKind(f) === 'ellipse') && flows.some((f) => flowKind(f) === 'rect'));
     assert.ok(lines.some((l) => (pathOf(l)?.points.length ?? 0) > 2));
+  });
+
+  test('every reading a line’s label can show has a number in it', () => {
+    const read = now.lines as Record<string, { readings: Record<string, Kept>[] }>;
+    let taken = 0;
+    for (const [name, line] of Object.entries(LINES)) {
+      // (Its first is what it always showed — a mean, or an arrow's drop: `means` and `flow`, above.)
+      for (const channel of lineReadingChannels(line)) {
+        if (channel.key === 'mean') continue;
+        taken++;
+        assert.ok(
+          read[name].readings.some((frame) => typeof frame[channel.key] === 'number'),
+          `${name}.${channel.key} (${channel.name}) reads nothing on the baseline's recording`,
+        );
+      }
+    }
+    // A straight ruler's one, a protractor's four and an arrow's five are all among them.
+    assert.ok(taken >= 1 + 4 + 5);
   });
 
   test('a line reads something in every frame, and a heat flow arrow has arrows', () => {

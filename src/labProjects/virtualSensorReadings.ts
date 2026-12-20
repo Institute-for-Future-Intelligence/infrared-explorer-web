@@ -20,6 +20,7 @@
 import {
   SENSOR_SPECS,
   loggedChannels,
+  primaryChannel,
   readSensor,
   scaleOf,
   sensorChannels,
@@ -52,7 +53,7 @@ const fig = (x: number): number | null => (Number.isFinite(x) ? Number(x.toPreci
  * itself, as a set of photos' `note` does.
  */
 export const VIRTUAL_SENSORS_NOTE =
-  "virtualSensors are the other instruments the user put on the picture in the website's analyzer, beside the thermometers and temperature lines in `sensors`: each with its label, what the instrument measures, where it stands (fractions of the picture), what it was set up with and its readings. A thermometer of `sensors` that the user has reading more than its temperature — how fast it changes, or how uneven its area is and its hottest and coldest points — is listed here again under the same label, with those readings. A reading has its symbol, what it reads and its unit; its numbers are the ones the user sees on the instrument's label and on its chart, so cite a reading by the instrument's label. A length is in pixels of the thermal image unless a length scale is among them. A reading that is null could not be taken there; its note says what it waits for.";
+  "virtualSensors are the other instruments the user put on the picture in the website's analyzer, beside the thermometers and temperature lines in `sensors`: each with its label, what the instrument measures, where it stands (fractions of the picture), what it was set up with and its readings. A thermometer of `sensors` that the user has reading more than its temperature — how fast it changes, or how uneven its area is, its hottest and coldest points and how its temperatures are spread (their median, and the range of the middle 90%) — is listed here again under the same label, with those readings. A reading has its symbol, what it reads and its unit; its numbers are the ones the user sees on the instrument's label and on its chart, so cite a reading by the instrument's label. A length is in pixels of the thermal image unless a length scale is among them. A reading that is null could not be taken there; its note says what it waits for.";
 
 /** The most points of a reading's curve the overview carries. */
 const CURVE_POINTS = 30;
@@ -264,6 +265,13 @@ export function virtualSensorsOverTake(
       rows.map((row) => row[place] ?? NO_READING),
     );
     const charted = new Set(loggedChannels(s).map((c) => c.key));
+    // (What a thermometer's label shows is on a chart too, though not one its `log` names: σ and ΔT₉₀ on
+    // charts of their own, dT/dt on the chart of every thermometer's: instruments/thermometerReadings.ts.)
+    if (isThermometerView(s)) {
+      const picked = primaryChannel(s)?.key;
+      if (picked) charted.add(picked);
+      if (picked === 'median') charted.add('spread');
+    }
     return {
       ...describe(s, place, rotation),
       readings: toldChannels(s).map((c) => {

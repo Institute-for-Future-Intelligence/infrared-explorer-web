@@ -9,7 +9,9 @@ import {
   INSTRUMENT_SPECS,
   InstrumentGroup,
   InstrumentKind,
+  catalogChannels,
   firstReadingNeedsClock,
+  isOffered,
   usesLengthScale,
 } from '../../../measure/core/instruments';
 import { SensorKind } from '../../../measure/core/virtualSensors';
@@ -153,9 +155,11 @@ const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = fa
     const waits = timed && noClock;
     const noRoom = spec.store === 'sensors' && full;
     const off = waits || noRoom;
-    // What it reads, by symbol; the same symbol twice (an area as a share and as cm²) once.
-    const reads = [...new Set(spec.channels.map((c) => c.label))].join(' · ');
-    const waiting = spec.channels.filter((c) => c.scale).map((c) => c.label);
+    // What it reads, by symbol; the same symbol twice (an area as a share and as cm²) once. (Its other way
+    // of working's readings too — a front sensor's, found by the steepest change: the core's catalogChannels.)
+    const channels = catalogChannels(kind);
+    const reads = [...new Set(channels.map((c) => c.label))].join(' · ');
+    const waiting = channels.filter((c) => c.scale).map((c) => c.label);
     return (
       <button
         key={kind}
@@ -221,14 +225,15 @@ const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = fa
       <BasicGlyph kind="area" />
       <span className="vsensor-card-text">
         <span className="vsensor-card-name">
-          Area
+          Area thermometer
           <span className="vsensor-card-reads">
             {[...new Set(thermometer.channels.map((c) => c.label))].join(' · ')}
           </span>
         </span>
         <span className="vsensor-card-what">
           A thermometer over a rectangle or an ellipse: the mean of the region, how uneven it is (σ), its hottest and
-          coldest points, and how fast it changes.
+          coldest points, how its temperatures are spread (their median, the range of the middle 90%), and how fast it
+          changes.
         </span>
       </span>
     </button>
@@ -255,7 +260,16 @@ const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = fa
       {INSTRUMENT_GROUPS.filter(({ group }) => filter === 'all' || filter === group).map(({ group, title }) => {
         // (The length scale has the row above; a thermometer needs the player's own way of adding one.)
         const kinds = INSTRUMENT_KINDS.filter(
-          (k) => INSTRUMENT_SPECS[k].group === group && k !== 'scale' && (k !== 'thermometer' || !!onAddThermometer),
+          (k) =>
+            INSTRUMENT_SPECS[k].group === group &&
+            k !== 'scale' &&
+            // A card for every kind that is one to pick (the core's isOffered): none for a sensor whose
+            // readings a basic instrument takes now — a gradient ruler (the thermoruler), a ring (a
+            // thermoprotractor opened to a full circle), a heat flux sensor (the heat flow arrow), a
+            // distribution sensor (the area thermometer) — nor for an edge sensor, which is the front
+            // sensor's other way of finding its place (its menu's Locate By).
+            isOffered(k) &&
+            (k !== 'thermometer' || !!onAddThermometer),
         );
         if (!kinds.length && !(group === 'areas' && onAddThermometer)) return null;
         return (

@@ -113,7 +113,7 @@ const write = (expId: string, sensors: VirtualSensor[], brought: ExperimentGraph
   // What the list holds of kinds this version does not know (a later app's) stays in it, untouched and
   // unseen: this page neither draws nor reads those, and they are not its to drop.
   const next = { ...exp, sensors: sensorsToKeep(sensors, exp.sensors) as VirtualSensor[] };
-  state.setExperiment(expId, withChartOpened(next, brought));
+  state.setExperiment(expId, withChartOpened(next, brought, state.thermometerMap));
 };
 
 const newId = () =>
@@ -236,7 +236,9 @@ export function addLengthScale(
  * (its name, its type, its shape and the reading on its label are in its menu).
  */
 export const hasSettings = (kind: SensorKind) =>
-  SENSOR_SPECS[kind].params.length > 0 || !!SENSOR_SPECS[kind].belowLabel;
+  // (A hot-spot tracker's one pick — the hottest point or the coldest — is in its menu, one step away:
+  // sensorMenu.tsx, Follow. It has no settings window.)
+  kind !== 'hotSpot' && (SENSOR_SPECS[kind].params.length > 0 || !!SENSOR_SPECS[kind].belowLabel);
 
 /** Replace the sensor of the same id. */
 export function updateSensor(expId: string, sensor: VirtualSensor): void {

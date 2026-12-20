@@ -69,7 +69,6 @@ const PlayerChartOverlay = ({
             thermalData={thermalData}
             currFrameIndex={currFrameIndex}
             updateFrame={updateFrame}
-            buffer={buffer}
           />
         ) : (
           <ChartPlaceholder expId={expId} option={ExperimentGraphOption.time} kind="loading">

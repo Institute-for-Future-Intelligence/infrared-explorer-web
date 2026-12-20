@@ -1,67 +1,53 @@
 // A thermometer's readings beyond its temperature.
 //
 // A thermometer reads how fast its temperature changes (dT/dt) and — over a measuring area — how uneven
-// the area is (σ) and its hottest and coldest points. Until 2026-12-18 those were two sensors of their
-// own, a rate sensor and an area sensor, put where a thermometer could stand (user, 2026-12-18: both are
-// the thermometer). The arithmetic is the sensors' (measure/core/virtualSensors.ts reads a thermometer as
-// a kind of its own, 'thermometer'), so everything that shows a sensor's readings — the rows under a time
-// chart, the strips, the curve fit, the CSV, the Reading menu, the table of a photo set, what the AI is
-// told — shows a thermometer's by being handed the thermometer AS a sensor: thermometerSensor. Such a
-// sensor is made on the spot and never kept: a thermometer stays in the thermometers, and what is picked
-// on it as a sensor (its label's reading, the chart's readings) is written to the thermometer's own two
-// fields, `primary` and `log` (updateChartSensor, pickThermometerReading).
+// the area is (σ), its hottest and coldest points (Tmax, Tmin) and how its temperatures are spread (their
+// median, T₅₀, and the range the middle 90% of them span, ΔT₉₀). Until 2026-12-18 the first of those were
+// two sensors of their own, a rate sensor and an area sensor, and until 2026-12-20 the spread was the
+// distribution sensor's (user: all of them are the thermometer). The arithmetic is the sensors'
+// (measure/core/virtualSensors.ts reads a thermometer as a kind of its own, 'thermometer'), so everything
+// that shows a sensor's readings — the charts, the CSV, the Reading menu, the table of a photo set, what
+// the AI is told — shows a thermometer's by being handed the thermometer AS a sensor: thermometerSensor.
+// Such a sensor is made on the spot and never kept: a thermometer stays in the thermometers, and what is
+// picked on it (its label's reading, the temperatures T(t) draws of it) is written to the thermometer's
+// own two fields, `primary` and `log` (pickThermometerReading).
 //
-// One of those readings is not drawn in the thermometer's own row: how fast its temperature changes. Every
-// thermometer's dT/dt is one chart, beside T(t) (charts/ratePlot.tsx, ExperimentGraphOption.rate; user,
-// 2026-12-20: three thermometers were three strips of the same quantity). It is still a reading a
-// thermometer's label can show (its menu's Reading), and picking it there opens that chart.
+// Where each reading is drawn against time: its temperature, and — while its label shows them — its
+// hottest and coldest or its median, on T(t); how fast it changes on the dT/dt chart, for every
+// thermometer together (charts/ratePlot.tsx); σ and ΔT₉₀ on charts of their own (utils/readingCharts.ts).
+// The distribution itself is N(T)'s, set to the thermometer's area.
 
 import { useMemo } from 'react';
 import useCommonStore, { withChartOpened } from '../../../stores/common';
 import { ExperimentGraphOption, LineplotData, Thermometer } from '../../../types';
+import { THERMOMETER_TEMPERATURE, showsMoreThanTemperature, thermometerPicks } from '../../../measure/core/instruments';
 import {
-  THERMOMETER_TEMPERATURE,
-  showsMoreThanTemperature,
-  thermometerAsSensor,
-  thermometerPicks,
-} from '../../../measure/core/instruments';
-import {
-  SensorChannel,
+  SensorCalibration,
   VirtualSensor,
+  formatSensorValue,
   loggedChannels,
   primaryChannel,
+  sensorChannels,
   withLogged,
-  withPrimary,
 } from '../../../measure/core/virtualSensors';
 import { useEmphasizedThermometers } from '../charts/chartEmphasis';
-import { calibrationOf, frameOf, labelChannel, labelReading, liveReading } from '../sensors/sensorReadings';
-import { updateSensor, useEmphasizedSensors, useSensorUi, useSensors } from '../sensors/sensorStore';
-import { thermometerLabel } from './instruments';
-import { spotOfThermometer } from '../../../utils/thermometerSpot';
+import {
+  calibrationOf,
+  frameOf,
+  isFahrenheit,
+  labelChannel,
+  labelReading,
+  liveReading,
+} from '../sensors/sensorReadings';
+import { useEmphasizedSensors, useSensorUi, useSensors } from '../sensors/sensorStore';
+import { formatRate, useRatePer } from './rateUnit';
+import { ReadThermometer, spotOfThermometer, thermometerSensor } from '../../../utils/thermometerSpot';
 
-type Read = Pick<
-  Thermometer,
-  | 'id'
-  | 'name'
-  | 'colorIndex'
-  | 'x'
-  | 'y'
-  | 'measuringAreaType'
-  | 'measuringAreaWidth'
-  | 'measuringAreaHeight'
-  | 'primary'
-  | 'log'
->;
+type Read = ReadThermometer;
 
-/**
- * A thermometer as the sensors' arithmetic reads it, under its own label and in its own color. `place` is
- * its place among the recording's thermometers (what one saved without a name or a color shows by).
- */
-export const thermometerSensor = (t: Read, place: number): VirtualSensor => ({
-  ...thermometerAsSensor(spotOfThermometer(t), t, t.id),
-  name: thermometerLabel(t, place),
-  colorIndex: t.colorIndex ?? place,
-});
+// A thermometer as the sensors' arithmetic reads it, under its own label and in its own color: made in
+// utils/thermometerSpot.ts, where what is not a page's (the charts there are, the AI's take) reads it too.
+export { thermometerSensor };
 
 /** A sensor that is a thermometer read as one (thermometerSensor), not one of the recording's sensors. */
 export const isThermometerSensor = (sensor: Pick<VirtualSensor, 'kind'>) => sensor.kind === 'thermometer';
@@ -76,46 +62,105 @@ export const TEMPERATURE = THERMOMETER_TEMPERATURE;
 export const RATE = 'rate';
 
 /**
- * Whether a reading of a chart's sensor is drawn on a chart of its own and not in the sensor's row under
- * T(t): a thermometer's dT/dt, which the dT/dt chart draws for every thermometer.
+ * The entries of a thermometer's Reading (user, 2026-12-20: "并成 5 项"): its temperature, σ, its coldest and
+ * hottest as one — "Tmin–Tmax" — dT/dt, and its distribution — the median and the range of the middle 90%
+ * as one. Each is kept as the `primary` its first reading names: the range as `max`, the distribution as
+ * `median`.
  */
-export const onOwnChart = (sensor: Pick<VirtualSensor, 'kind'>, channel: Pick<SensorChannel, 'key'>) =>
-  isThermometerSensor(sensor) && channel.key === RATE;
+export type ThermometerPick = typeof TEMPERATURE | 'sd' | 'max' | typeof RATE | 'median';
 
-// A sensor without the reading that is drawn elsewhere among those its row draws.
-const withoutRate = (sensor: VirtualSensor): VirtualSensor =>
-  sensor.log?.includes(RATE) ? { ...sensor, log: sensor.log.filter((k) => k !== RATE) } : sensor;
+/** Which entry a thermometer's `primary` is (one kept as `min` or `spread` is the entry that holds it). */
+export const pickOf = (primary: string | undefined): ThermometerPick =>
+  primary === 'min' || primary === 'max'
+    ? 'max'
+    : primary === 'median' || primary === 'spread'
+      ? 'median'
+      : primary === 'sd' || primary === RATE
+        ? primary
+        : TEMPERATURE;
 
-// The picks made on a thermometer as a sensor, written to the thermometer. (Its rate is never one of the
-// readings its row draws: a list kept before 2026-12-20 that names it is written back without it.)
+// The temperatures of a thermometer that T(t) draws beside its own, by the entry its label shows.
+const DRAWN_WITH: Partial<Record<ThermometerPick, string[]>> = { max: ['max', 'min'], median: ['median'] };
+const DRAWN_KEYS = ['max', 'min', 'median'];
+// Kept among `log` once (the rows under T(t), until 2026-12-20) and drawn nowhere by it now: how fast the
+// temperature changes is the dT/dt chart's, σ and ΔT₉₀ are charts of their own, whoever's label shows them.
+const NOT_LOGGED = [RATE, 'sd', 'spread'];
+
+// A sensor without the readings its `log` no longer says anything of.
+const withoutUnlogged = (sensor: VirtualSensor): VirtualSensor =>
+  sensor.log?.some((k) => NOT_LOGGED.includes(k))
+    ? { ...sensor, log: sensor.log.filter((k) => !NOT_LOGGED.includes(k)) }
+    : sensor;
+
+// The picks made on a thermometer as a sensor, written to the thermometer. (A list kept before 2026-12-20
+// that names a reading T(t) does not draw is written back without it.)
 const keep = (id: string, sensor: VirtualSensor) => {
-  const picks = thermometerPicks(withoutRate(sensor));
+  const picks = thermometerPicks(withoutUnlogged(sensor));
   useCommonStore.getState().updateThermometer(id, { primary: picks.primary, log: picks.log });
 };
 
-// Turn the dT/dt chart on in the recording a thermometer is of, where the Charts grid has room for it.
-const openRateChart = (thermometerId: string) => {
+/** Set N(T) to one thermometer's area and open it, where the Charts grid has room for it. */
+export function showInHistogram(expId: string, thermometerId: string): void {
   const state = useCommonStore.getState();
-  for (const [expId, exp] of state.experimentMap) {
-    if (!exp.thermometersId?.includes(thermometerId)) continue;
-    const next = withChartOpened(exp, ExperimentGraphOption.rate);
-    if (next !== exp) state.setExperiment(expId, next);
-    return;
-  }
-};
+  state.setHistogramChartSetting(expId, { source: thermometerId });
+  const exp = useCommonStore.getState().experimentMap.get(expId);
+  if (!exp) return;
+  const next = withChartOpened(exp, ExperimentGraphOption.histogram, state.thermometerMap);
+  if (next !== exp) state.setExperiment(expId, next);
+}
 
 /**
- * The reading a thermometer's label shows (its menu's Reading). One that is not its temperature is drawn
- * on the chart too — a thermometer has no row under T(t) until it shows more than its temperature, so
- * there would be nowhere else to switch it on: in the thermometer's own row there, or, for dT/dt, by
- * opening the chart that draws every thermometer's. Going back to the temperature leaves the charts as
- * they are.
+ * The reading a thermometer's label shows (its menu's Reading), which is also what T(t) draws of it beside
+ * its temperature — there is no other switch for those: its coldest and hottest while the label shows the
+ * two, its median while the label shows its distribution, and neither under any other pick. Picking the
+ * distribution also sets N(T) to this thermometer's area and opens it (`expId`: the recording it is on).
+ * (dT/dt on the label does not open the dT/dt chart — user, 2026-12-20: "rate不需要自动打开右侧图表"; its
+ * chip is in the Charts tab's row.) A key the thermometer does not read (σ at a point) changes nothing.
  */
-export function pickThermometerReading(t: Read, place: number, key: string): void {
-  let sensor = withPrimary(thermometerSensor(t, place), key);
-  if (key !== TEMPERATURE && key !== RATE) sensor = { ...withLogged(sensor, key, true), primary: key };
+export function pickThermometerReading(t: Read, place: number, key: string, expId?: string): void {
+  const pick = pickOf(key);
+  let sensor = thermometerSensor(t, place);
+  if (!sensorChannels(sensor).some((c) => c.key === pick)) return;
+  const drawn = DRAWN_WITH[pick] ?? [];
+  for (const k of DRAWN_KEYS) sensor = withLogged(sensor, k, drawn.includes(k));
+  sensor = { ...sensor, primary: pick };
   keep(t.id, sensor);
-  if (key === RATE) openRateChart(t.id);
+  if (pick === 'median' && expId) showInHistogram(expId, t.id);
+}
+
+const channelOf = (sensor: VirtualSensor, key: string) => sensorChannels(sensor).find((c) => c.key === key);
+
+/** "14.8–20.8 °C" — a thermometer's coldest and hottest, as its label and its menu write them. */
+export function rangeText(
+  sensor: VirtualSensor,
+  values: Record<string, number>,
+  cal: SensorCalibration,
+  fahrenheit: boolean,
+): string {
+  const min = channelOf(sensor, 'min');
+  const max = channelOf(sensor, 'max');
+  if (!min || !max) return '—';
+  return `${formatSensorValue(min, values.min, cal, fahrenheit, false)}–${formatSensorValue(max, values.max, cal, fahrenheit)}`;
+}
+
+/**
+ * "T₅₀ 17.4 · ΔT₉₀ 4.9 °C" — a thermometer's distribution as its label writes it: the median of its area's
+ * temperatures and the range the middle 90% of them span. (`symbols` false: the two numbers alone, as its
+ * menu writes them beside their names.)
+ */
+export function distributionText(
+  sensor: VirtualSensor,
+  values: Record<string, number>,
+  cal: SensorCalibration,
+  fahrenheit: boolean,
+  symbols = true,
+): string {
+  const median = channelOf(sensor, 'median');
+  const spread = channelOf(sensor, 'spread');
+  if (!median || !spread) return '—';
+  const m = formatSensorValue(median, values.median, cal, fahrenheit, false);
+  const s = formatSensorValue(spread, values.spread, cal, fahrenheit);
+  return symbols ? `${median.label} ${m} · ${spread.label} ${s}` : `${m} · ${s}`;
 }
 
 // ---- On the frame --------------------------------------------------------------------------------------
@@ -149,6 +194,8 @@ const ONLY_TEMPERATURE: ThermometerShown = { readout: null, hot: null, cold: nul
 export function useThermometerShown(t: Thermometer, place: number, on: FrameOnScreen | undefined): ThermometerShown {
   const sensors = useSensors(on?.expId ?? '');
   const unit = useCommonStore((s) => s.temperatureUnit);
+  // The time unit dT/dt is written per: the recording's (rateUnit.ts).
+  const per = useRatePer(on?.expId ?? '');
   if (!on || !showsMore(t)) return ONLY_TEMPERATURE;
   const sensor = thermometerSensor(t, place);
   // (The picture's own scale, though no reading of a thermometer is a length: the readings over time are
@@ -157,23 +204,32 @@ export function useThermometerShown(t: Thermometer, place: number, on: FrameOnSc
   const live = liveReading(sensor, frameOf(on.buffer), cal, on.thermalData, on.currFrameIndex);
   const picked = labelChannel(sensor, live.values);
   const shown = new Set([primaryChannel(sensor)?.key, ...loggedChannels(sensor).map((c) => c.key)]);
+  // The hottest and the coldest are one reading, "14.8–20.8 °C", with both of its points on the area; the
+  // median and the range of the middle 90% are one too.
+  const pick = pickOf(picked?.key);
+  const range = pick === 'max';
+  const fahrenheit = isFahrenheit(unit);
   return {
-    readout: picked && picked.key !== TEMPERATURE ? labelReading(sensor, live.values, cal, unit) : null,
-    hot: (shown.has('max') && live.marks.point) || null,
-    cold: (shown.has('min') && live.marks.cold) || null,
+    readout: !picked
+      ? null
+      : range
+        ? rangeText(sensor, live.values, cal, fahrenheit)
+        : pick === 'median'
+          ? distributionText(sensor, live.values, cal, fahrenheit)
+          : pick === RATE
+            ? `${picked.label} ${formatRate(picked, live.values[RATE], cal, fahrenheit, per)}`
+            : pick !== TEMPERATURE
+              ? labelReading(sensor, live.values, cal, unit)
+              : null,
+    hot: ((range || shown.has('max')) && live.marks.point) || null,
+    cold: ((range || shown.has('min')) && live.marks.cold) || null,
   };
-}
-
-/** Change a sensor as a chart's rows hold them: a thermometer's picks go to the thermometer. */
-export function updateChartSensor(expId: string, next: VirtualSensor): void {
-  if (isThermometerSensor(next)) keep(next.id, next);
-  else updateSensor(expId, next);
 }
 
 const NO_IDS: string[] = [];
 
-/** The open recording's thermometers, in its order — with their place in it. */
-const useThermometers = (expId: string): Thermometer[] => {
+/** The open recording's thermometers, in its order (the same array until one changes in what a reading depends on). */
+export const useThermometers = (expId: string): Thermometer[] => {
   const ids = useCommonStore((s) => s.experimentMap.get(expId)?.thermometersId) ?? NO_IDS;
   const map = useCommonStore((s) => s.thermometerMap);
   // (The map is replaced at every frame of playback — each thermometer's `value` is rewritten — so what
@@ -210,23 +266,24 @@ export function useThermometerSensors(expId: string): VirtualSensor[] {
   return useMemo(() => thermometers.map(thermometerSensor), [thermometers]);
 }
 
-// A thermometer as T(t)'s rows hold it — null for one with nothing to show there: its temperature is a
-// curve among the others, as it always was, and its dT/dt is the dT/dt chart's.
-export const rowUnderTimeChart = (t: Read, place: number): VirtualSensor | null => {
-  const sensor = withoutRate(thermometerSensor(t, place));
-  const here = (key: string | undefined) => key != null && key !== TEMPERATURE && key !== RATE;
-  return here(primaryChannel(sensor)?.key) || loggedChannels(sensor).some((c) => here(c.key)) ? sensor : null;
+/**
+ * A thermometer as T(t) draws more of it than its temperature — its hottest and coldest, its median — or
+ * null for one it draws the temperature of alone: that is a curve among the others, as it always was.
+ */
+export const moreOnTimeChart = (t: Read, place: number): VirtualSensor | null => {
+  const sensor = withoutUnlogged(thermometerSensor(t, place));
+  return loggedChannels(sensor).some((c) => c.key !== TEMPERATURE) ? sensor : null;
 };
 
 /**
- * What has a row under a time chart: the thermometers that show more than their temperature there (σ, Tmax,
- * Tmin — not dT/dt, which is a chart of its own), as sensors, then the recording's sensors.
+ * What T(t) draws beside the thermometers' own temperatures: the thermometers it draws more of, as sensors,
+ * then the recording's sensors.
  */
 export function useChartSensors(expId: string): VirtualSensor[] {
   const thermometers = useThermometers(expId);
   const sensors = useSensors(expId);
   return useMemo(() => {
-    const more = thermometers.map(rowUnderTimeChart).filter((s): s is VirtualSensor => !!s);
+    const more = thermometers.map(moreOnTimeChart).filter((s): s is VirtualSensor => !!s);
     return more.length ? [...more, ...sensors] : sensors;
   }, [thermometers, sensors]);
 }
@@ -246,13 +303,6 @@ export const placeInStore = (list: readonly VirtualSensor[], index: number) =>
 export function hoverChartSensor(sensor: Pick<VirtualSensor, 'id' | 'kind'>, on: boolean): void {
   if (isThermometerSensor(sensor)) useCommonStore.getState().hoverThermometer(on ? sensor.id : null);
   else useSensorUi.getState().hover(on ? sensor.id : null);
-}
-
-/** Select a chart's sensor on the picture: it alone, or (Shift / Ctrl / ⌘) in or out of the selection. */
-export function selectChartSensor(sensor: Pick<VirtualSensor, 'id' | 'kind'>, toggle: boolean): void {
-  useCommonStore
-    .getState()
-    .selectFrameItem(isThermometerSensor(sensor) ? 'thermometers' : 'sensors', sensor.id, toggle ? 'toggle' : 'only');
 }
 
 /**

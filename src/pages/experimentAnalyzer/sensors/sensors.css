@@ -250,179 +250,11 @@
   line-height: 1.45;
   color: #64748b;
 }
-/* ---- The sensors' rows under T(t), and the Readings table of a photo set ---- */
+/* ---- The Readings table of a photo set (instruments/readingsTable.tsx) ---- */
 .chart-container.vsensor-log {
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-/* One row per sensor: its heading, then its strips (one for each unit its drawn readings are in; none
-   while nothing of it is drawn). The rows share the chart's height by how many strips each has; where
-   there are more than it can hold at a readable size they keep that size and the column scrolls. */
-.vsensor-log-strips {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-}
-.vsensor-log-sensor {
-  flex: 1 0 auto;
-  display: flex;
-  flex-direction: column;
-}
-.vsensor-log-sensor.is-bare {
-  flex: 0 0 auto;
-}
-.vsensor-log-sensor + .vsensor-log-sensor {
-  border-top: 1px solid #eef2f6;
-}
-/* Whose row it is: "S1 Differential thermometer  ΔT +3.2 °C  T(A) 24.1 °C". On a narrow panel the
-   instrument's name is what gives way. */
-.vsensor-log-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  height: 24px;
-  padding: 2px 8px 0;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: nowrap;
-  overflow: hidden;
-  cursor: pointer;
-  transition: opacity 0.12s;
-}
-/* (Clear of the chart's corner buttons.) */
-.vsensor-log-head.is-first {
-  padding-right: 132px;
-}
-.vsensor-log-head.is-dim {
-  opacity: 0.4;
-}
-.vsensor-log-name {
-  flex: none;
-  font-weight: 600;
-}
-.vsensor-log-kind {
-  /* (It gives way before the readings do.) */
-  flex: 0 1000 auto;
-  min-width: 0;
-  margin-left: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #64748b;
-}
-.vsensor-log-entry {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  margin-left: 14px;
-}
-.vsensor-log-entry > svg {
-  margin-right: 5px;
-}
-.vsensor-log-symbol {
-  font-weight: 600;
-  color: #334155;
-}
-.vsensor-log-now {
-  margin-left: 5px;
-  color: #334155;
-  font-variant-numeric: tabular-nums;
-}
-/* A reading of the sensor: a key that switches it on or off on the chart. Off, it is fainter (by opacity,
-   so it is the same over the picture, where the words are white); on, it carries the line it is drawn as
-   and a ground of its own. */
-.vsensor-log-pick {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-left: 6px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  font: inherit;
-  overflow: hidden;
-  cursor: pointer;
-  pointer-events: auto;
-  opacity: 0.55;
-  transition:
-    opacity 0.12s,
-    background 0.12s;
-}
-.vsensor-log-pick > span {
-  flex: none;
-}
-.vsensor-log-pick.is-on {
-  flex: none;
-  opacity: 1;
-  background: #f1f5f9;
-}
-.vsensor-log-pick:not([aria-disabled='true']):hover,
-.vsensor-log-pick:not([aria-disabled='true']):focus-visible {
-  opacity: 1;
-  background: #e2e8f0;
-}
-.vsensor-log-pick[aria-disabled='true'] {
-  cursor: inherit;
-  opacity: 0.35;
-}
-.player-chart-slot .vsensor-log-pick.is-on {
-  background: rgba(255, 255, 255, 0.14);
-}
-.player-chart-slot .vsensor-log-pick:not([aria-disabled='true']):hover,
-.player-chart-slot .vsensor-log-pick:not([aria-disabled='true']):focus-visible {
-  background: rgba(255, 255, 255, 0.24);
-}
-/* A thermometer's temperature: the curve it always has, so its key is no switch. */
-.vsensor-log-pick.is-always,
-.vsensor-log-pick.is-always:hover,
-.vsensor-log-pick.is-always:focus-visible {
-  cursor: inherit;
-  background: #f1f5f9;
-}
-.player-chart-slot .vsensor-log-pick.is-always,
-.player-chart-slot .vsensor-log-pick.is-always:hover,
-.player-chart-slot .vsensor-log-pick.is-always:focus-visible {
-  background: rgba(255, 255, 255, 0.14);
-}
-.vsensor-log-head > .vsensor-log-add-small {
-  flex: none;
-  margin-left: 12px;
-}
-.vsensor-log-plot {
-  position: relative;
-  /* (The band at its head where the axis says what it is of, and room for three ticks under it.) */
-  flex: 1 0 86px;
-  min-height: 86px;
-  /* (A chart a fraction of a pixel taller than its strip must not make the column scroll.) */
-  overflow: hidden;
-}
-.vsensor-log-plot > .recharts-responsive-container {
-  position: absolute;
-  inset: 0;
-}
-.vsensor-log-axis {
-  flex: none;
-  padding: 0 20px 4px 0;
-  text-align: center;
-  font-size: 12px;
-  color: #808080;
-}
-.vsensor-log-tip {
-  padding: 2px 8px;
-  border: 1px solid #ccc;
-  white-space: nowrap;
-  line-height: 1.5;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.vsensor-log-tip-time {
-  font-weight: 600;
-  color: #334155;
-}
-.vsensor-log-tip-entry {
-  margin-left: 10px;
 }
 .vsensor-log-empty {
   display: flex;
@@ -511,69 +343,13 @@
   color: #94a3b8;
 }
 
-/* Under the time chart (charts/linePlot.tsx): the rows take what they need — a heading each, and a strip
-   for each sensor with readings that are not temperatures — and share what is left with the plot by how
-   many strips they hold. Where there are more than fit they scroll, between the plot and the time axis
-   at the chart's foot; without a scrollbar, which would set the strips a few pixels narrower than the
-   plot they stand under. */
-.time-chart-sensors {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: 52%;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid #eef2f6;
-}
-/* With nothing on the common temperature axis the plot above is not drawn: the rows are the chart. */
-.time-chart-sensors.is-alone {
-  flex: 1 1 auto;
-  max-height: none;
-  border-top: 0;
-}
-/* …and their first heading is what the chart's corner buttons stand over: it ends short of them (the
-   time chart has up to seven, 170px). */
-.time-chart-sensors.is-alone .vsensor-log-head.is-first {
-  padding-right: 184px;
-}
-.time-chart-sensors > .vsensor-log-strips {
-  flex: 1 1 auto;
-  scrollbar-width: none;
-}
-.time-chart-sensors > .vsensor-log-strips::-webkit-scrollbar {
-  display: none;
-}
-.player-chart-slot .time-chart-sensors {
-  border-top-color: rgba(255, 255, 255, 0.2);
-}
-
-/* Laid over the player the log has half the frame at most: shorter strips, and no scrollbar's white
-   track across the picture (the column still scrolls). */
-.player-chart-slot .vsensor-log-plot {
-  flex-basis: 70px;
-  min-height: 70px;
-}
-.player-chart-slot .vsensor-log-sensor + .vsensor-log-sensor {
-  border-top-color: rgba(255, 255, 255, 0.2);
-}
-.player-chart-slot .vsensor-log-strips {
-  scrollbar-width: none;
-}
-.player-chart-slot .vsensor-log-strips::-webkit-scrollbar {
-  display: none;
-}
 /* Laid over the player there is no panel behind the log: its words go white, as every chart's do there. */
-.player-chart-slot .vsensor-log-kind,
-.player-chart-slot .vsensor-log-symbol,
-.player-chart-slot .vsensor-log-now,
 .player-chart-slot .vsensor-log-table td,
 .player-chart-slot .vsensor-log-table th,
 .player-chart-slot .vsensor-log-table .vsensor-log-num,
 .player-chart-slot .vsensor-log-note {
   color: rgba(255, 255, 255, 0.9);
   text-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
-}
-.player-chart-slot .vsensor-log-name {
-  text-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
 }
 .player-chart-slot .vsensor-log-table th,
 .player-chart-slot .vsensor-log-table tr.vsensor-log-first > td {
