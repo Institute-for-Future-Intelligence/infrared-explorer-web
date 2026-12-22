@@ -535,12 +535,14 @@ describe('reading one frame', () => {
 
   test('a thermometer over an area says where its hottest and its coldest points are', () => {
     const area = { shape: 'rect' as const, w: 0.5, h: 0.5 };
-    // Up the slope: the hottest pixel is the last of the area, the coldest its first.
+    // Up the slope: the hottest pixel is the last of the area, the coldest its first. Each place is the
+    // middle of the pixels within half a degree of that one: the corner and the three next to it (the
+    // slope is 0.5 °C a pixel across and 0.25 °C a pixel down).
     const read = readSensor(thermometer(0.5, 0.5, area), slope);
-    close(read.marks.point!.x * W, 90.5, 1e-6, 'hottest x');
-    close(read.marks.point!.y * H, 120.5, 1e-6, 'hottest y');
-    close(read.marks.cold!.x * W, 30.5, 1e-6, 'coldest x');
-    close(read.marks.cold!.y * H, 40.5, 1e-6, 'coldest y');
+    close(read.marks.point!.x * W, 90.5 - 0.25, 1e-6, 'hottest x');
+    close(read.marks.point!.y * H, 120.5 - 0.75, 1e-6, 'hottest y');
+    close(read.marks.cold!.x * W, 30.5 + 0.25, 1e-6, 'coldest x');
+    close(read.marks.cold!.y * H, 40.5 + 0.75, 1e-6, 'coldest y');
     // One pixel that is off is not the hottest point: each is read as the mean about it, so a warm patch
     // is found past a brighter single pixel, and Tmax is the patch's.
     const noisy = frame((x, y) => {
@@ -1086,5 +1088,77 @@ describe('in layers: a shape is sampled, a reading made of it, a law laid over i
       ),
     );
     close(fell.rate[2], -0.3, 1e-4, 'rate');
+  });
+});
+
+describe('where a hot-spot tracker says its spot is', () => {
+  // Noise of a twentieth of a degree, another in every frame.
+  const noise = (x: number, y: number, k: number) => {
+    const r = Math.sin(x * 12.9898 + y * 78.233 + k * 37.719) * 43758.5453;
+    return 0.1 * (r - Math.floor(r) - 0.5);
+  };
+
+  test('a spot at one temperature all over: its middle, in every frame, whatever pixel is the coldest', () => {
+    // Melting ice: a block 30 pixels by 40 at 1 °C, in water at 18 °C.
+    const ice = (k: number) =>
+      frame((x, y) => (Math.abs(x - 50) <= 15 && Math.abs(y - 90) <= 20 ? 1 : 18) + noise(x, y, k));
+    const tracker = sensor('hotSpot', 0.1, 0.1, 0.9, 0.9, { below: true });
+    for (let k = 0; k < 8; k++) {
+      const read = readSensor(tracker, ice(k));
+      close(read.marks.point!.x * W, 50, 0.5, `frame ${k}, x`);
+      close(read.marks.point!.y * H, 90, 0.5, `frame ${k}, y`);
+      // From the middle of the region, to the right and up.
+      close(read.values.x, 50 - 60, 0.5, `frame ${k}, to the right`);
+      close(read.values.y, 80 - 90, 0.5, `frame ${k}, up`);
+      // Its temperature is the coldest point's own, not the patch's mean.
+      assert.ok(read.values.T < 1 && read.values.T > 0.9, `frame ${k}: ${read.values.T}`);
+    }
+  });
+
+  test('a sharp spot: where its peak is', () => {
+    const peak = frame((x, y) => 20 + 15 * Math.exp(-((x - 71.5) ** 2 + (y - 40.5) ** 2) / 40));
+    const read = readSensor(sensor('hotSpot', 0.1, 0.1, 0.9, 0.9), peak);
+    close(read.marks.point!.x * W, 71.5, 1e-6, 'x');
+    close(read.marks.point!.y * H, 40.5, 1e-6, 'y');
+  });
+
+  test('two spots as hot as each other: on one of them, not between the two', () => {
+    const square = (x: number, y: number, cx: number, cy: number) => Math.abs(x - cx) <= 4 && Math.abs(y - cy) <= 4;
+    const two = frame((x, y) => (square(x, y, 30.5, 60.5) ? 40.1 : square(x, y, 90.5, 100.5) ? 40 : 20));
+    const read = readSensor(sensor('hotSpot', 0.1, 0.1, 0.9, 0.9), two);
+    close(read.marks.point!.x * W, 30.5, 1e-6, 'x');
+    close(read.marks.point!.y * H, 60.5, 1e-6, 'y');
+  });
+
+  test('a thermometer’s two dots are found the same way: steady over an even patch, and the tracker’s place', () => {
+    const ice = (k: number) =>
+      frame((x, y) => (Math.abs(x - 50) <= 15 && Math.abs(y - 90) <= 20 ? 1 : 18) + noise(x, y, k));
+    const area = { shape: 'rect' as const, w: 0.8, h: 0.8 };
+    for (let k = 0; k < 8; k++) {
+      const read = readSensor(thermometer(0.5, 0.5, area), ice(k));
+      close(read.marks.cold!.x * W, 50, 0.5, `frame ${k}, the blue dot, x`);
+      close(read.marks.cold!.y * H, 90, 0.5, `frame ${k}, the blue dot, y`);
+      const tracked = readSensor(sensor('hotSpot', 0.1, 0.1, 0.9, 0.9, { below: true }), ice(k));
+      assert.deepEqual(read.marks.cold, tracked.marks.point, `frame ${k}`);
+      close(read.values.min, tracked.values.T, 1e-9, `frame ${k}, Tmin`);
+    }
+  });
+
+  test('over a surface that is nearly even the hottest and the coldest places stay apart', () => {
+    // A tenth of a degree from one side of the picture to the other: all of it is within half a degree.
+    const gentle = frame((x) => 25 + (0.1 * x) / W);
+    const read = readSensor(thermometer(0.5, 0.5, { shape: 'rect', w: 0.5, h: 0.5 }), gentle);
+    // The band is half of what lies between the two, so each place is the middle of its half of the area
+    // (which runs from 30 to 90).
+    close(read.marks.point!.x * W, 75.5, 0.5, 'the hottest, in the warm half');
+    close(read.marks.cold!.x * W, 45.5, 0.5, 'the coldest, in the cool half');
+  });
+
+  test('only what is inside the region is part of the spot', () => {
+    // A warm band across the whole picture; the region takes its left part.
+    const band = frame((_x, y) => (Math.abs(y - 80) <= 5 ? 35 : 20));
+    const read = readSensor(sensor('hotSpot', 0.1, 0.3, 0.5, 0.7), band);
+    close(read.marks.point!.x * W, 0.3 * W, 1, 'the middle of the region, not of the picture');
+    close(read.marks.point!.y * H, 80, 1, 'y');
   });
 });

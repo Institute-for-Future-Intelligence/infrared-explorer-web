@@ -822,7 +822,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     geometry: 'box',
     group: 'region',
     reading: 'hotSpot',
-    what: 'The hottest (or coldest) point of a region: its temperature, and where it is.',
+    what: 'The hottest (or coldest) spot of a region: its temperature, and where it is.',
     use: 'Follows something that moves — a plume, a droplet, a front — and logs its path and its speed.',
     channels: [
       {
@@ -2819,31 +2819,107 @@ function eachAreaCell(
 }
 
 /**
- * A spot's hottest and coldest places, each pixel taken as the mean about it — so the two are places on
- * the surface and not the frame's two noisiest pixels, and a marker has somewhere steady to show them.
- * (A hot-spot tracker finds its spot the same way: the two say the same of the same region.)
+ * How much less extreme than a spot's own temperature a pixel may be and still be part of the spot, °C.
+ * Half a degree is several times a camera's noise and well inside what tells one spot from the next.
+ */
+const SPOT_BAND = 0.5;
+
+/** A place on the frame, in pixels: (0.5, 0.5) is the middle of the first pixel. */
+interface Place {
+  x: number;
+  y: number;
+}
+
+/**
+ * The middle of the patch about one pixel of a spot: every pixel within `band` of that pixel's
+ * temperature that is joined to it, the eight neighbors of each. (`smoothed` is NaN outside the spot,
+ * and NaN is not within the band.)
+ */
+function patchMiddle(
+  smoothed: Float64Array,
+  W: number,
+  H: number,
+  from: number,
+  band: number,
+): Place {
+  const best = smoothed[from];
+  const seen = new Uint8Array(W * H);
+  const stack = [from];
+  seen[from] = 1;
+  let sumX = 0;
+  let sumY = 0;
+  let count = 0;
+  while (stack.length) {
+    const i = stack.pop() as number;
+    const x = i % W;
+    const y = (i - x) / W;
+    sumX += x;
+    sumY += y;
+    count++;
+    for (let v = Math.max(0, y - 1); v <= Math.min(H - 1, y + 1); v++) {
+      for (let u = Math.max(0, x - 1); u <= Math.min(W - 1, x + 1); u++) {
+        const j = v * W + u;
+        if (seen[j]) continue;
+        if (!(Math.abs(smoothed[j] - best) <= band)) continue;
+        seen[j] = 1;
+        stack.push(j);
+      }
+    }
+  }
+  return { x: sumX / count + 0.5, y: sumY / count + 0.5 };
+}
+
+/**
+ * A spot's hottest and coldest temperatures and where the two are: what a thermometer's two dots and a
+ * hot-spot tracker's cross-hair show, found one way, so the two say the same of the same region.
+ *
+ * Each pixel is taken as the mean of the 3 × 3 about it, so an extreme is a place on the surface and not
+ * the frame's noisiest pixel. Its temperature is that of the most extreme of those. Where it is, is the
+ * middle of the patch about that point: every pixel within SPOT_BAND of it that is joined to it. A spot
+ * that is one temperature all over — melting ice, a plate at a boil — has no most extreme point: noise
+ * picks another pixel in every frame, and the place leapt from one end of the spot to the other (28
+ * pixels between two frames of the ice of the website's "thermal equilibration" recording; the middle
+ * of the patch moves less than one there). Over a sharp spot the patch is the few pixels at its top, and the place is
+ * the one it was. Only what is joined to the extreme counts, so of two spots as hot as each other the
+ * place is on one of them and not between the two. And the band is never more than half of what lies
+ * between the hottest and the coldest, so over a surface that is nearly even the two patches share no
+ * pixel and the two places stay apart.
+ *
+ * Neither place where no pixel has a reading.
  */
 function extremesOf(
   f: SensorFrame,
   pixels: SpotPixels,
-): { max: number; min: number; hot: number; cold: number } {
+): { max: number; min: number; hot: Place | null; cold: Place | null } {
+  const W = f.width;
+  const H = f.height;
   let mx = -Infinity;
   let mn = Infinity;
   let hot = -1;
   let cold = -1;
+  // (NaN outside the spot, and where there is no reading.)
+  const smoothed = new Float64Array(W * H).fill(NaN);
   pixels((x, y) => {
     const t = probe(f, x, y);
     if (!Number.isFinite(t)) return;
+    smoothed[y * W + x] = t;
     if (t > mx) {
       mx = t;
-      hot = y * f.width + x;
+      hot = y * W + x;
     }
     if (t < mn) {
       mn = t;
-      cold = y * f.width + x;
+      cold = y * W + x;
     }
   });
-  return { max: mx, min: mn, hot, cold };
+  if (hot < 0) return { max: mx, min: mn, hot: null, cold: null };
+  const band = Math.min(SPOT_BAND, (mx - mn) / 2);
+  return {
+    max: mx,
+    min: mn,
+    hot: patchMiddle(smoothed, W, H, hot, band),
+    cold: patchMiddle(smoothed, W, H, cold, band),
+  };
 }
 
 /** The cells of a thermometer's measuring area as a spot; null for one at a point, or of no size. */
@@ -2895,18 +2971,14 @@ const readThermometer: Reader = (sensor, f) => {
   values.median = partWayUp(sorted, 0.5);
   values.spread = partWayUp(sorted, 0.95) - partWayUp(sorted, 0.05);
   const { max, min, hot, cold } = extremesOf(f, pixels);
-  if (hot >= 0) {
+  if (hot && cold) {
     values.max = max;
     values.min = min;
-  }
-  // (An area all at one temperature has no hottest point, and no coldest.)
-  if (max > min) {
-    const mark = (i: number) => ({
-      x: ((i % W) + 0.5) / W,
-      y: (Math.floor(i / W) + 0.5) / H,
-    });
-    marks.point = mark(hot);
-    marks.cold = mark(cold);
+    // (An area all at one temperature has no hottest point, and no coldest.)
+    if (max > min) {
+      marks.point = { x: hot.x / W, y: hot.y / H };
+      marks.cold = { x: cold.x / W, y: cold.y / H };
+    }
   }
   return out;
 };
@@ -3013,35 +3085,26 @@ const readIsotherm: Reader = (sensor, f) => {
   return out;
 };
 
-/** The hottest (or coldest) place of a region, and where it is from the region's middle. */
+/**
+ * The hottest (or coldest) place of a region, and where it is from the region's middle: its temperature
+ * is the most extreme point's, its place the middle of the patch about that point (extremesOf).
+ */
 const readHotSpot: Reader = (sensor, f) => {
   const out = taken();
   const { values, marks } = out;
   const W = f.width;
   const H = f.height;
-  let best = sensor.below ? Infinity : -Infinity;
-  let bx = -1;
-  let by = -1;
-  const pixels = spotPixels(f, sensor);
-  pixels((x, y) => {
-    // Each pixel as the mean about it, so the spot is a patch and not the frame's noisiest pixel.
-    const t = probe(f, x, y);
-    if (!Number.isFinite(t)) return;
-    if (sensor.below ? t < best : t > best) {
-      best = t;
-      bx = x;
-      by = y;
-    }
-  });
-  values.T = bx >= 0 ? best : NaN;
+  const { max, min, hot, cold } = extremesOf(f, spotPixels(f, sensor));
+  const place = sensor.below ? cold : hot;
+  values.T = place ? (sensor.below ? min : max) : NaN;
   values.x = NaN;
   values.y = NaN;
-  if (bx >= 0) {
+  if (place) {
     const cx = ((sensor.x1 + sensor.x2) / 2) * W;
     const cy = ((sensor.y1 + sensor.y2) / 2) * H;
-    values.x = bx + 0.5 - cx;
-    values.y = cy - (by + 0.5);
-    marks.point = { x: (bx + 0.5) / W, y: (by + 0.5) / H };
+    values.x = place.x - cx;
+    values.y = cy - place.y;
+    marks.point = { x: place.x / W, y: place.y / H };
   }
   return out;
 };
