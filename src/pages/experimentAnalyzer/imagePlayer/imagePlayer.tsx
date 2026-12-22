@@ -1085,6 +1085,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
       buffer: cacheThermoArrayBufferRef.current[imgFrameIdxRef.current],
       thermalData: isPhotoSet ? null : lineplotThermoData,
       currFrameIndex: currFrameIdxRef.current,
+      still: isPhotoSet,
     },
     noClock: isPhotoSet,
     hiddenOnFrame,
@@ -3178,6 +3179,7 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
                   currFrameIndex={currFrameIdxRef.current}
                   onAddThermometer={(overArea) => addThermometerAt(0.5, 0.5, false, overArea)}
                   still={isPhotoSet}
+                  onCloseContextMenu={() => setMenuOpen(false)}
                 />
               </FrameTurn>
 

@@ -169,8 +169,11 @@ export function distributionText(
 export interface FrameOnScreen {
   expId: string;
   buffer?: ArrayBufferLike | null;
-  /** Absent on a set of photos: what reads against time (dT/dt) has no reading there. */
+  /** The sampled run of frames a reading against time (dT/dt) is read from. Null until the player has
+   *  loaded it, which it does only once something asks for it: a chart, or a label that shows such a reading. */
   thermalData?: LineplotData | null;
+  /** A set of photos: there is no clock, and so no reading against time. */
+  still?: boolean;
   currFrameIndex?: number;
 }
 

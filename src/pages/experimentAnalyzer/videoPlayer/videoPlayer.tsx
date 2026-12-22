@@ -1050,6 +1050,7 @@ const VideoPlayer = ({ experiment, onReset }: Props) => {
               thermalData={lineplotData}
               currFrameIndex={currFrameIndex}
               onAddThermometer={(overArea) => addThermometerAt(0.5, 0.5, false, overArea)}
+              onCloseContextMenu={() => setMenuOpen(false)}
             />
 
             {/* Charts sent to the player, over everything else on the frame (it stops short of the native

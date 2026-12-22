@@ -35,6 +35,7 @@ import { stripTick, stripTickScale, stripValueAxis } from '../sensors/stripValue
 import ChartEmptyHint from './chartEmptyHint';
 import { chartChrome, renderYAxisTitle } from './chartLabels';
 import ChartMenu from './chartMenu';
+import { rowAtTime, useChartHoverTime } from './chartHover';
 import { ReadoutLabels, SeriesPoint } from './linePlot';
 import { sampleInstants, useTimeAxis } from './timeAxis';
 
@@ -89,7 +90,8 @@ const ReadingPlot = ({ expId, chart, thermalData, currFrameIndex, updateFrame, a
   const setMaximized = useCommonStore((state) => state.setMaximizedReading);
   const toggle = useCommonStore((state) => state.toggleReadingChart);
   const toggleKind = useCommonStore((state) => state.toggleReadingChartKind);
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  // The instant pointed at — on this chart or on another against time (chartHover.ts).
+  const [hoverTime, setHoverTime] = useChartHoverTime();
   const containerRef = useRef<HTMLDivElement>(null);
   const { ref: plotRef, height: plotBoxHeight } = useBoxHeight();
   const fahrenheit = isFahrenheit(useCommonStore((state) => state.temperatureUnit));
@@ -142,7 +144,7 @@ const ReadingPlot = ({ expId, chart, thermalData, currFrameIndex, updateFrame, a
   const tickScale = stripTickScale(valueAxis, TICK_LABEL_ROOM);
   const crossesZero = !!valueAxis && valueAxis.domain[0] < 0 && valueAxis.domain[1] > 0;
   const written = (v: number) => v.toFixed(sensorDecimals(chart.quantity, v));
-  const hoverRow = hoverIndex != null ? (rows[hoverIndex] ?? null) : null;
+  const hoverRow = rowAtTime(rows, hoverTime);
   const hoverPoints: SeriesPoint[] = hoverRow
     ? members.flatMap((m) => {
         const v = hoverRow[m.id];
@@ -227,9 +229,9 @@ const ReadingPlot = ({ expId, chart, thermalData, currFrameIndex, updateFrame, a
             }}
             onMouseMove={(s: any) => {
               const i = s?.activeTooltipIndex;
-              setHoverIndex(typeof i === 'number' && i >= 0 ? i : null);
+              setHoverTime(typeof i === 'number' && i >= 0 ? (rows[i]?.time ?? null) : null);
             }}
-            onMouseLeave={() => setHoverIndex(null)}
+            onMouseLeave={() => setHoverTime(null)}
           >
             <CartesianGrid horizontal={horizontalGrid} vertical={verticalGrid} {...chrome.grid} />
             <XAxis

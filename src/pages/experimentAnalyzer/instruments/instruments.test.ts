@@ -5,7 +5,7 @@ import { PRESET_COLORS } from '../../../utils/constants';
 import type { Experiment, ProfileLine, Thermometer } from '../../../types';
 import type { VirtualSensor } from '../../../measure/core/virtualSensors';
 import { unknownLineFields } from '../../../utils/lineProfile';
-import { sensorsOf } from '../sensors/sensorStore';
+import { addSensor, sensorsOf } from '../sensors/sensorStore';
 import {
   instrumentOf,
   instrumentsOf,
@@ -179,5 +179,42 @@ describe('a line as a document keeps it', () => {
     // Nothing undefined (a document refuses it), and nothing this page knows of a line.
     assert.deepEqual(unknownLineFields(lines[1]), {});
     assert.deepEqual(unknownLineFields(line('c', { lengthCm: 12, colorIndex: 1, flow, path })), {});
+  });
+});
+
+describe('the length scale is not one of the numbered sensors', () => {
+  const E = 'scale-test';
+  const view = { width: 360, height: 480 };
+  const open = (sensors: VirtualSensor[] = []) =>
+    useCommonStore.getState().setExperiment(E, { id: E, thermometersId: [], sensors } as unknown as Experiment);
+  const told = () => sensorsOf(E).map((s) => [s.kind, s.name, s.colorIndex]);
+
+  test('it takes no S-number and no color, and the sensors about it count without it', () => {
+    open();
+    addSensor(E, 'scale', view);
+    addSensor(E, 'isoArea', view);
+    addSensor(E, 'hotSpot', view);
+    assert.deepEqual(told(), [
+      ['scale', undefined, undefined],
+      ['isoArea', 'S1', 0],
+      ['hotSpot', 'S2', 1],
+    ]);
+    assert.deepEqual(
+      instrumentsOf(E).map((i) => i.label),
+      ['', 'S1', 'S2'],
+    );
+  });
+
+  test('one kept with a number and a color from before shows neither, and gives both up', () => {
+    open([sensor('old', 'scale', { name: 'S1', colorIndex: 0 })]);
+    addSensor(E, 'isoArea', view);
+    assert.deepEqual(told(), [
+      ['scale', 'S1', 0],
+      ['isoArea', 'S1', 0],
+    ]);
+    assert.deepEqual(
+      instrumentsOf(E).map((i) => i.label),
+      ['', 'S1'],
+    );
   });
 });

@@ -31,6 +31,7 @@ import {
   PinOff,
   RotateCcw,
   Ruler,
+  RulerDimensionLine,
   Scaling,
   Scan,
   Send,
@@ -110,6 +111,8 @@ export const MENU_ICONS = {
   sensorType: <Gauge size={MENU_ICON_SIZE} />,
   // Which of a sensor's readings its label shows.
   reading: <Hash size={MENU_ICON_SIZE} />,
+  // The real length a length scale stands for.
+  length: <RulerDimensionLine size={MENU_ICON_SIZE} />,
   diffReference: <Diff size={MENU_ICON_SIZE} />,
   thumbnail: <Image size={MENU_ICON_SIZE} />,
   askMoment: <MessageCircleQuestionMark size={MENU_ICON_SIZE} />,

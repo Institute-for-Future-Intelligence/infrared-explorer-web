@@ -18,6 +18,7 @@ import {
   probeLetter,
   removeSensorProbe,
   sensorChannels,
+  sensorParam,
   sensorProbes,
   shapeSensorProbe,
   shapeSensorRing,
@@ -36,7 +37,7 @@ import {
   typeItem as typeMenuItem,
 } from '../instruments/instrumentMenu';
 import { pickType } from '../instruments/instrumentType';
-import { calibrationOf, isFahrenheit, liveReading, waitsFor } from './sensorReadings';
+import { calibrationOf, isFahrenheit, liveReading, noClock as hasNoClock, waitsFor } from './sensorReadings';
 import { addLengthScale, hasSettings, updateSensor, useSensorUi, useSensors } from './sensorStore';
 
 /** Where a sensor's menu was asked for: on which sensor, on which of its probes (if on one), and where. */
@@ -61,6 +62,9 @@ interface Props {
    *  from (absent on a set of photos, which has no clock). */
   thermalData?: LineplotData | null;
   currFrameIndex?: number;
+  /** A set of photos: no clock. (The sampled frames being absent does not say so: on a recording they
+   *  are loaded only once something reads them.) */
+  still?: boolean;
   /** Several items are selected on the frame, this sensor among them: the menu is then theirs together. */
   selection?: { count: number; onDelete: () => void } | null;
   onDelete: (sensor: VirtualSensor) => void;
@@ -86,6 +90,7 @@ const SensorMenu = ({
   buffer,
   thermalData,
   currFrameIndex,
+  still,
   selection,
   onDelete,
   onClose,
@@ -119,7 +124,7 @@ const SensorMenu = ({
   const h = view.h || 400;
 
   // (1) What it reads.
-  const noClock = !thermalData || thermalData.arrayBuffer.length < 3;
+  const noClock = hasNoClock(still, thermalData);
   const typeItem = typeMenuItem(instrument, noClock, (kind) => {
     if (pickType(expId, instrument, kind, buffer)) onClose();
   });
@@ -310,6 +315,19 @@ const SensorMenu = ({
       ]
     : [];
 
+  // A length scale's one number: the real length it stands for. The window it is typed in is its settings'.
+  const lengthItem: MenuItem = {
+    key: 'length',
+    icon: MENU_ICONS.length,
+    label: (
+      <span className="instrument-menu-option">
+        <span>Length</span>
+        <span className="instrument-menu-note">{Number((sensorParam(sensor, 'lengthCm') ?? 0).toFixed(2))} cm</span>
+      </span>
+    ),
+    onClick: () => useSensorUi.getState().openSettings(sensor.id),
+  };
+
   const items =
     selection && selection.count > 1
       ? selectionMenuItems(selection.count, selection.onDelete)
@@ -318,11 +336,15 @@ const SensorMenu = ({
           read: [typeItem, locateItem, followItem, readingItem],
           shape,
           display,
-          // (A length scale is "the length scale": it has no label to rename.)
-          own: [
-            sensor.kind !== 'scale' && renameItem(expId, instrument),
-            hasSettings(sensor.kind) && settingsItem(() => useSensorUi.getState().openSettings(sensor.id)),
-          ],
+          // (A length scale is "the length scale": it has no label to rename. And it is set up with one
+          // number, which its row names and shows — "Settings" said nothing of it: user, 2026-12-20.)
+          own:
+            sensor.kind === 'scale'
+              ? [lengthItem]
+              : [
+                  renameItem(expId, instrument),
+                  hasSettings(sensor.kind) && settingsItem(() => useSensorUi.getState().openSettings(sensor.id)),
+                ],
           remove: [deleteItem(() => onDelete(sensor))],
         });
 

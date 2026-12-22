@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { ReactElement, ReactNode } from 'react';
 import { ExperimentGraphOption, LineplotData, ProfileLine } from '../../../types';
 import useCommonStore, { chartsOnPlayer } from '../../../stores/common';
 import LinePlot from './linePlot';
@@ -14,11 +14,21 @@ import type { VisibleFrameFetcher } from './useVisibleGrid';
 import ChartToggles from './chartToggles';
 import ChartColorKey from './chartColorKey';
 import { ChartPlaceholder } from './chartMenu';
+import { ChartHeadingFor, ChartHeadingOf } from './chartHeading';
+import { readingHeading } from './readingHeading';
 import { LineCurve, keyLineCurves } from './timeLineCurves';
 import { profiledSensors } from '../sensors/sensorProfiles';
 import { useSensors } from '../sensors/sensorStore';
 
 const NO_LINES: ProfileLine[] = [];
+
+// Every chart is mounted under what it is, which its heading reads (chartHeading.tsx): the chart keeps its
+// key, on the element the grid holds.
+const headed = (option: ExperimentGraphOption, chart: ReactElement) => (
+  <ChartHeadingFor key={chart.key} option={option}>
+    {chart}
+  </ChartHeadingFor>
+);
 const NO_THERMOMETERS: string[] = [];
 
 // Also what PlayerChartOverlay takes: the two render the same charts off the same live player props.
@@ -129,111 +139,138 @@ const ChartManager = ({
 
   // Keys are stable per graph type (not positional) so that reordering the slots — e.g. when both scatters
   // turn on and T(x)/T(y) move to the trailing pair — moves the mounted charts instead of remounting them.
-  const timeChart = hasTime ? (
-    <LinePlot
-      key="time"
-      expId={expId}
-      thermometersId={thermometersId}
-      thermalData={thermalData}
-      currFrameIndex={currFrameIndex}
-      updateFrame={updateFrame}
-      alone={alone}
-    />
-  ) : null;
-  const rateChart = hasRate ? (
-    <RatePlot
-      key="rate"
-      expId={expId}
-      thermalData={thermalData}
-      currFrameIndex={currFrameIndex}
-      updateFrame={updateFrame}
-      alone={alone}
-    />
-  ) : null;
-  const xChart = hasX ? (
-    <ScatterPlot
-      key="x"
-      expId={expId}
-      thermometersId={thermometersId}
-      type="X"
-      thermalData={thermalData}
-      alone={alone}
-      frameLabel={frameLabel}
-    />
-  ) : null;
-  const yChart = hasY ? (
-    <ScatterPlot
-      key="y"
-      expId={expId}
-      thermometersId={thermometersId}
-      type="Y"
-      thermalData={thermalData}
-      alone={alone}
-      frameLabel={frameLabel}
-    />
-  ) : null;
+  const timeChart = hasTime
+    ? headed(
+        ExperimentGraphOption.time,
+        <LinePlot
+          key="time"
+          expId={expId}
+          thermometersId={thermometersId}
+          thermalData={thermalData}
+          currFrameIndex={currFrameIndex}
+          updateFrame={updateFrame}
+          alone={alone}
+        />,
+      )
+    : null;
+  const rateChart = hasRate
+    ? headed(
+        ExperimentGraphOption.rate,
+        <RatePlot
+          key="rate"
+          expId={expId}
+          thermalData={thermalData}
+          currFrameIndex={currFrameIndex}
+          updateFrame={updateFrame}
+          alone={alone}
+        />,
+      )
+    : null;
+  const xChart = hasX
+    ? headed(
+        ExperimentGraphOption.spaceX,
+        <ScatterPlot
+          key="x"
+          expId={expId}
+          thermometersId={thermometersId}
+          type="X"
+          thermalData={thermalData}
+          alone={alone}
+          frameLabel={frameLabel}
+        />,
+      )
+    : null;
+  const yChart = hasY
+    ? headed(
+        ExperimentGraphOption.spaceY,
+        <ScatterPlot
+          key="y"
+          expId={expId}
+          thermometersId={thermometersId}
+          type="Y"
+          thermalData={thermalData}
+          alone={alone}
+          frameLabel={frameLabel}
+        />,
+      )
+    : null;
   // Mounted whenever T(r) is on; ProfilePlot renders its own empty ("add a line") / loading states so the
   // slot stays put and the manager row above it is reachable even before a line exists or the frame lands.
-  const profileChart = wantsProfile ? (
-    <ProfilePlot
-      key="line"
-      expId={expId}
-      buffer={buffer}
-      thermalData={thermalData}
-      alone={alone}
-      frameLabel={frameLabel}
-    />
-  ) : null;
+  const profileChart = wantsProfile
+    ? headed(
+        ExperimentGraphOption.lineProfile,
+        <ProfilePlot
+          key="line"
+          expId={expId}
+          buffer={buffer}
+          thermalData={thermalData}
+          alone={alone}
+          frameLabel={frameLabel}
+        />,
+      )
+    : null;
   // T(θ): the same chart over the thermoprotractors, against the angle along their arc.
-  const angleChart = wantsAngle ? (
-    <ProfilePlot
-      key="angle"
-      kind="arc"
-      expId={expId}
-      buffer={buffer}
-      thermalData={thermalData}
-      alone={alone}
-      frameLabel={frameLabel}
-    />
-  ) : null;
+  const angleChart = wantsAngle
+    ? headed(
+        ExperimentGraphOption.angleProfile,
+        <ProfilePlot
+          key="angle"
+          kind="arc"
+          expId={expId}
+          buffer={buffer}
+          thermalData={thermalData}
+          alone={alone}
+          frameLabel={frameLabel}
+        />,
+      )
+    : null;
   // T(ρ): the same chart again, over the protractors — each one's mean round its centre against the radius.
-  const radialChart = wantsRadial ? (
-    <ProfilePlot
-      key="radial"
-      kind="radial"
-      expId={expId}
-      buffer={buffer}
-      thermalData={thermalData}
-      alone={alone}
-      frameLabel={frameLabel}
-    />
-  ) : null;
+  const radialChart = wantsRadial
+    ? headed(
+        ExperimentGraphOption.radialProfile,
+        <ProfilePlot
+          key="radial"
+          kind="radial"
+          expId={expId}
+          buffer={buffer}
+          thermalData={thermalData}
+          alone={alone}
+          frameLabel={frameLabel}
+        />,
+      )
+    : null;
   // Colour against temperature; it renders its own empty states (no visible-light picture, no thermometer).
-  const colorChart = wantsColor ? (
-    <ColorTempPlot
-      key="color"
-      expId={expId}
-      thermometersId={thermometersId}
-      currFrameIndex={currFrameIndex}
-      visibleFrame={visibleFrame}
-      alone={alone}
-      frameLabel={frameLabel}
-    />
-  ) : null;
+  const colorChart = wantsColor
+    ? headed(
+        ExperimentGraphOption.colorTemp,
+        <ColorTempPlot
+          key="color"
+          expId={expId}
+          thermometersId={thermometersId}
+          currFrameIndex={currFrameIndex}
+          visibleFrame={visibleFrame}
+          alone={alone}
+          frameLabel={frameLabel}
+        />,
+      )
+    : null;
   // Hue against temperature: the same chart on its other axis — next to the colour chart in the grid, so
   // the two are read against each other.
-  const hueChart = wantsHue ? (
-    <ColorTempPlot
-      key="hue"
-      axis="hue"
-      expId={expId}
-      thermometersId={thermometersId}
-      currFrameIndex={currFrameIndex}
-      visibleFrame={visibleFrame}
-      alone={alone}
-      frameLabel={frameLabel}
-    />
-  ) : null;
+  const hueChart = wantsHue
+    ? headed(
+        ExperimentGraphOption.hueTemp,
+        <ColorTempPlot
+          key="hue"
+          axis="hue"
+          expId={expId}
+          thermometersId={thermometersId}
+          currFrameIndex={currFrameIndex}
+          visibleFrame={visibleFrame}
+          alone={alone}
+          frameLabel={frameLabel}
+        />,
+      )
+    : null;
   // What every instrument reads on the photo on screen, as a table: a photo set's own chart, which has no
   // clock to draw them against. It renders its own empty state.
   const readingsChart = wantsReadings ? (
@@ -241,16 +278,19 @@ const ChartManager = ({
   ) : null;
   // Mounted whenever N(T) is on; TempHistogram renders its own loading state (undefined buffer) so the slot
   // stays put and the manager row above it is reachable even before the frame's thermal data lands.
-  const histogramChart = wantsHistogram ? (
-    <TempHistogram
-      key="hist"
-      expId={expId}
-      buffer={buffer}
-      thermalData={thermalData}
-      alone={alone}
-      frameLabel={frameLabel}
-    />
-  ) : null;
+  const histogramChart = wantsHistogram
+    ? headed(
+        ExperimentGraphOption.histogram,
+        <TempHistogram
+          key="hist"
+          expId={expId}
+          buffer={buffer}
+          thermalData={thermalData}
+          alone={alone}
+          frameLabel={frameLabel}
+        />,
+      )
+    : null;
 
   // Show one chart full-panel while it's maximized — but only while it's actually enabled (toggling it
   // off clears the flag in the store; this guards the render in the gap between those two updates).
@@ -274,26 +314,30 @@ const ChartManager = ({
   // X/Y still pair below; with 0 or 2 others they fill their own row. Otherwise keep the natural
   // T(t),T(x),T(y),T(r),N(T) order (time on top). A wanted plot still loading its data keeps its slot as a
   // placeholder, so the grid's parity doesn't shift while it loads.
-  const loadingPlot = (key: string, option: ExperimentGraphOption) => (
-    <ChartPlaceholder key={key} expId={expId} option={option} kind="loading">
-      loading plot…
-    </ChartPlaceholder>
-  );
+  const loadingPlot = (key: string, option: ExperimentGraphOption) =>
+    headed(
+      option,
+      <ChartPlaceholder key={key} expId={expId} option={option} kind="loading">
+        loading plot…
+      </ChartPlaceholder>,
+    );
   const timeSlot = wantsTime ? (timeChart ?? loadingPlot('time', ExperimentGraphOption.time)) : null;
   // (Next to T(t): the two are read against each other.)
   const rateSlot = wantsRate ? (rateChart ?? loadingPlot('rate', ExperimentGraphOption.rate)) : null;
   // Each reading's chart, after the two it is read against.
+  const temperatureUnit = useCommonStore((state) => state.temperatureUnit);
   const readingSlots = readingCharts.map((chart) =>
     thermalData ? (
-      <ReadingPlot
-        key={`reading-${chart.key}`}
-        expId={expId}
-        chart={chart}
-        thermalData={thermalData}
-        currFrameIndex={currFrameIndex}
-        updateFrame={updateFrame}
-        alone={alone}
-      />
+      <ChartHeadingOf key={`reading-${chart.key}`} heading={readingHeading(chart, temperatureUnit)}>
+        <ReadingPlot
+          expId={expId}
+          chart={chart}
+          thermalData={thermalData}
+          currFrameIndex={currFrameIndex}
+          updateFrame={updateFrame}
+          alone={alone}
+        />
+      </ChartHeadingOf>
     ) : (
       <div key={`reading-${chart.key}`} className="chart-container chart-loading">
         loading plot…

@@ -136,8 +136,20 @@ export const onDark = (hex: string) => {
  */
 export const REFERENCE_COLOR = '#ff4fd8';
 
-/** A sensor's label: its own name, else its place ("S2") — what one saved without a name shows. */
-export const sensorLabel = (sensor: VirtualSensor, place: number) => sensor.name?.trim() || `S${place + 1}`;
+/**
+ * The sensors that are numbered and colored as a series: all of them but the picture's length scale. That
+ * reads nothing, there is one of it, and it is called what it is — so it takes no S-number and no color
+ * (user, 2026-12-21: "标尺不占序号"). One put down before then has a name and a color in its document:
+ * neither is shown, nor counted here, and both are written back as they came.
+ */
+const inSeries = (list: readonly VirtualSensor[]) => list.filter((s) => s.kind !== 'scale');
+
+/**
+ * A sensor's label: its own name, else its place ("S2") — what one saved without a name shows. The length
+ * scale has none: whoever names it says "Length scale".
+ */
+export const sensorLabel = (sensor: VirtualSensor, place: number) =>
+  sensor.kind === 'scale' ? '' : sensor.name?.trim() || `S${place + 1}`;
 
 /**
  * Put a new sensor of `kind` on the picture, at the middle of a view `width` × `height` px (the frame box
@@ -170,8 +182,9 @@ export function addSensor(
   const sensor: VirtualSensor = {
     id: newId(),
     kind,
-    name: `S${freeNumber(list, SENSOR_LABEL)}`,
-    colorIndex: freeColorIndex(list),
+    ...(kind === 'scale'
+      ? {}
+      : { name: `S${freeNumber(inSeries(list), SENSOR_LABEL)}`, colorIndex: freeColorIndex(inSeries(list)) }),
     ...points,
   };
   if (frame && SENSOR_SPECS[kind].params.some((p) => p.key === 'threshold')) {
@@ -199,8 +212,8 @@ export function putSensor(expId: string, made: Omit<VirtualSensor, 'id'>): Virtu
   const sensor: VirtualSensor = {
     ...made,
     id: newId(),
-    name: made.name?.trim() || `S${freeNumber(list, SENSOR_LABEL)}`,
-    colorIndex: made.colorIndex ?? freeColorIndex(list),
+    name: made.name?.trim() || `S${freeNumber(inSeries(list), SENSOR_LABEL)}`,
+    colorIndex: made.colorIndex ?? freeColorIndex(inSeries(list)),
   };
   write(expId, [...list, sensor]);
   useCommonStore.getState().setHiddenOnFrame(expId, ['sensors'], false);
@@ -220,9 +233,10 @@ export function addLengthScale(
   view: { width: number; height: number },
   frame?: SensorFrame | null,
 ): VirtualSensor | null {
+  const had = sensorsOf(expId).some((s) => s.kind === 'scale');
   const bar = addSensor(expId, 'scale', view, frame);
   if (!bar) sayPictureFull();
-  else
+  else if (!had)
     message.info(
       'Length scale added. Lay it along something whose length you know, then double-click it to enter that length.',
       6,
@@ -259,7 +273,7 @@ export function renameSensor(expId: string, id: string, name: string | undefined
   const others = list.filter((s) => s.id !== id);
   const taken = (label: string) => others.some((s, i) => sensorLabel(s, i < place ? i : i + 1) === label);
   const typed = name?.trim();
-  const next = typed || (taken(`S${place + 1}`) ? `S${freeNumber(others, SENSOR_LABEL)}` : `S${place + 1}`);
+  const next = typed || (taken(`S${place + 1}`) ? `S${freeNumber(inSeries(others), SENSOR_LABEL)}` : `S${place + 1}`);
   updateSensor(expId, { ...list[place], name: next });
 }
 

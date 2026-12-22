@@ -64,13 +64,19 @@ const titleRow = (content: ReactNode): MenuItem => ({
   label: content,
 });
 
-/** "● S3 · Heat loss sensor": whose menu this is. */
+/** "● S3 · Heat loss sensor": whose menu this is. (The length scale has no label: "Length scale".) */
 export const instrumentTitle = (instrument: Pick<Instrument, 'label' | 'color' | 'kind' | 'spec'>): MenuItem =>
   titleRow(
     <span className="instrument-menu-title-row">
-      <i style={{ background: instrument.color }} />
-      <b>{instrument.label}</b>
-      <span>· {instrumentName(instrument)}</span>
+      {instrument.label ? (
+        <>
+          <i style={{ background: instrument.color }} />
+          <b>{instrument.label}</b>
+          <span>· {instrumentName(instrument)}</span>
+        </>
+      ) : (
+        <b>{instrumentName(instrument)}</b>
+      )}
     </span>,
   );
 

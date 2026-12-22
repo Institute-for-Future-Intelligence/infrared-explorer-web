@@ -15,7 +15,7 @@
 import { ProfileLine, Thermometer } from '../types';
 import { INSTRUMENT_SPECS } from '../measure/core/instruments';
 import type { InstrumentKind, InstrumentStore } from '../measure/core/instruments';
-import { SENSOR_SPECS, listedKind, sensorChannels } from '../measure/core/virtualSensors';
+import { SENSOR_SPECS, listedKind, primaryChannel, sensorChannels } from '../measure/core/virtualSensors';
 import type { Quantity, SensorChannel, VirtualSensor } from '../measure/core/virtualSensors';
 import { seriesColor } from './constants';
 import { arcOf, flowOf, lineColor, lineLabel } from './lineProfile';
@@ -54,7 +54,11 @@ export interface ReadingMember {
 
 /** One reading, of every instrument that takes it. */
 export interface ReadingChart {
-  /** What tells two charts apart, and what the experiment keeps of the ones that are on. */
+  /**
+   * What tells two charts apart, and what the experiment keeps of the ones that are on: the reading's
+   * symbol and its quantity (readingChartKey) — of a reading written in two units, the first of them,
+   * whichever the chart is drawn in.
+   */
   key: string;
   /** The reading's symbol, and the quantity it is — which says the unit it is written in. */
   label: string;
@@ -85,6 +89,16 @@ const channelOf = (kind: 'ruler' | 'protractor' | 'heatFlow', key: string): Sens
   INSTRUMENT_SPECS[kind].channels.find((c) => c.key === key)!;
 
 /**
+ * The ways one reading of a sensor is written: the channels that share this one's symbol. More than one
+ * where a kind gives a reading in two units — an isotherm's area as a share of its region, in %, and as
+ * an area, in cm² or px².
+ */
+const unitsOf = (sensor: VirtualSensor, channel: SensorChannel): SensorChannel[] => {
+  const same = sensorChannels(sensor).filter((c) => c.quantity !== 'temp' && c.label === channel.label);
+  return new Set(same.map((c) => c.quantity)).size > 1 ? same : [channel];
+};
+
+/**
  * The charts there are for what is on the frame, in the order their chips stand: the thermometers'
  * readings, then the sensors', then the lines'. `hasScale`: the picture carries a length scale — a heat
  * flow arrow has a q only with one (and with a conductivity of its own).
@@ -98,12 +112,22 @@ export function readingCharts(frame: FrameInstruments, hasScale: boolean): Readi
     chart.members.push({ ...member, nth });
     charts.set(key, chart);
   };
+  // The charts of a reading that is written in two units: drawn in one of them (below).
+  const inTwoUnits = new Set<string>();
 
   const ofSensor = (sensor: VirtualSensor, store: 'thermometers' | 'sensors', name: string, color: string) => {
     const thermometer = store === 'thermometers';
     for (const channel of sensorChannels(sensor)) {
       if (channel.quantity === 'temp') continue;
       if (thermometer && channel.key === THERMOMETER_RATE) continue;
+      // One reading in two units is one chart and one curve, not a chart for each unit (user, 2026-12-20,
+      // of an isotherm area sensor's A in % and A in px², two charts of one shape: "这两个图是否应该合并？"):
+      // the curve is the one its label shows, and the chart is kept under the first unit's key.
+      const units = unitsOf(sensor, channel);
+      if (channel !== units[0]) continue;
+      const shown = units.length > 1 ? primaryChannel(sensor)?.key : undefined;
+      const drawn = units.find((c) => c.key === shown) ?? channel;
+      if (units.length > 1) inTwoUnits.add(readingChartKey(channel.label, channel.quantity));
       // Every difference of temperatures between two places is one chart, ΔT (user, 2026-12-20: "把所有点
       // 合到一个图", "ΔT可以和差分混进一张图"): a differential thermometer's probes — B−A, C−A … — and a
       // ring's hottest − coldest, with a thermoprotractor's and a heat flow arrow's drop (below). Which
@@ -119,11 +143,11 @@ export function readingCharts(frame: FrameInstruments, hasScale: boolean): Readi
           store,
           owner: sensor.id,
           kind: thermometer ? 'thermometer' : listedKind(sensor.kind),
-          symbol: channel.label,
-          id: `${sensor.id}:${channel.key}`,
+          symbol: drawn.label,
+          id: `${sensor.id}:${drawn.key}`,
           name,
           color,
-          source: { of: 'sensor', sensor, channel },
+          source: { of: 'sensor', sensor, channel: drawn },
         },
         channel.quantity !== 'angle'
           ? undefined
@@ -180,6 +204,23 @@ export function readingCharts(frame: FrameInstruments, hasScale: boolean): Readi
       of('grad');
     }
   });
+
+  // A chart has one value axis, so one unit: the one its curves' labels show where they agree, and the
+  // first — a share, which every sensor has whatever the picture's scale — where they do not.
+  for (const key of inTwoUnits) {
+    const chart = charts.get(key)!;
+    const channels = chart.members.map((m) => m.source.channel);
+    if (channels.every((c) => c.key === channels[0].key)) {
+      chart.quantity = channels[0].quantity;
+      chart.name = channels[0].name;
+      continue;
+    }
+    chart.members = chart.members.map((m) => {
+      if (m.source.of !== 'sensor') return m;
+      const first = unitsOf(m.source.sensor, m.source.channel)[0];
+      return { ...m, id: `${m.owner}:${first.key}`, source: { ...m.source, channel: first } };
+    });
+  }
   return [...charts.values()];
 }
 

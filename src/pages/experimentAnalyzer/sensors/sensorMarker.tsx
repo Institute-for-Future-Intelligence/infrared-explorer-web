@@ -3,6 +3,7 @@ import {
   ProbeArea,
   REFERENCE_PROBE,
   SENSOR_SPECS,
+  listedKind,
   SensorFrame,
   SensorKind,
   VirtualSensor,
@@ -16,6 +17,7 @@ import { turnedCursor } from '../../../measure/framePointer';
 import { sampleHeatFlowArrows } from '../../../utils/lineProfile';
 import type { PictureRotation } from '../../../measure/core/pictureRotation';
 import { END_HANDLE_R, FONT_FAMILY, HOVERED, LABEL_BG, SELECTED, f, textWidth } from '../profileLine/rulerStyle';
+import { FONT_PX, LabelPlace, PILL_H, PILL_PAD, labelBox, sensorLabelPlace } from './sensorLabels';
 import type { LiveReading } from './sensorReadings';
 import { REFERENCE_COLOR, onDark } from './sensorStore';
 
@@ -72,6 +74,8 @@ interface Props {
   frame?: SensorFrame | null;
   /** The clockwise turn the frame is shown with: the label is stood back upright against it. */
   turn: PictureRotation;
+  /** Where its label stands, moved clear of the other sensors' labels (spreadLabels); absent: its own place. */
+  labelAt?: LabelPlace;
   selected: boolean;
   hovered: boolean;
   onGrip: (e: ReactPointerEvent, grip: SensorGrip, handle?: Pt) => void;
@@ -87,11 +91,6 @@ const HALO = 'rgba(0,0,0,0.55)';
 // series colour.
 export const HOT_COLOR = '#ff4d4f';
 export const COLD_COLOR = '#3b9eff';
-const FONT_PX = 12;
-const NAME_FONT = `600 ${FONT_PX}px ${FONT_FAMILY}`;
-const TEXT_FONT = `${FONT_PX}px ${FONT_FAMILY}`;
-const PILL_H = 20;
-const PILL_PAD = 7;
 const textStyle: CSSProperties = { userSelect: 'none', pointerEvents: 'none', fontFamily: FONT_FAMILY };
 const hitStyle = (events: 'stroke' | 'all', cursor = 'move'): CSSProperties => ({
   pointerEvents: events,
@@ -743,6 +742,7 @@ const SensorMarker = ({
   onSettings,
   onMenu,
   pointNotes,
+  labelAt,
 }: Props) => {
   const spec = SENSOR_SPECS[sensor.kind];
   const geometry = spec.geometry;
@@ -770,28 +770,11 @@ const SensorMarker = ({
   const bh = Math.abs(b.y - a.y);
 
   // ---- The label: the sensor's name in its colour, then what it reads ----
-  const nameW = textWidth(name, NAME_FONT);
-  const readW = readout ? textWidth(readout, TEXT_FONT) : 0;
-  const pillW = PILL_PAD * 2 + nameW + (readout ? 6 + readW : 0);
-  // Clear of what the sensor draws: over a ring or a region, beside a line (on its upper side).
-  let anchor: Pt;
-  if (geometry === 'ring') anchor = { x: a.x, y: a.y - ry - 18 };
-  else if (geometry === 'box') anchor = { x: left + bw / 2, y: top - 15 < PILL_H / 2 + 2 ? top + bh + 15 : top - 15 };
-  else if (geometry === 'point') anchor = { x: a.x, y: a.y - 26 };
-  else {
-    const up = ny < -1e-6 || (Math.abs(ny) <= 1e-6 && nx > 0) ? 1 : -1;
-    const off = 13 + Math.abs(nx) * (pillW / 2) + Math.abs(ny) * (PILL_H / 2);
-    anchor = add({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, nx * up, ny * up, off);
-  }
-  const lx = Math.min(Math.max(anchor.x, pillW / 2 + 2), Math.max(pillW / 2 + 2, w - pillW / 2 - 2));
-  const ly = Math.min(Math.max(anchor.y, PILL_H / 2 + 2), Math.max(PILL_H / 2 + 2, h - PILL_H / 2 - 2));
+  // Where it stands is the layer's to say, which knows of the other labels (labelAt); alone, its own place.
+  const { lx, ly, pillW, nameW, nameGap } = labelAt ?? sensorLabelPlace(sensor, name, readout, w, h);
   const px = lx - pillW / 2;
   const py = ly - PILL_H / 2;
-  // The label's box in the layer's own px: turned about its middle where the frame is shown on its side.
-  const sideways = turn === 90 || turn === 270;
-  const pillBox = sideways
-    ? { x: lx - PILL_H / 2, y: ly - pillW / 2, w: PILL_H, h: pillW }
-    : { x: px, y: py, w: pillW, h: PILL_H };
+  const pillBox = labelBox({ lx, ly, pillW }, turn);
 
   // ---- Where it is taken hold of ----
   const grip = (g: SensorGrip, handle?: Pt) => (e: ReactPointerEvent) => onGrip(e, g, handle);
@@ -992,7 +975,11 @@ const SensorMarker = ({
           onPointerDown={grip('body')}
           onDoubleClick={onSettings}
           onContextMenu={menu()}
-        />
+        >
+          {/* Pointed at, the label says which instrument this is — "S1" and a symbol do not (user,
+              2026-12-21: "hover到sensor的标签上时应该显示sensor的名字"). The browser's own tooltip. */}
+          <title>{SENSOR_SPECS[listedKind(sensor.kind)].name}</title>
+        </rect>
         <text
           className="frame-turn-own"
           x={f(px + PILL_PAD)}
@@ -1007,7 +994,7 @@ const SensorMarker = ({
         {readout && (
           <text
             className="frame-turn-own"
-            x={f(px + PILL_PAD + nameW + 6)}
+            x={f(px + PILL_PAD + nameW + nameGap)}
             y={f(ly + FONT_PX * 0.36)}
             fontSize={FONT_PX}
             fill="#fff"

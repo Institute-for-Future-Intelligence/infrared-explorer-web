@@ -95,8 +95,42 @@ describe('which charts there are', () => {
       keys({ thermometers: [over], sensors: [sensor('i', 'isoArea')], profileLines: [ruler] }).map(
         (k) => k.split('|')[0],
       ),
-      ['σ', 'ΔT₉₀', 'A', 'A', 'dT/dx'],
+      ['σ', 'ΔT₉₀', 'A', 'dT/dx'],
     );
+  });
+});
+
+describe('a reading written in two units is one chart', () => {
+  const A = readingChartKey('A', 'percent');
+  const drawn = (sensors: VirtualSensor[]) => {
+    const charts = on({ sensors }).filter((c) => c.label === 'A');
+    assert.deepEqual(
+      charts.map((c) => c.key),
+      [A],
+    );
+    return { quantity: charts[0].quantity, curves: charts[0].members.map((m) => m.id) };
+  };
+
+  test('an isotherm’s area is drawn in the unit its label shows, under one key', () => {
+    assert.deepEqual(drawn([sensor('i', 'isoArea')]), { quantity: 'percent', curves: ['i:frac'] });
+    assert.deepEqual(drawn([sensor('i', 'isoArea', { primary: 'area' })]), { quantity: 'area', curves: ['i:area'] });
+    // What it logs does not say which: the label does.
+    assert.deepEqual(drawn([sensor('i', 'isoArea', { log: ['frac', 'area'], primary: 'frac' })]), {
+      quantity: 'percent',
+      curves: ['i:frac'],
+    });
+  });
+
+  test('several of them share the chart: in the unit they all show, else as shares', () => {
+    const area = { primary: 'area' };
+    assert.deepEqual(drawn([sensor('i', 'isoArea', area), sensor('j', 'isoArea', area)]), {
+      quantity: 'area',
+      curves: ['i:area', 'j:area'],
+    });
+    assert.deepEqual(drawn([sensor('i', 'isoArea', area), sensor('j', 'isoArea')]), {
+      quantity: 'percent',
+      curves: ['i:frac', 'j:frac'],
+    });
   });
 });
 

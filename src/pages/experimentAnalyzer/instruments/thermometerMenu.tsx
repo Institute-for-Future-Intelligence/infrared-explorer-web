@@ -10,7 +10,7 @@ import useCommonStore from '../../../stores/common';
 import { Thermometer } from '../../../types';
 import { MENU_ICONS } from '../../../components/menuIcons';
 import { formatSensorValue, primaryChannel, sensorChannels } from '../../../measure/core/virtualSensors';
-import { calibrationOf, frameOf, isFahrenheit, liveReading } from '../sensors/sensorReadings';
+import { calibrationOf, frameOf, isFahrenheit, liveReading, noClock as hasNoClock } from '../sensors/sensorReadings';
 import { sensorsOf } from '../sensors/sensorStore';
 import { MenuItem, radioSubmenu } from './instrumentMenu';
 import {
@@ -54,7 +54,8 @@ const READING_ENTRIES: ThermometerPick[] = [TEMPERATURE, 'sd', 'max', RATE, 'med
  */
 export function thermometerReadingItem(t: Thermometer, place: number, on: FrameOnScreen): MenuItem | null {
   const sensor = thermometerSensor(t, place);
-  const noClock = !on.thermalData || on.thermalData.arrayBuffer.length < 3;
+  // (A recording whose sampled frames are not loaded yet has a clock: picking dT/dt is what loads them.)
+  const noClock = hasNoClock(on.still, on.thermalData);
   const channels = sensorChannels(sensor);
   const entries = READING_ENTRIES.flatMap((key) => {
     const channel = channels.find((c) => c.key === key);

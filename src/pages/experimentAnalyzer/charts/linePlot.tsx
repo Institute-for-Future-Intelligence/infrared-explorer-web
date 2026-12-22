@@ -41,6 +41,7 @@ import { arcOf, flowOf, lineMeanC, lineMeanCount, pathOf } from '../../../utils/
 import { readFlow } from '../../../utils/lineReadings';
 import { shapeKey } from '../../../measure/core/probeShapes';
 import ChartMenu from './chartMenu';
+import { rowAtTime, useChartHoverTime } from './chartHover';
 import ChartLegend from './chartLegend';
 import { LineCurve, plottedOnTime, timeLineCurves } from './timeLineCurves';
 import {
@@ -470,8 +471,9 @@ const Wrapper = ({ expId, thermometersId, thermalData, currFrameIndex, updateFra
 
 const LinePlot = React.memo(
   ({ expId, thermometers: allThermometers, thermalData, currFrameIndex, updateFrame, unit, alone }: Props) => {
-    // Data index the mouse is currently over — drives the grey hover line + its live value labels.
-    const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+    // The instant the mouse is at — on this chart or on another against time (chartHover.ts) — drives the
+    // grey hover line + its live value labels.
+    const [hoverTime, setHoverTime] = useChartHoverTime();
     const containerRef = useRef<HTMLDivElement>(null);
     // The thermometers selected on the frame (and the one hovered on the image or the colour key) stand
     // out; every other line dims. The selection keeps the highlight until it's cleared. Likewise the
@@ -786,7 +788,7 @@ const LinePlot = React.memo(
       return out;
     };
     // The row the mouse is over — its own grey vertical line + live value labels.
-    const hoverRow = hoverIndex != null && data?.length ? data[hoverIndex] : null;
+    const hoverRow = rowAtTime(data, hoverTime);
     const hoverX = hoverRow ? hoverRow.time : null;
     const hoverPoints = pointsForRow(hoverRow);
 
@@ -1252,12 +1254,12 @@ const LinePlot = React.memo(
               }}
               onMouseMove={(s: any) => {
                 const i = s?.activeTooltipIndex;
-                setHoverIndex(typeof i === 'number' && i >= 0 ? i : null);
+                setHoverTime(typeof i === 'number' && i >= 0 ? (data?.[i]?.time ?? null) : null);
                 if (fitMode) fitMove(s?.activeLabel);
               }}
               onMouseUp={(s: any) => fitRelease(s?.activeLabel)}
               onMouseLeave={() => {
-                setHoverIndex(null);
+                setHoverTime(null);
                 fitLeave();
               }}
             >

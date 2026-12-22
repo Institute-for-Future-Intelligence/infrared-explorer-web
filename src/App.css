@@ -4245,6 +4245,28 @@ body {
   }
 }
 
+/* A chart's heading (ChartHeading) stands in the same band. Where the buttons would come up on its words —
+   it has measured that, and where they begin: .gives-way, --chart-heading-end — it fades out short of
+   them for as long as they show, and is whole again at rest. */
+.chart-heading {
+  --chart-heading-fade: linear-gradient(
+    to right,
+    #000 calc(var(--chart-heading-end, 100%) - 18px),
+    transparent var(--chart-heading-end, 100%)
+  );
+}
+.chart-container:hover .chart-heading.gives-way,
+.chart-container:has(.chart-corner.is-open) .chart-heading.gives-way {
+  -webkit-mask-image: var(--chart-heading-fade);
+  mask-image: var(--chart-heading-fade);
+}
+@media (hover: none) {
+  .chart-heading.gives-way {
+    -webkit-mask-image: var(--chart-heading-fade);
+    mask-image: var(--chart-heading-fade);
+  }
+}
+
 /* Per-chart options menu (telelab parity): save actions + line/symbol/grid controls. */
 .chart-menu-panel {
   display: flex;

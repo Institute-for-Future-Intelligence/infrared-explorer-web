@@ -12,6 +12,7 @@ import HueGraphSVG from '../../../assets/hue_graph.svg?react';
 import LogGraphSVG from '../../../assets/log_graph.svg?react';
 import useCommonStore, { MAX_VISIBLE_CHARTS, chartsOnPlayer } from '../../../stores/common';
 import { ExperimentGraphOption } from '../../../types';
+import { NamedChart, chartName } from './chartNames';
 import { useChartsShown } from './useChartsShown';
 
 interface Props {
@@ -36,22 +37,28 @@ interface Props {
 // chart nobody has seen a chip for is not one nobody finds.
 // After the time charts' chips stand those of the readings that are charts of their own — σ, ΔT, dT/dx, q …
 // (utils/readingCharts.ts): one for every reading an instrument on the frame takes.
+// (What each is called — its symbol and the words after it — is chartNames.ts, which the heading over the
+// chart itself reads too.)
+const chip = (option: NamedChart, Img: typeof TimeGraphSVG) => {
+  const { label, sub } = chartName(option);
+  return { option, Img, label, sub };
+};
 const CHIPS = [
-  { option: ExperimentGraphOption.time, Img: TimeGraphSVG, label: 'T(t)', sub: 'over time' },
+  chip(ExperimentGraphOption.time, TimeGraphSVG),
   // Beside T(t) (user, 2026-12-20): how fast every thermometer's temperature changes, one chart for all.
-  { option: ExperimentGraphOption.rate, Img: RateGraphSVG, label: 'dT/dt', sub: 'rate of change' },
-  { option: ExperimentGraphOption.spaceX, Img: XGraphSVG, label: 'T(x)', sub: 'across width' },
-  { option: ExperimentGraphOption.spaceY, Img: YGraphSVG, label: 'T(y)', sub: 'across height' },
-  { option: ExperimentGraphOption.lineProfile, Img: RGraphSVG, label: 'T(r)', sub: 'along a thermoruler' },
-  { option: ExperimentGraphOption.angleProfile, Img: AGraphSVG, label: 'T(θ)', sub: 'along a thermoprotractor' },
-  { option: ExperimentGraphOption.radialProfile, Img: RhoGraphSVG, label: 'T(ρ)', sub: 'out from its center' },
-  { option: ExperimentGraphOption.histogram, Img: HistGraphSVG, label: 'N(T)', sub: 'distribution' },
-  { option: ExperimentGraphOption.colorTemp, Img: ColorGraphSVG, label: 'Color', sub: 'vs temperature' },
-  { option: ExperimentGraphOption.hueTemp, Img: HueGraphSVG, label: 'Hue', sub: 'vs temperature' },
+  chip(ExperimentGraphOption.rate, RateGraphSVG),
+  chip(ExperimentGraphOption.spaceX, XGraphSVG),
+  chip(ExperimentGraphOption.spaceY, YGraphSVG),
+  chip(ExperimentGraphOption.lineProfile, RGraphSVG),
+  chip(ExperimentGraphOption.angleProfile, AGraphSVG),
+  chip(ExperimentGraphOption.radialProfile, RhoGraphSVG),
+  chip(ExperimentGraphOption.histogram, HistGraphSVG),
+  chip(ExperimentGraphOption.colorTemp, ColorGraphSVG),
+  chip(ExperimentGraphOption.hueTemp, HueGraphSVG),
   // What every instrument reads on the photo on screen, as a table (instruments/readingsTable.tsx): a
   // photo set's chip only. Where there is a clock the readings are T(t), and this chip is not offered.
-  { option: ExperimentGraphOption.sensorLog, Img: LogGraphSVG, label: 'Readings', sub: 'on this photo' },
-] as const;
+  chip(ExperimentGraphOption.sensorLog, LogGraphSVG),
+];
 
 // How many steps of detail the chips can shed to stay on one line (App.css .chart-toggles[data-fit]):
 // sub-label, icon, two steps of padding and type, and last the leave to wrap.

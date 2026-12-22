@@ -156,8 +156,12 @@ export const isThermometerView = (s: Pick<VirtualSensor, 'kind'>) => s.kind === 
 const toldChannels = (s: VirtualSensor): SensorChannel[] =>
   isThermometerView(s) ? sensorChannels(s).filter((c) => c.key !== 'T') : sensorChannels(s);
 
-/** A sensor's label: its own name, else its place ("S2"), as the analyzer writes it. */
-const labelOf = (s: VirtualSensor, place: number) => s.name?.trim() || `S${place + 1}`;
+/**
+ * A sensor's label: its own name, else its place ("S2"), as the analyzer writes it. The picture's length
+ * scale has no label there (sensors/sensorStore.ts sensorLabel): it is called what it is.
+ */
+const labelOf = (s: VirtualSensor, place: number) =>
+  s.kind === 'scale' ? SENSOR_SPECS.scale.name : s.name?.trim() || `S${place + 1}`;
 
 /** What a sensor is set up with, by what each number is called: `{ "Emissivity ε": 0.95, … }`. */
 function setUpOf(s: VirtualSensor): Json | null {

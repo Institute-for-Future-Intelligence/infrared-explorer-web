@@ -10,8 +10,8 @@ import { Popover, Tooltip } from 'antd';
 import { DND_ADD_THERMOMETER } from './thermometers/thermometers';
 import { addShapedLine } from './profileLine/addShapedLine';
 import {
-  AreaIcon,
   IconSVG,
+  LengthScaleIcon,
   MoreInstrumentsIcon,
   ProtractorIcon,
   RulerIcon,
@@ -288,6 +288,10 @@ const ToolBarIcon = ({ name, hint, flyout, ...key }: ToolBarIconProps) => {
 // The row's last entry, which opens the sensor library. It is called "More", which says nothing standing
 // alone on the rail: picking it leaves the key what it was.
 const MORE_SENSORS = 'library';
+// The picture's length scale. It has one, so a key that puts one down is no key to keep on the rail:
+// picking it leaves the key what it was, too.
+const LENGTH_SCALE = 'scale';
+const NEVER_THE_KEY = [MORE_SENSORS, LENGTH_SCALE];
 
 // One of the sensors behind the rail's sensor key (see ToolBar). `kind` is what the browser remembers the
 // key as (utils/viewerPrefs.ts).
@@ -302,7 +306,7 @@ interface Sensor {
   draggable?: boolean;
   // Which stretch of the row it stands in — what it puts on the picture: a point, a line, an area (as the
   // catalog sorts them: measure/core/instruments.ts) — or the catalog itself. A thin rule parts them.
-  group: 'points' | 'lines' | 'areas' | 'more';
+  group: 'points' | 'lines' | 'scale' | 'more';
 }
 const SENSOR_KEY_PREF = 'sensorKey';
 
@@ -315,7 +319,7 @@ interface Props {
   availablePages: ToolPage[];
   onChangePage: (page: ToolPage) => void;
   // Add a thermometer at the image centre (the button is also draggable onto the image) — or, asked for
-  // one over an area, with a rectangle to measure in (the "Area" key).
+  // one over an area (the catalog's card; no key of the toolbar does), with a rectangle to measure in.
   onAddThermometer?: (overArea?: boolean) => void;
   // The View key (app-captured recordings only): it shows the current mode's glyph, and pointing at it
   // lays the three modes out beside it to pick from (see ToolBar). Omit viewMode to hide it.
@@ -504,21 +508,17 @@ const ToolBar = ({
       add: () => addShapedLine(expId, 'arc'),
       group: 'lines',
     },
-    // A thermometer over an area — and so the way in to every instrument a region is read by: Type in its
-    // menu turns it into any of them. (Until 2026-12-18 this put down an area sensor, which read what a
-    // thermometer over an area reads; the two are one now.)
-    ...(onAddThermometer
-      ? [
-          {
-            kind: 'area',
-            Img: AreaIcon,
-            name: 'Area',
-            hint: 'Add a thermometer over an area: its mean, how uneven it is, its hottest and coldest points — its menu turns it into a heat flow arrow, an isotherm area, a hot-spot tracker, a calorimeter…',
-            add: () => onAddThermometer(true),
-            group: 'areas' as const,
-          },
-        ]
-      : []),
+    // The picture's length scale, where the "Area" key stood (user, 2026-12-20: "工具栏area换成标尺"). A
+    // thermometer over an area is a thermometer's Measuring Area, and a card of the catalog; the sensor layer
+    // puts the scale down (it has the frame's size), or shows the one the picture has.
+    {
+      kind: LENGTH_SCALE,
+      Img: LengthScaleIcon,
+      name: 'Length scale',
+      hint: 'Add the length scale: lay it along something whose length you know, and lengths, areas and speeds read in centimeters',
+      add: () => useSensorUi.getState().requestAdd('scale'),
+      group: 'scale',
+    },
     // (No key for the heat flow arrow — user, 2026-12-20: "工具栏去掉 Heat flow". It is a Type of the area
     // thermometer, and a card in the catalog.)
     // Every instrument there is — these, and the differences, gradients, fronts, heat loss… — is in the
@@ -533,10 +533,10 @@ const ToolBar = ({
       group: 'more',
     },
   ];
-  const sensorKey = sensors.find((s) => s.kind === lastSensor && s.kind !== MORE_SENSORS) ?? sensors[0];
+  const sensorKey = sensors.find((s) => s.kind === lastSensor && !NEVER_THE_KEY.includes(s.kind)) ?? sensors[0];
   const pickSensor = (sensor: Sensor) => () => {
     sensor.add();
-    if (sensor.kind !== MORE_SENSORS) rememberSensor(sensor.kind);
+    if (!NEVER_THE_KEY.includes(sensor.kind)) rememberSensor(sensor.kind);
     setSensorsOpen(false);
   };
   // A thermometer dragged off its key onto the image. The row lies over the picture it is being dragged

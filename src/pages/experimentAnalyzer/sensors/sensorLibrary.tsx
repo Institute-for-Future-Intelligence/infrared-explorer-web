@@ -90,7 +90,7 @@ const FILTERS: { value: Filter; label: string }[] = [
  * puts one on the middle of the frame, selected, to be dragged where it belongs (a thermoruler is drawn
  * instead: the picture waits for the drag). The length scale is not one of the cards: the picture has one
  * or none, and the row at the top says which. The thermometer has two cards, being put down in two forms:
- * at a point, and — "Area", as the toolbar's key — over a rectangle. Opened from "More" in the toolbar's
+ * at a point, and over a rectangle. Opened from "More" in the toolbar's
  * sensor row and from the charts.
  */
 const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = false }: Props) => {
@@ -208,8 +208,8 @@ const SensorLibrary = ({ expId, layerRef, buffer, onAddThermometer, noClock = fa
     );
   };
 
-  // The thermometer's other form, among the areas: put down with a rectangle to measure in (the toolbar's
-  // "Area" key). It is the thermometer — what it reads and what it is for are the thermometer's own.
+  // The thermometer's other form, among the areas: put down with a rectangle to measure in. It is the
+  // thermometer — what it reads and what it is for are the thermometer's own.
   const thermometer = INSTRUMENT_SPECS.thermometer;
   const areaCard = (
     <button

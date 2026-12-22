@@ -63,6 +63,22 @@ export const AreaIcon: IconSVG = (props) => (
   </svg>
 );
 
+// The length scale's glyph: a known length between two marks, as a drawing dimensions one. (Not the bar
+// with ticks it is on the picture: the toolbar's "Scale bar" key, the temperature scale's, is one already.)
+export const LengthScaleIcon: IconSVG = (props) => (
+  <svg viewBox="0 0 24 24" {...props}>
+    <path d="M3 6.5v11M21 6.5v11" fill="none" strokeWidth="1.6" strokeLinecap="round" />
+    <path d="M6.2 12h11.6" fill="none" strokeWidth="1.6" strokeLinecap="round" />
+    <path
+      d="M9 9.2 6.2 12 9 14.8M15 9.2l2.8 2.8-2.8 2.8"
+      fill="none"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 // The sensor library's glyph (sensors/sensorLibrary.tsx): three instruments of different kinds — two probes
 // on a lead, a ring with its hand, a region.
 export const MoreInstrumentsIcon: IconSVG = (props) => (

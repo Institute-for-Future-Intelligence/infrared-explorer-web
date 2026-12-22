@@ -31,11 +31,13 @@ import {
 import { confirmDelete } from '../thermometers/playerContextMenu';
 import { deleteFrameSelection, isToggleClick, selectionKeepers } from '../frameItemSelection';
 import SensorMarker, { SensorGrip } from './sensorMarker';
+import { sensorLabelPlace, spreadLabels } from './sensorLabels';
 import SensorLibrary from './sensorLibrary';
 import SensorSettings from './sensorSettings';
 import SensorMenu, { SensorMenuAt } from './sensorMenu';
 import { calibrationOf, frameOf, labelReading, liveReading, probeReadouts, ringReadouts } from './sensorReadings';
 import {
+  addLengthScale,
   addSensor,
   hasSettings,
   removeSensor,
@@ -62,6 +64,11 @@ interface Props {
   onAddThermometer?: (overArea?: boolean) => void;
   /** The frames have no clock (a set of photos): what reads only against time cannot be had here. */
   still?: boolean;
+  /**
+   * Shut the player's own right-click menu: a sensor's menu is opening. The player's stays open through a
+   * right-click it never hears of (ours stops there), so without this the two stood side by side.
+   */
+  onCloseContextMenu?: () => void;
 }
 
 const layerStyle: CSSProperties = {
@@ -134,7 +141,15 @@ function useSensorPersistence(expId: string): void {
  * probes each have their own handle — eight more on one that reads an area. Always mounted by both players — it also
  * holds the two windows sensors are added and set up in, which the toolbar and the log chart open.
  */
-const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermometer, still }: Props) => {
+const SensorLayer = ({
+  expId,
+  buffer,
+  thermalData,
+  currFrameIndex,
+  onAddThermometer,
+  still,
+  onCloseContextMenu,
+}: Props) => {
   const sensors = useSensors(expId);
   const unit = useCommonStore((s) => s.temperatureUnit);
   // Which are selected is the frame's own selection, one with the thermometers, lines and notes.
@@ -150,6 +165,13 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
   // The sensor whose right-click menu is open, and where.
   const [menuAt, setMenuAt] = useState<SensorMenuAt | null>(null);
   const closeMenu = useCallback(() => setMenuAt(null), []);
+  // A sensor's menu opens in place of the player's, never beside it.
+  const closePlayerMenu = useRef(onCloseContextMenu);
+  closePlayerMenu.current = onCloseContextMenu;
+  const openMenu = useCallback((at: SensorMenuAt) => {
+    closePlayerMenu.current?.();
+    setMenuAt(at);
+  }, []);
 
   useSensorPersistence(expId);
 
@@ -182,7 +204,9 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
     if (!pendingAdd) return;
     useSensorUi.getState().requestAdd(null);
     const view = frameSizeOf(svgRef.current) ?? { width: 360, height: 480 };
-    if (!addSensor(expId, pendingAdd, view, frameOf(buffer))) sayPictureFull();
+    // (The length scale comes with a word on what to do with it, and is the one the picture has if it has one.)
+    if (pendingAdd === 'scale') addLengthScale(expId, view, frameOf(buffer));
+    else if (!addSensor(expId, pendingAdd, view, frameOf(buffer))) sayPictureFull();
   }, [pendingAdd, expId, buffer]);
 
   // Another recording: nothing of the last one's stays selected or open.
@@ -228,11 +252,11 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
       if (!hit) return;
       e.preventDefault();
       e.stopPropagation();
-      setMenuAt({ ...hit, x: e.clientX, y: e.clientY });
+      openMenu({ ...hit, x: e.clientX, y: e.clientY });
     };
     document.addEventListener('contextmenu', onContext, true);
     return () => document.removeEventListener('contextmenu', onContext, true);
-  }, [areaAt]);
+  }, [areaAt, openMenu]);
 
   const askDelete = (sensor: VirtualSensor) =>
     confirmDelete(`Delete this ${SENSOR_SPECS[sensor.kind].name.toLowerCase()}?`, () => removeSensor(expId, sensor.id));
@@ -329,9 +353,28 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
   const frame = frameOf(buffer);
   const cal = calibrationOf(sensors);
   const laidOut = size.w > 0 && size.h > 0;
+  // What each shows now, and where its label stands: clear of the labels of the sensors before it
+  // (sensorLabels.ts spreadLabels).
+  const drawn = laidOut && !hidden;
+  const shown = (drawn ? sensors : []).map((sensor, place) => {
+    const reading = liveReading(sensor, frame, cal, thermalData, currFrameIndex);
+    return {
+      sensor,
+      place,
+      reading,
+      name: sensorLabel(sensor, place),
+      readout: labelReading(sensor, reading.values, cal, unit),
+    };
+  });
+  const labels = spreadLabels(
+    shown.map((s) => sensorLabelPlace(s.sensor, s.name, s.readout, size.w, size.h)),
+    turn,
+    size.w,
+    size.h,
+  );
   // The selected last: on top, so their handles are never under another sensor.
-  const order = sensors
-    .map((sensor, place) => ({ sensor, place }))
+  const order = shown
+    .map((s, i) => ({ ...s, labelAt: labels[i] }))
     .sort((p, q) => Number(selected.includes(p.sensor.id)) - Number(selected.includes(q.sensor.id)));
   // Several things selected on the frame, of whatever kinds: a right-click is about them all.
   const selectedCount = frameSelectionSize(frameSelection);
@@ -339,17 +382,16 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
   return (
     <>
       <svg ref={svgRef} className="vsensor-layer" style={layerStyle}>
-        {laidOut &&
-          !hidden &&
-          order.map(({ sensor, place }) => {
-            const reading = liveReading(sensor, frame, cal, thermalData, currFrameIndex);
+        {drawn &&
+          order.map(({ sensor, place, reading, name, readout, labelAt }) => {
             return (
               <SensorMarker
                 key={sensor.id}
                 sensor={sensor}
-                name={sensorLabel(sensor, place)}
+                name={name}
                 color={seriesColor(sensor, place)}
-                readout={labelReading(sensor, reading.values, cal, unit)}
+                readout={readout}
+                labelAt={labelAt}
                 pointNotes={
                   probeReadouts(sensor, reading.values, cal, unit) ?? ringReadouts(sensor, reading.values, cal, unit)
                 }
@@ -371,7 +413,7 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
                 }}
                 onMenu={(e, probe) => {
                   selectSensor(sensor.id, 'ensure');
-                  setMenuAt({ id: sensor.id, probe, x: e.clientX, y: e.clientY });
+                  openMenu({ id: sensor.id, probe, x: e.clientX, y: e.clientY });
                 }}
               />
             );
@@ -385,6 +427,7 @@ const SensorLayer = ({ expId, buffer, thermalData, currFrameIndex, onAddThermome
         buffer={buffer}
         thermalData={thermalData}
         currFrameIndex={currFrameIndex}
+        still={still}
         selection={selectedCount > 1 ? { count: selectedCount, onDelete: deleteFrameSelection } : null}
         onDelete={askDelete}
         onClose={closeMenu}

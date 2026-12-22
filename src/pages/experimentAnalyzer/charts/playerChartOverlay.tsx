@@ -9,6 +9,7 @@ import TempHistogram from './tempHistogram';
 import ColorTempPlot from './colorTempPlot';
 import ReadingsTable from '../instruments/readingsTable';
 import { ChartPlaceholder } from './chartMenu';
+import { ChartHeadingFor } from './chartHeading';
 import type { ChartManagerProps } from './chartManager';
 
 interface Props extends ChartManagerProps {
@@ -148,7 +149,8 @@ const PlayerChartOverlay = ({
       {/* Keyed per chart, so maximizing one keeps it mounted rather than rebuilding it. */}
       {(maximized === null ? shown : [maximized]).map((option) => (
         <div key={option} className={maximized === null ? 'player-chart-slot' : 'player-chart-slot is-maximized'}>
-          {chartFor(option)}
+          {/* Under what it is, for its heading (chartHeading.tsx). */}
+          <ChartHeadingFor option={option}>{chartFor(option)}</ChartHeadingFor>
         </div>
       ))}
     </div>

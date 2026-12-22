@@ -92,6 +92,8 @@ describe('what the AI is told of the virtual sensors', () => {
     assert.equal(slope.unit, '°C/cm');
     assert.ok(Math.abs((slope.value as number) - 0.5) < 0.02);
     assert.ok(Number.isFinite(reading(told[0], 'q').value as number));
+    // (The scale has no S-number: it goes by what it is.)
+    assert.equal(told[1].label, 'Length scale');
     assert.equal(told[1].instrument, 'Length scale');
     assert.deepEqual(told[1].readings, []);
     assert.ok(Object.keys(told[1].setUp ?? {}).some((k) => /cm/.test(k)));

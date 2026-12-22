@@ -92,9 +92,14 @@ const SensorSettings = ({ expId, buffer, view }: Props) => {
       centered
       className="vsensor-settings"
       title={
-        <span>
-          <span style={{ color: seriesColor(sensor, place) }}>{sensorLabel(sensor, place)}</span> · {name}
-        </span>
+        // (The length scale has no label: its window is headed by what it is.)
+        sensorLabel(sensor, place) ? (
+          <span>
+            <span style={{ color: seriesColor(sensor, place) }}>{sensorLabel(sensor, place)}</span> · {name}
+          </span>
+        ) : (
+          name
+        )
       }
       footer={
         <div className="vsensor-settings-foot">

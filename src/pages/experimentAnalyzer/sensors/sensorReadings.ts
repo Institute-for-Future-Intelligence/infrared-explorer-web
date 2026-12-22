@@ -4,6 +4,7 @@
 
 import { LineplotData, TemperatureUnit } from '../../../types';
 import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from '../../../utils/constants';
+import { displayTemp, temperatureSymbol } from '../../../utils/helpers';
 import { DecodedFrame, getDecodedFrame } from '../../../utils/thermalFrame';
 import {
   REFERENCE_PROBE,
@@ -157,6 +158,16 @@ export interface LiveReading {
 }
 
 /**
+ * Whether there is no clock to read against — a rate, a speed, an energy has no reading then, and a menu
+ * does not offer it: a set of photos (`still`), or a recording too short to take a rate from. A recording
+ * whose sampled frames are simply not loaded yet has one: the player loads them only once something reads
+ * them (a chart, a label showing such a reading), so a menu that took their absence for no clock could
+ * never be the first to ask (2026-12-21: dT/dt was greyed out on a thermometer while no chart was on).
+ */
+export const noClock = (still: boolean | undefined, data: LineplotData | null | undefined) =>
+  !!still || (!!data && data.arrayBuffer.length < 3);
+
+/**
  * What a sensor reads at the frame on screen. `frame` is that frame; `data` and `playerIndex` place it in
  * the sampled run, for the channels one frame cannot give (a rate, a speed, an energy) — absent on a set
  * of photos, which has no clock, and those channels then have no reading.
@@ -263,5 +274,27 @@ export function labelReading(
   if (sensorProbes(sensor).length >= 2) return `ΔT vs ${probeLetter(REFERENCE_PROBE)}`;
   const channel = labelChannel(sensor, values);
   if (!channel) return '';
-  return `${channel.label} ${formatSensorValue(channel, values[channel.key], cal, isFahrenheit(unit))}`;
+  const reading = `${channel.label} ${formatSensorValue(channel, values[channel.key], cal, isFahrenheit(unit))}`;
+  // A reading that is of a set temperature says which — an isotherm's area is of what is past it, a front
+  // is where the picture crosses it; alone, neither is a reading anyone can use (user, 2026-12-21: "是否应该
+  // 显示设置的温度？", "前沿传感器也加上设定温度"). On the label only: a chart says it in its heading
+  // (charts/readingHeading.ts), and the Readings table and the AI's overview write the reading itself.
+  const set = setTemperature(sensor);
+  return set ? `${reading} (T ${set.side} ${shownTemperature(set.celsius, unit)})` : reading;
 }
+
+/**
+ * The temperature a sensor's readings are of, where it is set up with one: an isotherm area sensor counts
+ * what is colder (`<`) or hotter (`>`) than it, a front sensor finds where the picture is at it (`=`).
+ * Null of every other kind, and of one that has none yet. (An edge sensor goes by no temperature.)
+ */
+export function setTemperature(sensor: VirtualSensor): { celsius: number; side: '<' | '>' | '=' } | null {
+  if (sensor.kind !== 'isoArea' && sensor.kind !== 'front') return null;
+  const celsius = sensorParam(sensor, 'threshold');
+  if (celsius == null) return null;
+  return { celsius, side: sensor.kind === 'front' ? '=' : sensor.below ? '<' : '>' };
+}
+
+/** "5 °C", "41.5 °F": a set temperature in the page's unit, as a sensor's settings write it. */
+export const shownTemperature = (celsius: number, unit: TemperatureUnit) =>
+  `${Number(displayTemp(celsius, unit).toFixed(1))} ${temperatureSymbol(unit)}`;

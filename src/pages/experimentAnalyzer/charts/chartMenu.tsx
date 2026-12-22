@@ -19,6 +19,7 @@ import { ExperimentGraphOption } from '../../../types';
 import { FIT_CHOICES, FitChoice } from '../../../utils/curveFit';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { ChartOverlayControl, useChartClose, useChartOverlay } from './useChartOverlay';
+import { ChartHeading } from './chartHeading';
 
 /** Live chart-display controls shown in the menu (telelab parity). Optional — charts that
  * only need save actions can omit it and the menu falls back to save-only. Within `controls`,
@@ -533,161 +534,165 @@ const ChartMenu = ({
   );
 
   return (
-    // Right edge lines up with the plot area's right edge; vertically the cluster sits in the
-    // title band CHART_MARGIN.top reserves above the plot (same row as the Y-axis title), so the
-    // buttons no longer cover the top of the chart. A flex row, so every chip hangs from its top edge.
-    <div
-      data-html2canvas-ignore
-      className={
-        (menuOpen && hasMenu) ||
-        (referenceOpen && hasReference) ||
-        (sensorsOpen && hasSensors) ||
-        (fitOpen && !!onFit) ||
-        (showOpen && !!show)
-          ? 'chart-corner is-open'
-          : 'chart-corner'
-      }
-      style={{ position: 'absolute', right: CHART_MARGIN.right, top: 2, zIndex: 1, display: 'flex', gap: 4 }}
-    >
-      {onToggleTraces && (
-        <TracesIcon
-          title={tracesActive ? 'Hide traces' : 'Traces — every sampled frame, faint, behind the current one'}
-          style={tracesActive ? ACTIVE_ICON_STYLE : ICON_STYLE}
-          onClick={onToggleTraces}
-        />
-      )}
-      {onToggleGradient && (
-        <RiseOutlined
-          title={
-            gradientActive ? 'Exit gradient tool' : 'Gradient (dT/dx) — draws a fitted line; drag to fit an interval'
-          }
-          style={gradientActive ? ACTIVE_ICON_STYLE : ICON_STYLE}
-          onClick={onToggleGradient}
-        />
-      )}
-      {/* The Show menu: which sensors the chart plots. First of the chart's own tools, the others working
+    <>
+      {/* What the chart is, over the plot (chartHeading.tsx). */}
+      <ChartHeading onPlayer={!!overlay?.active} />
+      {/* Right edge lines up with the plot area's right edge; vertically the cluster sits in the
+        title band CHART_MARGIN.top reserves above the plot, so the buttons no longer cover the top of
+        the chart. A flex row, so every chip hangs from its top edge. */}
+      <div
+        data-html2canvas-ignore
+        className={
+          (menuOpen && hasMenu) ||
+          (referenceOpen && hasReference) ||
+          (sensorsOpen && hasSensors) ||
+          (fitOpen && !!onFit) ||
+          (showOpen && !!show)
+            ? 'chart-corner is-open'
+            : 'chart-corner'
+        }
+        style={{ position: 'absolute', right: CHART_MARGIN.right, top: 2, zIndex: 1, display: 'flex', gap: 4 }}
+      >
+        {onToggleTraces && (
+          <TracesIcon
+            title={tracesActive ? 'Hide traces' : 'Traces — every sampled frame, faint, behind the current one'}
+            style={tracesActive ? ACTIVE_ICON_STYLE : ICON_STYLE}
+            onClick={onToggleTraces}
+          />
+        )}
+        {onToggleGradient && (
+          <RiseOutlined
+            title={
+              gradientActive ? 'Exit gradient tool' : 'Gradient (dT/dx) — draws a fitted line; drag to fit an interval'
+            }
+            style={gradientActive ? ACTIVE_ICON_STYLE : ICON_STYLE}
+            onClick={onToggleGradient}
+          />
+        )}
+        {/* The Show menu: which sensors the chart plots. First of the chart's own tools, the others working
           on what it lets through. */}
-      {/* …or the chart's own, its rows given by the chart (a reading chart's kinds of instrument). */}
-      {show && (
-        <Dropdown
-          trigger={['click']}
-          placement="bottomRight"
-          popupRender={() => (
-            <div className="chart-menu-panel" onClick={(e) => e.stopPropagation()}>
-              {show}
-            </div>
-          )}
-          open={showOpen}
-          onOpenChange={setShowOpen}
-        >
-          <EyeOutlined title="Show — which sensors this chart plots" style={ICON_STYLE} />
-        </Dropdown>
-      )}
-      {hasSensors && sensors && onSensors && (
-        <Dropdown
-          trigger={['click']}
-          placement="bottomRight"
-          popupRender={() => <SensorsPanel sensors={sensors} onSensors={onSensors} />}
-          open={sensorsOpen}
-          onOpenChange={setSensorsOpen}
-        >
-          <EyeOutlined title="Show — which sensors this chart plots" style={ICON_STYLE} />
-        </Dropdown>
-      )}
-      {/* The reference menu. Its ΔT glyph is drawn inline like the Traces one (no Ant icon reads as
-          "difference"), and is lit while a reference is on, as a tool that is armed. */}
-      {hasReference && reference && onReference && (
-        <Dropdown
-          trigger={['click']}
-          placement="bottomRight"
-          popupRender={() => (
-            <ReferencePanel
-              reference={reference}
-              onReference={onReference}
-              onReferenceZero={onReferenceZero}
-              onReferenceSteady={onReferenceSteady}
-            />
-          )}
-          open={referenceOpen}
-          onOpenChange={setReferenceOpen}
-        >
-          <span
-            role="img"
-            aria-label="relative"
-            className="anticon"
-            title={
-              referenceLabel
-                ? `${reference.steady ? `${referenceLabel} held steady` : `Relative to ${referenceLabel}`} — change or turn off`
-                : 'Relative (ΔT) — plot every curve as its difference from a reference thermometer'
-            }
-            style={reference.id !== null ? ACTIVE_ICON_STYLE : ICON_STYLE}
+        {/* …or the chart's own, its rows given by the chart (a reading chart's kinds of instrument). */}
+        {show && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            popupRender={() => (
+              <div className="chart-menu-panel" onClick={(e) => e.stopPropagation()}>
+                {show}
+              </div>
+            )}
+            open={showOpen}
+            onOpenChange={setShowOpen}
           >
-            <svg
-              width="1.5em"
-              height="1em"
-              viewBox="0 0 36 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
+            <EyeOutlined title="Show — which sensors this chart plots" style={ICON_STYLE} />
+          </Dropdown>
+        )}
+        {hasSensors && sensors && onSensors && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            popupRender={() => <SensorsPanel sensors={sensors} onSensors={onSensors} />}
+            open={sensorsOpen}
+            onOpenChange={setSensorsOpen}
+          >
+            <EyeOutlined title="Show — which sensors this chart plots" style={ICON_STYLE} />
+          </Dropdown>
+        )}
+        {/* The reference menu. Its ΔT glyph is drawn inline like the Traces one (no Ant icon reads as
+          "difference"), and is lit while a reference is on, as a tool that is armed. */}
+        {hasReference && reference && onReference && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            popupRender={() => (
+              <ReferencePanel
+                reference={reference}
+                onReference={onReference}
+                onReferenceZero={onReferenceZero}
+                onReferenceSteady={onReferenceSteady}
+              />
+            )}
+            open={referenceOpen}
+            onOpenChange={setReferenceOpen}
+          >
+            <span
+              role="img"
+              aria-label="relative"
+              className="anticon"
+              title={
+                referenceLabel
+                  ? `${reference.steady ? `${referenceLabel} held steady` : `Relative to ${referenceLabel}`} — change or turn off`
+                  : 'Relative (ΔT) — plot every curve as its difference from a reference thermometer'
+              }
+              style={reference.id !== null ? ACTIVE_ICON_STYLE : ICON_STYLE}
             >
-              <path d="M3.5 19.5 11 4.5l7.5 15z" />
-              <path d="M23 5.5h11M28.5 5.5v14" />
-            </svg>
-          </span>
-        </Dropdown>
-      )}
-      {/* The fit menu: lit while a model is on, as a tool that is armed. */}
-      {onFit && (
-        <Dropdown
-          trigger={['click']}
-          placement="bottomRight"
-          popupRender={() => <FitPanel fit={fit ?? null} onFit={onFit} />}
-          open={fitOpen}
-          onOpenChange={setFitOpen}
-        >
-          <FunctionOutlined
-            title={
-              fitLabel
-                ? `Curve fit: ${fitLabel} — change or turn off`
-                : 'Curve fit — fits each curve over time; drag on the chart to fit a time window'
-            }
-            style={fit != null ? ACTIVE_ICON_STYLE : ICON_STYLE}
+              <svg
+                width="1.5em"
+                height="1em"
+                viewBox="0 0 36 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3.5 19.5 11 4.5l7.5 15z" />
+                <path d="M23 5.5h11M28.5 5.5v14" />
+              </svg>
+            </span>
+          </Dropdown>
+        )}
+        {/* The fit menu: lit while a model is on, as a tool that is armed. */}
+        {onFit && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            popupRender={() => <FitPanel fit={fit ?? null} onFit={onFit} />}
+            open={fitOpen}
+            onOpenChange={setFitOpen}
+          >
+            <FunctionOutlined
+              title={
+                fitLabel
+                  ? `Curve fit: ${fitLabel} — change or turn off`
+                  : 'Curve fit — fits each curve over time; drag on the chart to fit a time window'
+              }
+              style={fit != null ? ACTIVE_ICON_STYLE : ICON_STYLE}
+            />
+          </Dropdown>
+        )}
+        {hasMenu && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            popupRender={() => panel}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+          >
+            <MenuOutlined title="Chart options" style={ICON_STYLE} />
+          </Dropdown>
+        )}
+        {onToggleMaximize &&
+          (maximized ? (
+            <CompressOutlined title="Restore chart" style={ICON_STYLE} onClick={onToggleMaximize} />
+          ) : (
+            <ExpandOutlined
+              title={onPlayer ? 'Fill the frame' : 'Maximize chart'}
+              style={ICON_STYLE}
+              onClick={onToggleMaximize}
+            />
+          ))}
+        {overlay && (
+          <MoveArrow
+            title={moveTitle}
+            // Dimmed at a cap, but still clickable: the click says why (useChartOverlay).
+            style={overlay.blocked ? BLOCKED_ICON_STYLE : ICON_STYLE}
+            onClick={overlay.toggle}
           />
-        </Dropdown>
-      )}
-      {hasMenu && (
-        <Dropdown
-          trigger={['click']}
-          placement="bottomRight"
-          popupRender={() => panel}
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
-        >
-          <MenuOutlined title="Chart options" style={ICON_STYLE} />
-        </Dropdown>
-      )}
-      {onToggleMaximize &&
-        (maximized ? (
-          <CompressOutlined title="Restore chart" style={ICON_STYLE} onClick={onToggleMaximize} />
-        ) : (
-          <ExpandOutlined
-            title={onPlayer ? 'Fill the frame' : 'Maximize chart'}
-            style={ICON_STYLE}
-            onClick={onToggleMaximize}
-          />
-        ))}
-      {overlay && (
-        <MoveArrow
-          title={moveTitle}
-          // Dimmed at a cap, but still clickable: the click says why (useChartOverlay).
-          style={overlay.blocked ? BLOCKED_ICON_STYLE : ICON_STYLE}
-          onClick={overlay.toggle}
-        />
-      )}
-      {onClose && <CloseOutlined title="Hide this graph" style={ICON_STYLE} onClick={onClose} />}
-    </div>
+        )}
+        {onClose && <CloseOutlined title="Hide this graph" style={ICON_STYLE} onClick={onClose} />}
+      </div>
+    </>
   );
 };
 
