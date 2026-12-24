@@ -19,6 +19,7 @@ import useCommonStore, {
 } from '../../stores/common';
 import { Experiment, ExperimentDoc, ExperimentGraphOption, ExperimentType, KeyMoment, ProfileLine } from '../../types';
 import { isStaff } from '../../utils/staff';
+import { measuringAreaPick } from '../../utils/thermometerSpot';
 import { isTimelapse, listedDurationSec } from '../../utils/frameTime';
 import { MAX_PROFILE_LINES, MIN_PROFILE_LENGTH, lineKind, lineLabel } from '../../utils/lineProfile';
 import { playerRegistry } from './playerRegistry';
@@ -305,7 +306,8 @@ export function buildAgentContext(): AgentContext {
             ...(t.aiPlaced ? { aiPlaced: true } : {}),
             x: Number(at.x.toFixed(3)),
             y: Number(at.y.toFixed(3)),
-            areaType: t.measuringAreaType ?? 'point',
+            // (A ring — an ellipse with a hole in its middle — says so: utils/thermometerSpot.ts.)
+            areaType: measuringAreaPick(t),
             reading: Number.isFinite(t.value) ? Number(t.value.toFixed(1)) : null,
             unit: t.unit ?? state.temperatureUnit,
           };
@@ -796,7 +798,8 @@ export async function executeAgentTool(
             name: name ?? null,
             x,
             y,
-            areaType: areaType ?? 'point',
+            // (What it was given, which is a point where the word asked for was no area.)
+            areaType: t ? measuringAreaPick(t) : 'point',
             aiPlaced: true,
             reading: t && Number.isFinite(t.value) ? Number(t.value.toFixed(1)) : null,
           },

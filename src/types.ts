@@ -140,8 +140,9 @@ export interface ChartSettings {
   // The kinds of instrument a reading's chart does not draw (its Show menu), each as the chart's key and
   // the kind (an InstrumentKind). Absent = every chart draws every kind.
   readingsHidden?: { chart: string; kind: string }[];
-  // The time unit every thermometer's dT/dt is written per — on its label, in its menu and on the dT/dt
-  // chart: a second (absent), a minute or an hour. The arithmetic reads per second all the same.
+  // The time unit every reading counted per time is written per — a thermometer's dT/dt and a sensor's
+  // speed (a front's, a tracked spot's), on its label, in its menu and on its chart: a second (absent), a
+  // minute or an hour (instruments/rateUnit.ts). The arithmetic reads per second all the same.
   ratePer?: 's' | 'min' | 'h';
   // Which render of each frame the player shows — infrared / visible / blended (the toolbar's view
   // button; app-captured recordings only). Absent = infrared.
@@ -984,6 +985,12 @@ export interface Thermometer {
   measuringAreaType?: MeasuringAreaType;
   measuringAreaWidth?: number; // fractional [0,1]
   measuringAreaHeight?: number; // fractional [0,1]
+  // A measuring area that is a ring: an ellipse (`measuringAreaType` says so) with a hole of its own shape
+  // in its middle — this, as a part of the outline each way (0.1 … 0.9, the core's ringInner) — of which
+  // the band between the two is read. Absent on every other area: a reader that knows no ring (an app or
+  // a page from before 2026-12-23) has the ellipse the ring is the rim of. Ask utils/thermometerSpot.ts
+  // `isRing`, never the field.
+  measuringAreaInner?: number;
   // Which of its readings it shows beyond its temperature (measure/core/instruments.ts ThermometerPicks):
   // `primary` the one on its label, `log` those the time chart draws — how fast it changes (dT/dt) and,
   // over a measuring area, how uneven the area is (σ) and its hottest and coldest points. Both absent =

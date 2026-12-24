@@ -8,8 +8,8 @@
 //    ruler's own arithmetic (the core's readSensor over a gradient sensor made on the spot of the ruler's
 //    two ends, never kept). A folded thermoruler has no one slope from A to B, and no such reading.
 //  · a thermoprotractor — where along its arc (a full circle, or any part of one) it is hottest and
-//    coldest: the difference between the two, the angle of the hottest from end A, and the two
-//    temperatures. Of the arc itself, not of its inner rings; the samples are the protractor's own
+//    coldest: the difference between the two, the angle of each from end A — θ(Tmax), θ(Tmin) — and the
+//    two temperatures. Of the arc itself, not of its inner rings; the samples are the protractor's own
 //    (lineProfile.ts sampleArcProfile), smoothed 1-2-1 so the two are places and not the two noisiest pixels.
 //  · a heat flow arrow — besides its drop, its direction and its mean (lineProfile.ts sampleHeatFlow, the
 //    app's plane through its lattice of measure points): the size of the gradient, |∇T|, which is the drop
@@ -47,7 +47,7 @@ export const isStraightRuler = (line: Shaped) => isRuler(line) && !pathOf(line);
 
 /**
  * The readings a line's label can show, the first the one it always showed: a straight thermoruler's two,
- * a thermoprotractor's five, a heat flow arrow's five. None for a folded thermoruler — it has the one.
+ * a thermoprotractor's six, a heat flow arrow's five. None for a folded thermoruler — it has the one.
  */
 export function lineReadingChannels(line: Shaped): SensorChannel[] {
   const kind = kindOf(line);
@@ -114,6 +114,7 @@ const RAD = Math.PI / 180;
 export interface ArcReading {
   range: number;
   hot: number;
+  cold: number;
   max: number;
   min: number;
   hotAt: { x: number; y: number };
@@ -162,7 +163,7 @@ export function readArc(frame: LineFrame | null, arc: ArcShape): ArcReading | nu
     const p = arcPoint(arc, arc.start + angle(i));
     return { x: p.fx, y: p.fy };
   };
-  return { range: max - min, hot: angle(hot), max, min, hotAt: place(hot), coldAt: place(cold) };
+  return { range: max - min, hot: angle(hot), cold: angle(cold), max, min, hotAt: place(hot), coldAt: place(cold) };
 }
 
 // ---- A heat flow arrow's gradient and flux --------------------------------------------------------------
@@ -206,7 +207,13 @@ export function lineValues(line: ProfileLine, frame: LineFrame | null, cal: Sens
   const arc = arcOf(line);
   if (arc) {
     const read = readArc(frame, arc);
-    return { range: finite(read?.range), hot: finite(read?.hot), max: finite(read?.max), min: finite(read?.min) };
+    return {
+      range: finite(read?.range),
+      hot: finite(read?.hot),
+      cold: finite(read?.cold),
+      max: finite(read?.max),
+      min: finite(read?.min),
+    };
   }
   const flow = flowOf(line);
   if (flow) {
@@ -260,7 +267,7 @@ export function lineValueText(
 }
 
 /**
- * A reading as a line's label writes it, under its symbol: "ΔT 3.2 °C", "θ 135°", "dT/dx +0.84 °C/cm",
+ * A reading as a line's label writes it, under its symbol: "ΔT 3.2 °C", "θ(Tmax) 135°", "dT/dx +0.84 °C/cm",
  * "q 120 W/m²" — and a heat flow arrow's drop as it always was, "Δ1.2°C".
  */
 export function lineReadingText(

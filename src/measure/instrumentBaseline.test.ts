@@ -117,7 +117,7 @@ const times = frames.map((_, n) => n * STEP_S);
 
 type ThermometerFixture = Pick<
   Thermometer,
-  'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight'
+  'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight' | 'measuringAreaInner'
 >;
 
 const THERMOMETERS: Record<string, ThermometerFixture> = {
@@ -148,6 +148,17 @@ const THERMOMETERS: Record<string, ThermometerFixture> = {
     measuringAreaType: MeasuringAreaType.Ellipse,
     measuringAreaWidth: 0.3,
     measuringAreaHeight: 0.12,
+  },
+  // A ring: the ellipse without the hole in its middle — the hole a ring comes with, and one that was set.
+  // (A ring is kept as an ellipse with its hole: utils/thermometerSpot.ts isRing.)
+  ringOfTheUsualSize: { x: 0.37, y: 0.35, measuringAreaType: MeasuringAreaType.Ellipse, measuringAreaInner: 0.5 },
+  ring: {
+    x: 0.4,
+    y: 0.38,
+    measuringAreaType: MeasuringAreaType.Ellipse,
+    measuringAreaWidth: 0.3,
+    measuringAreaHeight: 0.24,
+    measuringAreaInner: 0.7,
   },
 };
 
@@ -236,6 +247,15 @@ const s = (
 const SENSORS: Record<string, VirtualSensor> = {
   // -- points
   delta: s('delta', { x1: 0.8, y1: 0.15, x2: 0.363, y2: 0.355 }),
+  // (Probes over rings: the hole a ring comes with, and one that was set.)
+  deltaOverRings: s(
+    'delta',
+    { x1: 0.8, y1: 0.15, x2: 0.4, y2: 0.38 },
+    {
+      areaA: { shape: 'ring', w: 0.16, h: 0.12 },
+      areaB: { shape: 'ring', w: 0.3, h: 0.24, inner: 0.7 },
+    },
+  ),
   deltaOfFourProbesWithAreas: s(
     'delta',
     { x1: 0.8, y1: 0.15, x2: 0.36, y2: 0.35 },
@@ -648,8 +668,8 @@ describe('nothing is left out of the baseline', () => {
         );
       }
     }
-    // A straight ruler's one, a protractor's four and an arrow's five are all among them.
-    assert.ok(taken >= 1 + 4 + 5);
+    // A straight ruler's one, a protractor's five and an arrow's five are all among them.
+    assert.ok(taken >= 1 + 5 + 5);
   });
 
   test('a line reads something in every frame, and a heat flow arrow has arrows', () => {

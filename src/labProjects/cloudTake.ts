@@ -51,7 +51,8 @@ import { getTemperatureAtPosition, getThermometerValue } from '../utils/temperat
 import { getDecodedFrame } from '../utils/thermalFrame';
 import { showsMoreThanTemperature, thermometerAsSensor } from '../measure/core/instruments';
 import { cleanSensors, type VirtualSensor } from '../measure/core/virtualSensors';
-import { spotOfThermometer, thermometersOfRetiredSensors } from '../utils/thermometerSpot';
+import { isRing, spotOfThermometer, thermometersOfRetiredSensors } from '../utils/thermometerSpot';
+import { ringInner } from '../measure/core/regionSample';
 import { virtualSensorMarks } from './virtualSensorReadings';
 import { parseFrameStats, type FrameStatsFile } from './core/frameSelection';
 import type { Take } from './core/types';
@@ -732,11 +733,27 @@ export function marksOf(d: CloudTake): Mark[] {
   return [...marks, ...virtualSensorMarks(d.virtualSensors, d.rotation)];
 }
 
+/**
+ * What a thermometer over a ring says of itself in the overview. The AI's sensors are a point, a rectangle
+ * or an ellipse (the app's sandbox and its server keep no other), so a ring is told as the ellipse it is
+ * the rim of, with its `hole` — and its readings, which the website's own reader takes (sensorValue), are
+ * the band's: the numbers on its label.
+ */
+export const RING_NOTE =
+  "A ring: this ellipse without its middle. `hole` is the part of the ellipse's width and of its height the hole takes; the readings given here are of the band between the two, as on the thermometer's label. In run_code this sensor is the whole ellipse.";
+
 /** Where a sensor reads, rounded, for the overview's JSON. */
-export const sensorPlace = (s: CloudSensor): Record<string, unknown> =>
-  s.kind === 'line'
-    ? { label: s.label, line: [s.x1!, s.y1!, s.x2!, s.y2!].map(r3) }
-    : { label: s.label, at: [r3(s.x!), r3(s.y!)], area: s.area && s.area.kind !== 'point' ? s.area : null };
+export const sensorPlace = (s: CloudSensor): Record<string, unknown> => {
+  if (s.kind === 'line') return { label: s.label, line: [s.x1!, s.y1!, s.x2!, s.y2!].map(r3) };
+  const area = s.area && s.area.kind !== 'point' ? s.area : null;
+  const ring = !!area && !!s.thermometer && isRing(s.thermometer);
+  return {
+    label: s.label,
+    at: [r3(s.x!), r3(s.y!)],
+    area: ring ? { ...area, hole: r3(ringInner(s.thermometer!.measuringAreaInner)) } : area,
+    ...(ring ? { note: RING_NOTE } : {}),
+  };
+};
 
 // ------------------------------------------------------------- take cache
 

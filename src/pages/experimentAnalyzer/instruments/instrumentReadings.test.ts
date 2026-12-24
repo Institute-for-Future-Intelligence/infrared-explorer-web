@@ -91,15 +91,16 @@ test('a thermoprotractor reads the mean round each of its rings, and where its a
   );
   assert.deepEqual(
     lines.map((l) => l[0]),
-    ['T̄ 100%', lines[1][0], lines[2][0], 'ΔT', 'θ', 'Tmax', 'Tmin'],
+    ['T̄ 100%', lines[1][0], lines[2][0], 'ΔT', 'θ(Tmax)', 'θ(Tmin)', 'Tmax', 'Tmin'],
   );
   // (A whole ring about the middle of a frame that warms evenly across: the middle's temperature.)
   for (const l of lines.slice(0, 3)) close(l[1] as number, celsius(W / 2), 0.4);
   // The outer arc is half the frame across: hottest at its right end — where it starts — coldest at its left.
-  const [range, hot, max, min] = lines.slice(3).map((l) => l[1] as number);
+  const [range, hot, cold, max, min] = lines.slice(3).map((l) => l[1] as number);
   close(range, 0.1 * (W / 2), 0.5);
   close(max - min, range, 1e-6);
   assert.ok(hot < 5 || hot > 355, String(hot));
+  assert.ok(Math.abs(cold - 180) < 15, String(cold));
 });
 
 test('a heat flow arrow reads its drop, how steep it is, its direction — toward the cold side — and its mean', () => {

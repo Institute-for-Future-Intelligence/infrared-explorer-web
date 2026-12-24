@@ -78,6 +78,18 @@ describe('the label says it', () => {
     assert.match(labelReading(front, { pos: 40 }, NO_SCALE, C), /^x .* \(T = 25 °C\)$/);
   });
 
+  test('a front’s speed, by the recording’s time unit', () => {
+    const front = sensor({ kind: 'front', threshold: 5, primary: 'speed' });
+    const scale = { cmPerPx: 0.24 };
+    assert.equal(labelReading(front, { pos: 40, speed: 0.01 }, scale, C), 'v +0.002 cm/s (T = 5 °C)');
+    assert.equal(labelReading(front, { pos: 40, speed: 0.01 }, scale, C, 'min'), 'v +0.144 cm/min (T = 5 °C)');
+    // (Its place is no rate: the unit leaves it alone.)
+    assert.equal(
+      labelReading({ ...front, primary: 'pos' }, { pos: 40, speed: 0.01 }, scale, C, 'min'),
+      'x 9.60 cm (T = 5 °C)',
+    );
+  });
+
   test('a sensor set to none says its reading alone', () => {
     const tracker = sensor({ kind: 'hotSpot' });
     assert.doesNotMatch(labelReading(tracker, { T: 30 }, NO_SCALE, C), /\(/);

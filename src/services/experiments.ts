@@ -39,7 +39,8 @@ import {
 } from '../types';
 import useCommonStore from '../stores/common';
 import { cleanSensors, sensorsToKeep } from '../measure/core/virtualSensors';
-import { thermometersOfRetiredSensors } from '../utils/thermometerSpot';
+import { isRing, thermometersOfRetiredSensors } from '../utils/thermometerSpot';
+import { ringInner } from '../measure/core/regionSample';
 import { listedDurationSec } from '../utils/frameTime';
 import { unknownLineFields } from '../utils/lineProfile';
 import { cleanArc, cleanFlow, cleanPath } from '../measure/core/probeShapes';
@@ -428,6 +429,9 @@ const thermometerDocOf = (t: Thermometer, ownerId: string, visibility: Visibilit
   measuringAreaType: t.measuringAreaType ?? null,
   measuringAreaWidth: t.measuringAreaWidth ?? null,
   measuringAreaHeight: t.measuringAreaHeight ?? null,
+  // (A ring is the ellipse above with its hole: written on a ring alone, so any other thermometer is
+  // written as it always was — utils/thermometerSpot.ts isRing.)
+  ...(isRing(t) ? { measuringAreaInner: ringInner(t.measuringAreaInner) } : {}),
   ...thermometerPicksToKeep(t),
   // Always a boolean, never undefined (Firestore rejects undefined): provenance of the placement.
   aiPlaced: t.aiPlaced ?? false,

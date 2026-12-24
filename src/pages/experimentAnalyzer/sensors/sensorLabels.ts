@@ -3,6 +3,7 @@
 import type { PictureRotation } from '../../../measure/core/pictureRotation';
 import { SENSOR_SPECS, VirtualSensor, ringRadii } from '../../../measure/core/virtualSensors';
 import { FONT_FAMILY, textWidth } from '../profileLine/rulerStyle';
+import { Box, Poly, apart, boxPoly } from '../instruments/labelGeometry';
 
 export const FONT_PX = 12;
 const NAME_FONT = `600 ${FONT_PX}px ${FONT_FAMILY}`;
@@ -92,19 +93,36 @@ const LABEL_TRIES = 6;
  * is the order of the right to a place: the layer gives the sensors' own, so a label does not move for
  * one put down after it, and none moves that is in no one's way. Where no place is free it stays (a frame
  * full of labels).
+ *
+ * `inTheWay`: what stands on the frame already and moves for no sensor's label, in px of the layer — the
+ * thermometers' labels (thermometers/thermometerLabels.ts), upright boxes, and the lines'
+ * (profileLine/lineLabels.ts), which may lie any way: shapes by their corners. A label keeps clear of
+ * those as of a label before it.
  */
-export function spreadLabels(places: readonly LabelPlace[], turn: PictureRotation, w: number, h: number): LabelPlace[] {
+export function spreadLabels(
+  places: readonly LabelPlace[],
+  turn: PictureRotation,
+  w: number,
+  h: number,
+  inTheWay: readonly (Box | Poly)[] = [],
+): LabelPlace[] {
   const sideways = turn === 90 || turn === 270;
-  const taken: { x: number; y: number; w: number; h: number }[] = [];
+  const taken: Box[] = [];
+  const fixed: Poly[] = inTheWay.map((t) => ('w' in t ? boxPoly(t) : t));
   const free = (place: LabelPlace) => {
     const box = labelBox(place, turn);
-    return !taken.some(
-      (t) =>
-        box.x < t.x + t.w + LABEL_GAP &&
-        t.x < box.x + box.w + LABEL_GAP &&
-        box.y < t.y + t.h + LABEL_GAP &&
-        t.y < box.y + box.h + LABEL_GAP,
-    );
+    if (
+      taken.some(
+        (t) =>
+          box.x < t.x + t.w + LABEL_GAP &&
+          t.x < box.x + box.w + LABEL_GAP &&
+          box.y < t.y + t.h + LABEL_GAP &&
+          t.y < box.y + box.h + LABEL_GAP,
+      )
+    )
+      return false;
+    const shape = boxPoly(box);
+    return fixed.every((t) => apart(shape, t, LABEL_GAP));
   };
   // First every label that is in the way of none before it takes its own place — so one that has to move
   // never takes the place a later label was going to have, and sends that one off in turn.

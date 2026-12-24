@@ -13,6 +13,7 @@ import {
   sensorProbes,
 } from '../../../measure/core/virtualSensors';
 import { flowArrowDrawing } from '../../../measure/core/probeShapes';
+import { ringInner } from '../../../measure/core/regionSample';
 import { turnedCursor } from '../../../measure/framePointer';
 import { sampleHeatFlowArrows } from '../../../utils/lineProfile';
 import type { PictureRotation } from '../../../measure/core/pictureRotation';
@@ -39,7 +40,8 @@ interface Pt {
 /**
  * Which part of a sensor a drag has hold of: all of it, one of its two points, a box's other corners — or,
  * on a sensor of several probes, one probe (by its place among them), or a handle on that probe's measuring
- * area: `sx` and `sy` say which side of the probe the handle is on each way (0 = not that way). Or, on a
+ * area: `sx` and `sy` say which side of the probe the handle is on each way (0 = not that way) — or, on an
+ * area that is a ring, the handle on its hole (`hole`). Or, on a
  * ring, a corner of the box about it (`frame`) — or, on one that is a rectangle, a side of it too: `sx`
  * and `sy` say which side of the centre it is on.
  */
@@ -49,7 +51,7 @@ export type SensorGrip =
   | 'p2'
   | 'c12'
   | 'c21'
-  | { probe: number; sx?: number; sy?: number }
+  | { probe: number; sx?: number; sy?: number; hole?: boolean }
   | { frame: true; sx: number; sy: number };
 
 interface Props {
@@ -115,7 +117,10 @@ const Ink = ({
   dash,
   fill = 'none',
   fillOpacity,
+  fillRule,
 }: {
+  /** How a path of several outlines is filled: `evenodd` leaves a ring's hole clear. */
+  fillRule?: 'evenodd';
   d: string;
   color?: string;
   width?: number;
@@ -137,6 +142,7 @@ const Ink = ({
       d={d}
       fill={fill}
       fillOpacity={fillOpacity}
+      fillRule={fillRule}
       stroke={color}
       strokeWidth={width}
       strokeLinecap="round"
@@ -201,18 +207,27 @@ const Probe = ({
   </>
 );
 
-/** A probe's measuring area about its point, in px of a layer `w` × `h`. */
-const areaPath = (at: Pt, area: ProbeArea, w: number, h: number) =>
-  area.shape === 'ellipse'
-    ? ellipsePath(at, (area.w * w) / 2, (area.h * h) / 2)
-    : rectPath(at.x - (area.w * w) / 2, at.y - (area.h * h) / 2, area.w * w, area.h * h);
+/** The hole of a probe's measuring area, as a part of its outline each way: 0 for anything but a ring. */
+const holeOf = (area: ProbeArea) => (area.shape === 'ring' ? ringInner(area.inner) : 0);
+
+/**
+ * A probe's measuring area about its point, in px of a layer `w` × `h` — a ring's outline and its hole
+ * as one path (filled by the even-odd rule, its band alone is tinted).
+ */
+const areaPath = (at: Pt, area: ProbeArea, w: number, h: number) => {
+  const rx = (area.w * w) / 2;
+  const ry = (area.h * h) / 2;
+  if (area.shape === 'rect') return rectPath(at.x - rx, at.y - ry, area.w * w, area.h * h);
+  const hole = holeOf(area);
+  return ellipsePath(at, rx, ry) + (hole ? ellipsePath(at, rx * hole, ry * hole) : '');
+};
 
 /** How far a probe's area reaches from its point in the direction (dx, dy), in px (0 for a point). */
 const areaReach = (area: ProbeArea | undefined, w: number, h: number, dx: number, dy: number) => {
   if (!area) return 0;
   const hw = (area.w * w) / 2;
   const hh = (area.h * h) / 2;
-  return area.shape === 'ellipse'
+  return area.shape !== 'rect'
     ? 1 / Math.hypot(dx / hw, dy / hh)
     : Math.min(hw / Math.abs(dx || 1e-6), hh / Math.abs(dy || 1e-6));
 };
@@ -364,6 +379,7 @@ function drawKind(
                   dash="4 3"
                   fill={i === refIndex ? REFERENCE_COLOR : color}
                   fillOpacity={0.22}
+                  fillRule="evenodd"
                 />
               ) : null,
             )}
@@ -829,6 +845,19 @@ const SensorMarker = ({
           },
           grip: { probe: i, sx, sy },
           cursor: turnedCursor(cursor, turn),
+          r: 4,
+        });
+      }
+      // A ring's hole: one handle on its edge, level with the probe — on its right, or on its left where
+      // the right is off the picture.
+      const hole = holeOf(q.area);
+      if (hole) {
+        const reach = (hole * q.area.w * w) / 2;
+        handles.push({
+          key: `q${i}:hole`,
+          at: { x: probeAt[i].x + (probeAt[i].x + reach > w - 1 ? -reach : reach), y: probeAt[i].y },
+          grip: { probe: i, hole: true },
+          cursor: turnedCursor('ew-resize', turn),
           r: 4,
         });
       }

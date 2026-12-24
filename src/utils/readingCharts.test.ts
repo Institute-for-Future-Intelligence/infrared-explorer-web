@@ -76,9 +76,22 @@ describe('which charts there are', () => {
     assert.deepEqual(members({ thermometers: [point, over] }, 'σ|dtemp'), ['Mug σ']);
   });
 
-  test('the lines: a ruler’s slope, a protractor’s difference and hottest angle, an arrow’s four', () => {
+  test('the lines: a ruler’s slope, a protractor’s difference and its two angles, an arrow’s four', () => {
     assert.deepEqual(keys({ profileLines: [ruler] }), ['dT/dx|grad']);
+    // A protractor's two angles — of its hottest point and of its coldest — are one chart, kept under the
+    // key it always had; what it is called says both.
     assert.deepEqual(keys({ profileLines: [protractor] }), ['ΔT|dtemp', 'θ|angle|hottest point']);
+    const angles = on({ profileLines: [protractor] }).find((c) => c.key === 'θ|angle|hottest point')!;
+    assert.deepEqual(
+      angles.members.map((m) => [m.symbol, m.nth]),
+      [
+        ['θ(Tmax)', 0],
+        ['θ(Tmin)', 1],
+      ],
+    );
+    assert.equal(angles.label, 'θ');
+    assert.equal(angles.sub, 'hottest, coldest');
+    assert.equal(angles.name, 'Hottest and coldest directions');
     assert.deepEqual(keys({ profileLines: [arrow] }), ['ΔT|dtemp', 'θ|angle|heat flow', '|∇T||grad']);
   });
 
@@ -160,7 +173,7 @@ describe('one chart for a reading, whoever takes it', () => {
 
   test('an angle is two readings — which way heat flows, where the hottest point is — and two charts', () => {
     const frame = { sensors: [sensor('g', 'ring'), sensor('x', 'flux')], profileLines: [protractor, arrow] };
-    assert.deepEqual(members(frame, 'θ|angle|hottest point'), ['S1 θ', 'P1 θ']);
+    assert.deepEqual(members(frame, 'θ|angle|hottest point'), ['S1 θ', 'P1 θ(Tmax)', 'P1 θ(Tmin)']);
     assert.deepEqual(members(frame, 'θ|angle|heat flow'), ['S2 θ', 'H2 θ']);
     assert.deepEqual(members(frame, '|∇T||grad'), ['S2 |∇T|', 'H2 |∇T|']);
   });

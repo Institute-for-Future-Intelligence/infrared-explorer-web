@@ -86,6 +86,7 @@ const RatePlot = ({ expId, thermalData, currFrameIndex, updateFrame, alone = fal
   );
   const setLine = useCommonStore((state) => state.setLineChartSetting);
   const patch = (p: Partial<LineChartSettings>) => setLine(expId, p);
+  const setRatePer = useCommonStore((state) => state.setRatePer);
   // Every thermometer, read as the sensor the arithmetic takes it for. (A drag moves one at every pointer
   // move; the curves follow a beat behind so the drag itself stays smooth.)
   const liveThermometers = useThermometerSensors(expId);
@@ -194,6 +195,8 @@ const RatePlot = ({ expId, thermalData, currFrameIndex, updateFrame, alone = fal
         controls={{
           lineWidth,
           onLineWidth: (v: number) => patch({ lineWidth: v }),
+          timeUnit: per,
+          onTimeUnit: (v) => setRatePer(expId, v),
           horizontalGrid,
           onHorizontalGrid: (v: boolean) => patch({ horizontalGrid: v }),
           verticalGrid,

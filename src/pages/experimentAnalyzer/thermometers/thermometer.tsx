@@ -20,6 +20,9 @@ import { framePointAt, turnedCursor } from '../../../measure/framePointer';
 import { useFrameRotation } from '../../../measure/frameRotation';
 import { FrameOnScreen, useThermometerShown } from '../instruments/thermometerReadings';
 import { COLD_COLOR, HOT_COLOR } from '../sensors/sensorMarker';
+import { ringInner } from '../../../measure/core/regionSample';
+import { isRing as ringArea } from '../../../utils/thermometerSpot';
+import { reportPill, shownPoint, usePillShift } from './thermometerLabels';
 
 const DEFAULT_AREA = 0.15; // fractional default size when switching to a measuring area
 const HANDLE_SIZE = 8; // px – measuring-area resize handle
@@ -126,6 +129,7 @@ const ThermometerComponent = ({
     measuringAreaType,
     measuringAreaWidth = DEFAULT_AREA,
     measuringAreaHeight = DEFAULT_AREA,
+    measuringAreaInner,
   } = thermometer;
   // Its name: the user's, or the T-number it was given and keeps (utils/sensorIdentity). One saved without
   // a name reads by its place in the list until the list changes — the same fallback the charts use.
@@ -211,6 +215,23 @@ const ThermometerComponent = ({
   // Which way up the frame is shown: the handles' cursors point the way they pull on screen.
   const frameTurn = useFrameRotation((s) => s.rotation);
 
+  // Its label keeps clear of the other thermometers' (thermometerLabels.ts).
+  // It says where its pill would stand and how large it is — after every render, as the text in it and so
+  // its width change with the frame — and is told how far down from there the pill stands.
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const pillShift = usePillShift(id);
+  useLayoutEffect(() => {
+    const pill = pillRef.current;
+    if (!pill || !wrapperSize || wrapperSize.w === 0) return;
+    reportPill(id, {
+      index,
+      ...shownPoint(x, y, wrapperSize.w, wrapperSize.h, frameTurn),
+      w: pill.offsetWidth,
+      h: pill.offsetHeight,
+    });
+  });
+  useEffect(() => () => reportPill(id, null), [id]);
+
   if (!wrapperSize || wrapperSize.w === 0) return null;
   // Where the probe stands, from the store alone: re-projected whenever wrapperSize changes (no remount),
   // and following a drag because the drag writes the store on every move.
@@ -262,6 +283,10 @@ const ThermometerComponent = ({
     dragRef.current = null;
   };
 
+  // A ring is an ellipse with a hole of its own shape in its middle, `hole` of the outline each way; what
+  // is read is the band between the two (utils/thermometerSpot.ts isRing).
+  const isRing = ringArea(thermometer);
+  const hole = isRing ? ringInner(measuringAreaInner) : 0;
   const showArea = measuringAreaType === MeasuringAreaType.Rectangle || measuringAreaType === MeasuringAreaType.Ellipse;
   const areaW = (measuringAreaWidth ?? DEFAULT_AREA) * wrapperSize.w;
   const areaH = (measuringAreaHeight ?? DEFAULT_AREA) * wrapperSize.h;
@@ -294,13 +319,25 @@ const ThermometerComponent = ({
     backgroundColor: selected ? 'rgba(255, 197, 61, 0.14)' : 'rgba(255, 255, 255, 0.1)',
     boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.28)', // dark rim so the white dashes read on bright areas
   };
+  // A ring's tint is on its band alone — the hole is not read, and shows the picture as it is.
+  const roundLook: React.CSSProperties = isRing
+    ? {
+        ...areaLook,
+        backgroundColor: 'transparent',
+        backgroundImage: `radial-gradient(closest-side, transparent ${hole * 100}%, ${areaLook.backgroundColor} ${hole * 100}%)`,
+      }
+    : areaLook;
+  // The hole's handle: on the hole's edge, level with the probe — on its right, or on its left where the
+  // right is off the frame.
+  const holeSide = position.x + (hole * areaW) / 2 > wrapperSize.w - 1 ? -1 : 1;
 
-  // Drag a selection handle to resize the measuring area. The box grows both ways about the thermometer
-  // — the handle follows the cursor, the opposite side mirrors it — until that side meets the frame's
-  // edge; from there the handle's side goes on alone and the thermometer moves to stay the box's centre
-  // (resizedSpan). Stored as [0,1] fractions. Works for both mouse and touch (the handles are grabbable
-  // with a finger on phones).
-  const startResize = (e: React.MouseEvent | React.TouchEvent, dx: number, dy: number) => {
+  // A press on one of the measuring area's handles, followed until it is let go: `begin` says what a move
+  // of the pointer does (`apply`, with the pointer on screen) and what its release does (`done`). Works
+  // for both mouse and touch (the handles are grabbable with a finger on phones).
+  const followHandle = (
+    e: React.MouseEvent | React.TouchEvent,
+    begin: (wrapper: HTMLElement) => { apply: (clientX: number, clientY: number) => void; done: () => void },
+  ) => {
     const isTouch = 'touches' in e;
     if (!isTouch && (e as React.MouseEvent).button !== 0) return; // ignore right/middle click so the menu still opens
     e.stopPropagation(); // don't let react-draggable start a mouse move (the `cancel` prop covers touch)
@@ -312,36 +349,7 @@ const ThermometerComponent = ({
 
     const wrapper = wrapperRef.current ?? document.getElementById('thermometers-wrapper');
     if (!wrapper) return;
-
-    // Where the probe stood when the handle was pressed (the box mirrors about it), and where the gesture
-    // has it now — it moves once a side of the box has met the frame's edge.
-    const x0 = x;
-    const y0 = y;
-    let cx = x;
-    let cy = y;
-    // The pointer is read against the wrapper's rect on EVERY move (not once at drag start): the analyzer
-    // page scrolls, so a wheel mid-resize would otherwise compare live cursor coords against a stale rect
-    // and jump the measuring area. It is taken in the wrapper's own box — the frame as stored — so a handle
-    // that widens the area widens it whichever way up the frame is shown (measure/framePointer.ts).
-    const apply = (clientX: number, clientY: number) => {
-      const at = framePointAt(wrapper, clientX, clientY);
-      if (at.width <= 0 || at.height <= 0) return;
-      const fields: Partial<Thermometer> = {};
-      if (dx !== 0) {
-        const span = resizedSpan(x0 * at.width, at.x, at.width, dx);
-        fields.measuringAreaWidth = (span.hi - span.lo) / at.width;
-        cx = (span.lo + span.hi) / 2 / at.width;
-      }
-      if (dy !== 0) {
-        const span = resizedSpan(y0 * at.height, at.y, at.height, dy);
-        fields.measuringAreaHeight = (span.hi - span.lo) / at.height;
-        cy = (span.lo + span.hi) / 2 / at.height;
-      }
-      useCommonStore.getState().updateThermometer(id, fields);
-      // The reading is the average over the area, so it changes with the area's size: re-read it on every
-      // move (at the box's centre, wherever the resize has it), and the charts follow with it.
-      onUpdateRef.current(id, cx, cy);
-    };
+    const { apply, done } = begin(wrapper);
 
     const onMouseMove = (ev: MouseEvent) => apply(ev.clientX, ev.clientY);
     const onTouchMove = (ev: TouchEvent) => {
@@ -360,7 +368,7 @@ const ThermometerComponent = ({
     };
     const onUp = () => {
       cleanup();
-      onUpdateRef.current(id, cx, cy); // refresh the reading from the current frame, where the resize left the probe
+      done();
     };
 
     document.addEventListener('mousemove', onMouseMove);
@@ -370,6 +378,65 @@ const ThermometerComponent = ({
     document.addEventListener('touchcancel', onUp);
     resizeCleanup.current = cleanup;
   };
+
+  // Drag a selection handle to resize the measuring area. The box grows both ways about the thermometer
+  // — the handle follows the cursor, the opposite side mirrors it — until that side meets the frame's
+  // edge; from there the handle's side goes on alone and the thermometer moves to stay the box's centre
+  // (resizedSpan). Stored as [0,1] fractions.
+  const startResize = (e: React.MouseEvent | React.TouchEvent, dx: number, dy: number) =>
+    followHandle(e, (wrapper) => {
+      // Where the probe stood when the handle was pressed (the box mirrors about it), and where the gesture
+      // has it now — it moves once a side of the box has met the frame's edge.
+      const x0 = x;
+      const y0 = y;
+      let cx = x;
+      let cy = y;
+      // The pointer is read against the wrapper's rect on EVERY move (not once at drag start): the analyzer
+      // page scrolls, so a wheel mid-resize would otherwise compare live cursor coords against a stale rect
+      // and jump the measuring area. It is taken in the wrapper's own box — the frame as stored — so a handle
+      // that widens the area widens it whichever way up the frame is shown (measure/framePointer.ts).
+      const apply = (clientX: number, clientY: number) => {
+        const at = framePointAt(wrapper, clientX, clientY);
+        if (at.width <= 0 || at.height <= 0) return;
+        const fields: Partial<Thermometer> = {};
+        if (dx !== 0) {
+          const span = resizedSpan(x0 * at.width, at.x, at.width, dx);
+          fields.measuringAreaWidth = (span.hi - span.lo) / at.width;
+          cx = (span.lo + span.hi) / 2 / at.width;
+        }
+        if (dy !== 0) {
+          const span = resizedSpan(y0 * at.height, at.y, at.height, dy);
+          fields.measuringAreaHeight = (span.hi - span.lo) / at.height;
+          cy = (span.lo + span.hi) / 2 / at.height;
+        }
+        useCommonStore.getState().updateThermometer(id, fields);
+        // The reading is the average over the area, so it changes with the area's size: re-read it on every
+        // move (at the box's centre, wherever the resize has it), and the charts follow with it.
+        onUpdateRef.current(id, cx, cy);
+      };
+      // (Refresh the reading from the current frame, where the resize left the probe.)
+      return { apply, done: () => onUpdateRef.current(id, cx, cy) };
+    });
+
+  // Drag the hole's handle to make a ring's hole larger or smaller: the hole's edge goes to where the
+  // pointer is, measured from the probe in the outline's own radii — so the handle may be pulled any way
+  // — and never closes or meets the outline (the core's ringInner).
+  const startHoleResize = (e: React.MouseEvent | React.TouchEvent) =>
+    followHandle(e, (wrapper) => {
+      const apply = (clientX: number, clientY: number) => {
+        const at = framePointAt(wrapper, clientX, clientY);
+        const rx = (measuringAreaWidth * at.width) / 2;
+        const ry = (measuringAreaHeight * at.height) / 2;
+        if (rx <= 0 || ry <= 0) return;
+        const reach = Math.hypot((at.x - x * at.width) / rx, (at.y - y * at.height) / ry);
+        useCommonStore.getState().updateThermometer(id, {
+          measuringAreaInner: Math.round(ringInner(reach) * 1000) / 1000,
+        });
+        // (The band is what is read: its reading changes with the hole, and the charts follow.)
+        onUpdateRef.current(id, x, y);
+      };
+      return { apply, done: () => onUpdateRef.current(id, x, y) };
+    });
 
   return (
     <DraggableBox
@@ -433,9 +500,26 @@ const ThermometerComponent = ({
                       width: areaW,
                       height: areaH,
                       borderRadius: '50%',
-                      ...areaLook,
+                      ...roundLook,
                     }}
                   />
+                  {/* A ring's hole: the same outline, about the probe. */}
+                  {isRing && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: (-hole * areaW) / 2 - areaLeft,
+                        top: (-hole * areaH) / 2 - areaTop,
+                        width: hole * areaW,
+                        height: hole * areaH,
+                        boxSizing: 'border-box',
+                        borderRadius: '50%',
+                        border: areaLook.border,
+                        // (The dark rim on the hole's side of the line, as the outline's is on its outside.)
+                        boxShadow: 'inset 0 0 0 1px rgba(0, 0, 0, 0.28)',
+                      }}
+                    />
+                  )}
                 </div>
               )}
               {selected &&
@@ -463,6 +547,29 @@ const ThermometerComponent = ({
                     }}
                   />
                 ))}
+              {selected && isRing && (
+                <div
+                  className="resize-handle"
+                  title="Drag to size the hole"
+                  onMouseDown={startHoleResize}
+                  onTouchStart={startHoleResize}
+                  style={{
+                    position: 'absolute',
+                    width: handleSize,
+                    height: handleSize,
+                    left: -areaLeft + (holeSide * hole * areaW) / 2 - handleSize / 2,
+                    top: -areaTop - handleSize / 2,
+                    background: '#fff',
+                    border: '1px solid rgba(0, 0, 0, 0.35)',
+                    borderRadius: '50%',
+                    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.35)',
+                    pointerEvents: 'auto',
+                    touchAction: 'none',
+                    cursor: turnedCursor('ew-resize', frameTurn),
+                    zIndex: 102,
+                  }}
+                />
+              )}
             </div>
           )}
           {extremes.map((dot) => (
@@ -540,7 +647,11 @@ const ThermometerComponent = ({
               />
               <circle cx={GLYPH_BULB.cx} cy={GLYPH_BULB.cy} r={2.9} fill={seriesColor} />
             </svg>
-            <div className="thermometer-pill">
+            <div
+              className="thermometer-pill"
+              ref={pillRef}
+              style={pillShift ? { transform: `translateY(${pillShift}px)` } : undefined}
+            >
               <span className="thermometer-pill-name" title={labelTitle}>
                 {displayLabel}
               </span>

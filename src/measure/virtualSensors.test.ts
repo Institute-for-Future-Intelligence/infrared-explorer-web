@@ -7,6 +7,7 @@ import {
   SENSOR_SPECS,
   addSensorProbe,
   dragSensorProbe,
+  holeSensorProbe,
   placedAs,
   removeSensorProbe,
   resizeSensorProbe,
@@ -738,6 +739,58 @@ describe('a differential thermometer of several probes', () => {
     // An area on the reference changes every reading.
     const ref = shapeSensorProbe(sensor('delta', 0.5, 0.5, 0.9, 0.5), 0, 'rect');
     close(readSensor(ref, step).values.dT, 5, 1e-6, 'reference astride the step');
+  });
+
+  test('a probe over a ring reads its band and not its hole', () => {
+    // 20 °C everywhere but a hot disc of 40 °C in the middle, which the ring's hole is laid over.
+    const cx = W / 2;
+    const cy = H / 2;
+    const disc = frame((x, y) => (Math.hypot(x - cx, y - cy) < 8 ? 40 : 20));
+    const over = (shape: 'ellipse' | 'ring', inner?: number) =>
+      sensor('delta', 0.1, 0.1, 0.5, 0.5, { areaB: { shape, w: 0.5, h: 0.375, ...(inner ? { inner } : {}) } });
+    // (An area 60 × 60 px: the usual hole, half of it each way, is 15 px in radius and covers the disc.)
+    close(readSensor(over('ring'), disc).values.dT, 0, 1e-6, 'the band alone');
+    assert.ok(readSensor(over('ellipse'), disc).values.dT > 1, 'the ellipse reads the disc too');
+    // A hole too small to cover the disc lets some of it in.
+    assert.ok(readSensor(over('ring', 0.1), disc).values.dT > 1, 'a small hole');
+    // The reference over a ring is read the same way.
+    const ref = sensor('delta', 0.5, 0.5, 0.1, 0.1, { areaA: { shape: 'ring', w: 0.5, h: 0.375 } });
+    close(readSensor(ref, disc).values.T, 20, 1e-6, 'the reference');
+  });
+
+  test("a ring's hole is dragged by its edge, and never closes or meets the outline", () => {
+    const s = shapeSensorProbe(sensor('delta', 0.5, 0.5, 0.1, 0.1), 0, 'ring');
+    assert.deepEqual(s.areaA, { shape: 'ring', w: 0.15, h: 0.15 });
+    // The outline's radius is 0.075 each way: a handle 0.06 to the right is 0.8 of it …
+    close(holeSensorProbe(s, 0, 0.56, 0.5).areaA!.inner!, 0.8, 1e-9, 'to the right');
+    // … and the same pulled any other way.
+    close(holeSensorProbe(s, 0, 0.5, 0.44).areaA!.inner!, 0.8, 1e-9, 'upward');
+    close(holeSensorProbe(s, 0, 0.5, 0.5).areaA!.inner!, 0.1, 1e-9, 'never closed');
+    close(holeSensorProbe(s, 0, 0.9, 0.5).areaA!.inner!, 0.9, 1e-9, 'never the outline');
+    // The hole stays with the ring while it is sized, and goes with it.
+    const holed = holeSensorProbe(s, 0, 0.56, 0.5);
+    assert.equal(resizeSensorProbe(holed, 0, 1, 0, 0.7, 0.5, 300, 400, 24).areaA!.inner, 0.8);
+    assert.equal(shapeSensorProbe(holed, 0, 'ring').areaA!.inner, 0.8);
+    assert.equal('inner' in shapeSensorProbe(holed, 0, 'ellipse').areaA!, false);
+    // A probe that reads no ring has no hole to drag.
+    const round = shapeSensorProbe(s, 0, 'ellipse');
+    assert.equal(holeSensorProbe(round, 0, 0.56, 0.5), round);
+    assert.equal(holeSensorProbe(s, 1, 0.56, 0.5), s);
+  });
+
+  test('a document keeps a ring and the hole it was given, within what a hole may be', () => {
+    const stored = (areaA: unknown) =>
+      cleanSensor({ id: 'a', kind: 'delta', x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5, areaA });
+    assert.deepEqual(stored({ shape: 'ring', w: 0.2, h: 0.2 })!.areaA, { shape: 'ring', w: 0.2, h: 0.2 });
+    assert.deepEqual(stored({ shape: 'ring', w: 0.2, h: 0.2, inner: 0.7 })!.areaA, {
+      shape: 'ring',
+      w: 0.2,
+      h: 0.2,
+      inner: 0.7,
+    });
+    assert.equal(stored({ shape: 'ring', w: 0.2, h: 0.2, inner: 5 })!.areaA!.inner, 0.9);
+    // (Only a ring has a hole.)
+    assert.equal('inner' in stored({ shape: 'ellipse', w: 0.2, h: 0.2, inner: 0.7 })!.areaA!, false);
   });
 
   test('a probe is added clear of the others, up to the most a sensor carries', () => {

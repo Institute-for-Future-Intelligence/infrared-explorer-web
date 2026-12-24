@@ -24,6 +24,7 @@ import {
   moveSensor,
   placedAs,
   resizeSensorProbe,
+  holeSensorProbe,
   resizeSensorRing,
   sensorProbes,
   sensorsToKeep,
@@ -32,9 +33,12 @@ import { confirmDelete } from '../thermometers/playerContextMenu';
 import { deleteFrameSelection, isToggleClick, selectionKeepers } from '../frameItemSelection';
 import SensorMarker, { SensorGrip } from './sensorMarker';
 import { sensorLabelPlace, spreadLabels } from './sensorLabels';
+import { usePillBoxes } from '../thermometers/thermometerLabels';
+import { usePlacedLineLabels } from '../profileLine/lineLabels';
 import SensorLibrary from './sensorLibrary';
 import SensorSettings from './sensorSettings';
 import SensorMenu, { SensorMenuAt } from './sensorMenu';
+import { useRatePer } from '../instruments/rateUnit';
 import { calibrationOf, frameOf, labelReading, liveReading, probeReadouts, ringReadouts } from './sensorReadings';
 import {
   addLengthScale,
@@ -152,6 +156,8 @@ const SensorLayer = ({
 }: Props) => {
   const sensors = useSensors(expId);
   const unit = useCommonStore((s) => s.temperatureUnit);
+  // The time unit a speed is written per: the recording's (instruments/rateUnit.ts).
+  const per = useRatePer(expId);
   // Which are selected is the frame's own selection, one with the thermometers, lines and notes.
   const selected = useSelectedSensors();
   const frameSelection = useCommonStore((s) => s.frameSelection);
@@ -235,7 +241,8 @@ const SensorLayer = ({
           if (!p.area) return false;
           const u = (at.fx - p.x) / (p.area.w / 2);
           const v = (at.fy - p.y) / (p.area.h / 2);
-          return p.area.shape === 'ellipse' ? u * u + v * v <= 1 : Math.abs(u) <= 1 && Math.abs(v) <= 1;
+          // (A ring's hole is inside it too: it is the probe's own.)
+          return p.area.shape !== 'rect' ? u * u + v * v <= 1 : Math.abs(u) <= 1 && Math.abs(v) <= 1;
         });
         if (probe >= 0) return { id: sensor.id, probe };
       }
@@ -314,8 +321,9 @@ const SensorLayer = ({
         next = resizeSensorRing(start, grip.sx, grip.sy, fx, fy, at.width, at.height, least, RING_SNAP);
       } else if (typeof grip === 'object') {
         // One probe of several: the probe itself, or a handle on its measuring area.
-        next =
-          grip.sx || grip.sy
+        next = grip.hole
+          ? holeSensorProbe(start, grip.probe, fx, fy)
+          : grip.sx || grip.sy
             ? resizeSensorProbe(start, grip.probe, grip.sx ?? 0, grip.sy ?? 0, fx, fy, at.width, at.height, MIN_AREA)
             : dragSensorProbe(start, grip.probe, fx, fy, at.width, at.height, MIN_SPAN);
       } else if (grip === 'p1') next = drag(start, 1, fx, fy);
@@ -350,6 +358,11 @@ const SensorLayer = ({
     document.addEventListener('touchmove', onTouchMove, { passive: false });
   };
 
+  // Where the thermometers' labels stand — the sensors' keep clear of them (thermometerLabels.ts) …
+  const thermometerLabels = usePillBoxes(turn);
+  // …and where the lines' labels stand, once those have kept clear of the thermometers'.
+  const lineLabels = usePlacedLineLabels();
+
   const frame = frameOf(buffer);
   const cal = calibrationOf(sensors);
   const laidOut = size.w > 0 && size.h > 0;
@@ -363,7 +376,7 @@ const SensorLayer = ({
       place,
       reading,
       name: sensorLabel(sensor, place),
-      readout: labelReading(sensor, reading.values, cal, unit),
+      readout: labelReading(sensor, reading.values, cal, unit, per),
     };
   });
   const labels = spreadLabels(
@@ -371,6 +384,7 @@ const SensorLayer = ({
     turn,
     size.w,
     size.h,
+    [...thermometerLabels, ...lineLabels],
   );
   // The selected last: on top, so their handles are never under another sensor.
   const order = shown

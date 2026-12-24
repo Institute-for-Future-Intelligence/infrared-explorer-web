@@ -12,7 +12,7 @@ import {
 } from 'recharts';
 import { SVGProps, useRef } from 'react';
 import useCommonStore, { DEFAULT_SCATTER_CHART_SETTINGS } from '../../../stores/common';
-import { ExperimentGraphOption, MeasuringAreaType, ScatterChartSettings, Thermometer } from '../../../types';
+import { ExperimentGraphOption, ScatterChartSettings, Thermometer } from '../../../types';
 import { CHART_MARGIN, Y_AXIS_WIDTH } from '../../../utils/constants';
 import { displayTemp, displayTempDelta, niceTemperatureAxis, temperatureSymbol } from '../../../utils/helpers';
 import { downloadCSV, exportElementToPNG, timestampedName } from '../../../utils/exporters';
@@ -31,6 +31,7 @@ import {
   hueOf,
 } from '../../../measure/core/colorTemp';
 import type { MeasureArea } from '../../../measure/core/regionSample';
+import { measureAreaOf } from '../../../utils/thermometerSpot';
 import ChartMenu from './chartMenu';
 import { useEmphasizedThermometers, useSeriesHover } from './chartEmphasis';
 import { useChartClose, useChartMaximize, useChartOverlay } from './useChartOverlay';
@@ -73,14 +74,7 @@ interface Dot {
 }
 
 // A thermometer's measuring area as the app's region (a point reads a small disc — see colorTemp.ts).
-const areaOf = (t: Thermometer): MeasureArea | undefined =>
-  t.measuringAreaType === MeasuringAreaType.Rectangle || t.measuringAreaType === MeasuringAreaType.Ellipse
-    ? {
-        kind: t.measuringAreaType === MeasuringAreaType.Rectangle ? 'rect' : 'ellipse',
-        w: t.measuringAreaWidth ?? 0.15,
-        h: t.measuringAreaHeight ?? 0.15,
-      }
-    : undefined;
+const areaOf = (t: Thermometer): MeasureArea | undefined => measureAreaOf(t);
 
 // The dot: filled with the colour it was read from, ringed white then dark so it shows on any background
 // (a white card's dot on the white panel, a black one's over the frame).

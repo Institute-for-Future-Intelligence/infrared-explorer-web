@@ -26,6 +26,8 @@ import {
   sensorSeries,
   shownValue,
 } from '../../../measure/core/virtualSensors';
+import { formatReading } from '../instruments/rateUnit';
+import type { RatePer } from '../instruments/rateUnit';
 
 /** A frame's temperatures, or null while it is not there (still loading, cut short, not a frame). */
 export function frameOf(buffer: ArrayBufferLike | undefined | null): DecodedFrame | null {
@@ -258,12 +260,16 @@ export function ringReadouts(
   });
 }
 
-/** "ΔT +3.2 °C": what the marker's label says after the sensor's name. A length scale says its length. */
+/**
+ * "ΔT +3.2 °C": what the marker's label says after the sensor's name. A length scale says its length.
+ * `per`: the recording's time unit, which a speed is written by (instruments/rateUnit.ts).
+ */
 export function labelReading(
   sensor: VirtualSensor,
   values: Record<string, number>,
   cal: SensorCalibration,
   unit: TemperatureUnit,
+  per: RatePer = 's',
 ): string {
   if (sensor.kind === 'scale') {
     const cm = sensorParam(sensor, 'lengthCm');
@@ -274,7 +280,7 @@ export function labelReading(
   if (sensorProbes(sensor).length >= 2) return `ΔT vs ${probeLetter(REFERENCE_PROBE)}`;
   const channel = labelChannel(sensor, values);
   if (!channel) return '';
-  const reading = `${channel.label} ${formatSensorValue(channel, values[channel.key], cal, isFahrenheit(unit))}`;
+  const reading = `${channel.label} ${formatReading(channel, values[channel.key], cal, isFahrenheit(unit), per)}`;
   // A reading that is of a set temperature says which — an isotherm's area is of what is past it, a front
   // is where the picture crosses it; alone, neither is a reading anyone can use (user, 2026-12-21: "是否应该
   // 显示设置的温度？", "前沿传感器也加上设定温度"). On the label only: a chart says it in its heading

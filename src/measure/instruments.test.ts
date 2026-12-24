@@ -128,7 +128,7 @@ describe('the list of instruments', () => {
   });
 
   test('a shape of a spot or of a path, and the forms that go with it', () => {
-    const spot = ['point', 'rect', 'ellipse'];
+    const spot = ['point', 'rect', 'ellipse', 'annulus'];
     const path = ['segment', 'polyline', 'arc', 'ring'];
     for (const kind of INSTRUMENT_KINDS) {
       const { shapeClass, forms } = INSTRUMENT_SPECS[kind];

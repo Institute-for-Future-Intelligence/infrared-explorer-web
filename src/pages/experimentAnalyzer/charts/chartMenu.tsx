@@ -20,6 +20,8 @@ import { FIT_CHOICES, FitChoice } from '../../../utils/curveFit';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { ChartOverlayControl, useChartClose, useChartOverlay } from './useChartOverlay';
 import { ChartHeading } from './chartHeading';
+import { RATE_PERS } from '../instruments/rateUnit';
+import type { RatePer } from '../instruments/rateUnit';
 
 /** Live chart-display controls shown in the menu (telelab parity). Optional — charts that
  * only need save actions can omit it and the menu falls back to save-only. Within `controls`,
@@ -53,6 +55,10 @@ export interface ChartControls {
   // Temperature axis over the whole recording instead of the current frame — profile plots only.
   wholeRecordingY?: boolean;
   onWholeRecordingY?: (v: boolean) => void;
+  // The time unit the chart's readings are written per — the dT/dt chart and a chart of speeds only: the
+  // recording's one pick (instruments/rateUnit.ts), which an instrument's own menu sets too.
+  timeUnit?: RatePer;
+  onTimeUnit?: (per: RatePer) => void;
   horizontalGrid: boolean;
   onHorizontalGrid: (v: boolean) => void;
   verticalGrid: boolean;
@@ -500,6 +506,19 @@ const ChartMenu = ({
                 <Slider min={1} max={10} step={0.5} value={controls.symbolSize} onChange={controls.onSymbolSize} />
               </div>
             </>
+          )}
+
+          {controls.onTimeUnit && (
+            <div className="chart-menu-control">
+              <span className="chart-menu-label">Time Unit:</span>
+              <Radio.Group
+                size="small"
+                optionType="button"
+                value={controls.timeUnit ?? 's'}
+                onChange={(e) => controls.onTimeUnit?.(e.target.value)}
+                options={RATE_PERS.map(({ per, name }) => ({ value: per, label: name }))}
+              />
+            </div>
           )}
 
           <div className="chart-menu-divider" />

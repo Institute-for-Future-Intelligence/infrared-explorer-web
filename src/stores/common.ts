@@ -375,6 +375,7 @@ export function analyzerSnapshotSig(snap: AnalysisEditSnapshot): string {
     x.measuringAreaType ?? null,
     x.measuringAreaWidth ?? null,
     x.measuringAreaHeight ?? null,
+    x.measuringAreaInner ?? null,
     // (Which readings it shows: a pick is an edit, and Ctrl+Z takes it back.)
     x.primary ?? null,
     x.log ?? null,
@@ -761,7 +762,8 @@ interface CommonStoreState {
   toggleReadingChart: (expId: string, key: string) => void;
   // Whether a reading's chart draws the instruments of one kind (its Show menu; ChartSettings.readingsHidden).
   toggleReadingChartKind: (expId: string, key: string, kind: string) => void;
-  // The time unit every thermometer's dT/dt is written per (ChartSettings.ratePer).
+  // The time unit every reading counted per time — a thermometer's dT/dt, a sensor's speed — is written per
+  // (ChartSettings.ratePer).
   setRatePer: (expId: string, per: 's' | 'min' | 'h') => void;
   // The same for a chart laid over the player: it fills the whole frame instead of its half, and any other
   // chart up there steps aside meanwhile. Session-only too; cleared when that chart is turned off, whenever

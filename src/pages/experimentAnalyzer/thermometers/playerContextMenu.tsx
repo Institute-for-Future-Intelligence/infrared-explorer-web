@@ -1,6 +1,7 @@
 import type { MenuProps } from 'antd';
 import { Checkbox, Modal } from 'antd';
-import { MeasuringAreaType, ProfileLine, Thermometer } from '../../../types';
+import { ProfileLine, Thermometer } from '../../../types';
+import type { MeasuringAreaPick } from '../../../utils/thermometerSpot';
 import useCommonStore, { FrameHideKind, lineHideKind } from '../../../stores/common';
 import { arcSubmenuItems, flowArrowsItem, flowOutlineItem, measuringAreaSubmenuItem } from './measuringAreaMenu';
 import { MENU_ICONS } from '../../../components/menuIcons';
@@ -84,6 +85,7 @@ export const sameMenuTarget = (a: Thermometer | undefined, b: Thermometer | unde
   a?.y === b?.y &&
   a?.measuringAreaWidth === b?.measuringAreaWidth &&
   a?.measuringAreaHeight === b?.measuringAreaHeight &&
+  a?.measuringAreaInner === b?.measuringAreaInner &&
   a?.primary === b?.primary &&
   a?.log === b?.log;
 
@@ -127,7 +129,7 @@ interface MenuArgs {
   canAddAnnotation: boolean;
   onAdd: () => void;
   onAddAnnotation: () => void;
-  onPickMeasuringArea: (type: MeasuringAreaType) => void;
+  onPickMeasuringArea: (area: MeasuringAreaPick) => void;
   // A thermometer's Type: turn it into a sensor that reads the same place (instruments/instrumentType.ts).
   // The thermometer is then gone, and the player closes this menu. Absent → not offered.
   onPickThermometerType?: (kind: InstrumentKind) => void;

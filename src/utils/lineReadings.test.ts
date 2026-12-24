@@ -58,9 +58,9 @@ const close = (a: number, b: number, by: number) => assert.ok(Math.abs(a - b) <=
 const keys = (line: ProfileLine) => lineReadingChannels(line).map((c) => c.key);
 
 describe('the readings a line’s label can show', () => {
-  test('a straight thermoruler’s two, a thermoprotractor’s five, a heat flow arrow’s five; a folded ruler’s none', () => {
+  test('a straight thermoruler’s two, a thermoprotractor’s six, a heat flow arrow’s five; a folded ruler’s none', () => {
     assert.deepEqual(keys(ruler), ['mean', 'grad']);
-    assert.deepEqual(keys(protractor), ['mean', 'range', 'hot', 'max', 'min']);
+    assert.deepEqual(keys(protractor), ['mean', 'range', 'hot', 'cold', 'max', 'min']);
     assert.deepEqual(keys(arrow), ['drop', 'grad', 'dir', 'mean', 'q']);
     assert.deepEqual(keys(folded), []);
     assert.ok(isStraightRuler(ruler) && !isStraightRuler(folded) && !isStraightRuler(protractor));
@@ -125,20 +125,23 @@ describe('what each reads on one frame', () => {
     assert.ok(Number.isNaN(lineValues(ruler, null, NO_SCALE).grad));
   });
 
-  test('a thermoprotractor: hottest and coldest along its arc, and where the hottest is from A', () => {
+  test('a thermoprotractor: hottest and coldest along its arc, and where each is from A', () => {
     const whole = readArc(frame, circle)!;
     // 40 px either side of the middle (28 °C): 24 °C at its left, 32 °C at its right — where the arc starts.
     close(whole.max, 32, 0.15);
     close(whole.min, 24, 0.15);
     close(whole.range, whole.max - whole.min, 1e-9);
     close(whole.hot, 0, 2);
+    // …and the coldest half a turn on (the foot of a round arc on an even slope is as flat as its top).
+    close(whole.cold, 180, 15);
     close(whole.hotAt.x, 0.75, 0.01);
     close(whole.coldAt.x, 0.25, 0.01);
-    assert.deepEqual(Object.keys(lineValues(protractor, frame, NO_SCALE)), ['range', 'hot', 'max', 'min']);
+    assert.deepEqual(Object.keys(lineValues(protractor, frame, NO_SCALE)), ['range', 'hot', 'cold', 'max', 'min']);
     // An arc that starts at the cold side: the hottest is half a turn along it (the top of a round arc on
     // an even slope is flat — a few pixels read alike — so to within some degrees).
     const from = readArc(frame, { ...circle, start: 180, sweep: 270 })!;
     close(from.hot, 180, 15);
+    close(from.cold, 0, 2);
     close(from.max, 32, 0.15);
     assert.equal(readArc(null, circle), null);
     // Where the frame has no reading there is none to find.
@@ -163,12 +166,14 @@ describe('what each reads on one frame', () => {
 });
 
 describe('a reading as it is written', () => {
-  const arcValues = { range: 3.21, hot: 134.6, max: 31.94, min: 24.04 };
+  const arcValues = { range: 3.21, hot: 134.6, cold: 311.2, max: 31.94, min: 24.04 };
   const flowValues = { drop: 1.23, grad: 0.0984, dir: 179.6, mean: 23.44, q: 19684.3 };
 
   test('a thermoprotractor’s, under their symbols', () => {
     assert.equal(lineReadingText(protractor, 'range', arcValues, NO_SCALE, C), 'ΔT 3.2 °C');
-    assert.equal(lineReadingText(protractor, 'hot', arcValues, NO_SCALE, C), 'θ 135°');
+    // The two angles are named after the temperature each is the place of.
+    assert.equal(lineReadingText(protractor, 'hot', arcValues, NO_SCALE, C), 'θ(Tmax) 135°');
+    assert.equal(lineReadingText(protractor, 'cold', arcValues, NO_SCALE, C), 'θ(Tmin) 311°');
     assert.equal(lineReadingText(protractor, 'max', arcValues, NO_SCALE, C), 'Tmax 31.9 °C');
     assert.equal(lineReadingText(protractor, 'min', arcValues, NO_SCALE, C), 'Tmin 24.0 °C');
     // In Fahrenheit a temperature moves and a difference only scales.

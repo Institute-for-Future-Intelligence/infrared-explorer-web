@@ -867,6 +867,7 @@ const SceneView = ({
               t.measuringAreaType ?? null,
               t.measuringAreaWidth ?? null,
               t.measuringAreaHeight ?? null,
+              t.measuringAreaInner ?? null,
             ]
           : null;
       }),
@@ -876,12 +877,14 @@ const SceneView = ({
     () =>
       (
         JSON.parse(thermometerKey) as (
-          | [string, string, number, number, string | null, number | null, number | null]
+          | [string, string, number, number, string | null, number | null, number | null, number | null]
           | null
         )[]
       )
-        .filter((t): t is [string, string, number, number, string | null, number | null, number | null] => !!t)
-        .map(([id, name, x, y, type, w, h]) => ({
+        .filter(
+          (t): t is [string, string, number, number, string | null, number | null, number | null, number | null] => !!t,
+        )
+        .map(([id, name, x, y, type, w, h, inner]) => ({
           id,
           name,
           thermometer: {
@@ -890,6 +893,7 @@ const SceneView = ({
             measuringAreaType: (type ?? undefined) as LiveThermometer['thermometer']['measuringAreaType'],
             measuringAreaWidth: w ?? undefined,
             measuringAreaHeight: h ?? undefined,
+            measuringAreaInner: inner ?? undefined,
           },
         })),
     [thermometerKey],

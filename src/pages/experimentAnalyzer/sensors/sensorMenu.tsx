@@ -13,7 +13,6 @@ import {
   SensorFrame,
   VirtualSensor,
   addSensorProbe,
-  formatSensorValue,
   primaryChannel,
   probeLetter,
   removeSensorProbe,
@@ -21,6 +20,7 @@ import {
   sensorParam,
   sensorProbes,
   shapeSensorProbe,
+  shownValue,
   shapeSensorRing,
   withPrimary,
 } from '../../../measure/core/virtualSensors';
@@ -34,8 +34,10 @@ import {
   renameItem,
   selectionMenuItems,
   settingsItem,
+  timeUnitItem,
   typeItem as typeMenuItem,
 } from '../instruments/instrumentMenu';
+import { formatReading, isPerTime, useRatePer } from '../instruments/rateUnit';
 import { pickType } from '../instruments/instrumentType';
 import { calibrationOf, isFahrenheit, liveReading, noClock as hasNoClock, waitsFor } from './sensorReadings';
 import { addLengthScale, hasSettings, updateSensor, useSensorUi, useSensors } from './sensorStore';
@@ -97,6 +99,8 @@ const SensorMenu = ({
 }: Props) => {
   const sensors = useSensors(expId);
   const unit = useCommonStore((s) => s.temperatureUnit);
+  // The time unit a speed is written per: the recording's (instruments/rateUnit.ts).
+  const per = useRatePer(expId);
   const place = at ? sensors.findIndex((s) => s.id === at.id) : -1;
   const sensor = place >= 0 ? sensors[place] : undefined;
 
@@ -198,7 +202,7 @@ const SensorMenu = ({
               <b>{channel.label}</b> {channel.name}
             </>
           ),
-          note: why ? '—' : formatSensorValue(channel, values[channel.key], cal, isFahrenheit(unit)),
+          note: why ? '—' : formatReading(channel, values[channel.key], cal, isFahrenheit(unit), per),
           disabled: !!why,
           title: why ?? 'Show this reading on the label',
         };
@@ -224,7 +228,7 @@ const SensorMenu = ({
   const shape: (MenuItem | null | false)[] = [];
   if (probe != null) {
     shape.push(
-      radioSubmenu<'point' | 'rect' | 'ellipse'>({
+      radioSubmenu<'point' | 'rect' | 'ellipse' | 'ring'>({
         key: 'probeArea',
         label: `Measuring Area (${probeLetter(probe)})`,
         icon: MENU_ICONS.measuringArea,
@@ -233,6 +237,8 @@ const SensorMenu = ({
           { value: 'point', label: 'Point' },
           { value: 'rect', label: 'Rectangle' },
           { value: 'ellipse', label: 'Ellipse' },
+          // (As a thermometer's: an ellipse with a hole in its middle, of which the band is read.)
+          { value: 'ring', label: 'Ring' },
         ],
         onPick: (area) => updateSensor(expId, shapeSensorProbe(sensor, probe, area)),
       }),
@@ -315,6 +321,13 @@ const SensorMenu = ({
       ]
     : [];
 
+  // The time unit, while its label shows a reading counted per time — a front's or a tracked spot's speed:
+  // the recording's one pick, the same a thermometer's dT/dt is written by.
+  const shownChannel = primaryChannel(sensor);
+  const timeUnit =
+    shownChannel && isPerTime(shownChannel.quantity) && !noClock
+      ? timeUnitItem(expId, shownValue(shownChannel.quantity, 0, calibrationOf(sensors), isFahrenheit(unit)).unit)
+      : null;
   // A length scale's one number: the real length it stands for. The window it is typed in is its settings'.
   const lengthItem: MenuItem = {
     key: 'length',
@@ -333,7 +346,7 @@ const SensorMenu = ({
       ? selectionMenuItems(selection.count, selection.onDelete)
       : instrumentMenuItems({
           title: instrumentTitle(instrument),
-          read: [typeItem, locateItem, followItem, readingItem],
+          read: [typeItem, locateItem, followItem, readingItem, timeUnit],
           shape,
           display,
           // (A length scale is "the length scale": it has no label to rename. And it is set up with one

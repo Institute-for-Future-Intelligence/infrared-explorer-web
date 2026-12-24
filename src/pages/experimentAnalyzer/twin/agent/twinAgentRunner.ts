@@ -16,6 +16,7 @@ import { create } from 'zustand';
 import type { Experiment, QaModel, TwinBuildingRecord } from '../../../../types';
 import useCommonStore from '../../../../stores/common';
 import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from '../../../../utils/constants';
+import { measuringAreaPick } from '../../../../utils/thermometerSpot';
 import { cameraMeanGapSec, formatFrameClock, isCameraTimed, lastFrameIndexOf } from '../../../../utils/frameTime';
 import { peekFrameIndex } from '../../../../utils/frameIndexLoader';
 import {
@@ -199,7 +200,7 @@ function opening(exp: Experiment, motion: CameraMotion, instructions: string): s
       const name = t.name?.trim() || `T${i + 1}`;
       const area =
         t.measuringAreaType && t.measuringAreaType !== 'point'
-          ? ` (${t.measuringAreaType}, ${Math.round((t.measuringAreaWidth ?? 0) * IR_ARRAY_WIDTH)} × ${Math.round((t.measuringAreaHeight ?? 0) * IR_ARRAY_HEIGHT)} px)`
+          ? ` (${measuringAreaPick(t)}, ${Math.round((t.measuringAreaWidth ?? 0) * IR_ARRAY_WIDTH)} × ${Math.round((t.measuringAreaHeight ?? 0) * IR_ARRAY_HEIGHT)} px)`
           : '';
       return `${name} at grid pixel (${(t.x * IR_ARRAY_WIDTH).toFixed(1)}, ${(t.y * IR_ARRAY_HEIGHT).toFixed(1)})${area}`;
     })

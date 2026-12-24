@@ -250,6 +250,7 @@ export const useThermometers = (expId: string): Thermometer[] => {
             t.measuringAreaType ?? '',
             t.measuringAreaWidth ?? '',
             t.measuringAreaHeight ?? '',
+            t.measuringAreaInner ?? '',
             t.primary ?? '',
             (t.log ?? []).join(','),
           ].join('|')

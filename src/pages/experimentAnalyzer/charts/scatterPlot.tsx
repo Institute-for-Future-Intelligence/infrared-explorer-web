@@ -203,7 +203,9 @@ const ScatterPlot = ({ expId, thermometersId, type, thermalData, alone = false, 
   const positionsKey = thermometersId
     .map((id) => {
       const t = thermometerMap.get(id);
-      return t ? `${id}:${t.x},${t.y},${t.measuringAreaType},${t.measuringAreaWidth},${t.measuringAreaHeight}` : id;
+      return t
+        ? `${id}:${t.x},${t.y},${t.measuringAreaType},${t.measuringAreaWidth},${t.measuringAreaHeight},${t.measuringAreaInner}`
+        : id;
     })
     .join('|');
   // Per-thermometer std dev plus the global temperature range across ALL frames. Computing the

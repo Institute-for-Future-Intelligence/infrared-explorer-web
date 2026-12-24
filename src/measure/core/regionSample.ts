@@ -1,8 +1,9 @@
 /*
  * Region-average temperature sampling for the thermometer "measuring area"
  * feature (legacy parity, Workstream B): a thermometer probe
- * can measure a single point (default), a rectangle, or an ellipse; the reading
- * is the MEAN temperature over the covered thermal-grid cells.
+ * can measure a single point (default), a rectangle, an ellipse, or a ring —
+ * an ellipse with a hole of its own shape in its middle (since 2026-12-22);
+ * the reading is the MEAN temperature over the covered thermal-grid cells.
  *
  * Pure + decoupled from the frame source: callers pass a `getCelsius(px,py)`
  * accessor over an integer WxH grid, so the SAME math serves both the live view
@@ -14,20 +15,50 @@
  *
  * Coordinates are NORMALIZED (0..1) fractions of the image, matching
  * ThermometerProbe.{x,y}. Area extents {w,h} are the FULL normalized
- * width/height of the box (ellipse: its bounding box).
+ * width/height of the box (ellipse and ring: the bounding box of the outline).
  */
 
 /** Thermometer measuring-area shape. `point` = the classic single-pixel read. */
-export type MeasureAreaKind = 'point' | 'rect' | 'ellipse';
+export type MeasureAreaKind = 'point' | 'rect' | 'ellipse' | 'ring';
 
-/** Rectangle/ellipse measuring area: full normalized width/height, centered on the probe. */
+/** Rectangle/ellipse/ring measuring area: full normalized width/height, centered on the probe. */
 export interface MeasureArea {
   kind: MeasureAreaKind;
   /** Full normalized width (0..1); ignored for `point`. */
   w: number;
   /** Full normalized height (0..1); ignored for `point`. */
   h: number;
+  /**
+   * A ring's hole, as a part of its outline (0..1 of each radius: the hole is
+   * the outline's own ellipse, made smaller). Read through {@link ringInner};
+   * ignored for every other kind.
+   */
+  inner?: number;
 }
+
+/** The hole of a ring that says nothing of its own: half the outline, each way. */
+export const RING_INNER = 0.5;
+/** How small and how large a ring's hole may be: there is always a hole, and always a band. */
+export const RING_INNER_MIN = 0.1;
+export const RING_INNER_MAX = 0.9;
+
+/** A ring's hole as it is read: the one it carries, kept within what a ring may have. */
+export const ringInner = (inner: number | null | undefined): number =>
+  typeof inner === 'number' && Number.isFinite(inner)
+    ? Math.min(RING_INNER_MAX, Math.max(RING_INNER_MIN, inner))
+    : RING_INNER;
+
+/**
+ * An area's shape for a reader that knows no rings (the AI's sensors, whose
+ * sandbox reads a point, a rectangle or an ellipse): a ring is told as the
+ * ellipse it is the rim of.
+ */
+export const outlineKind = (kind: MeasureAreaKind): 'point' | 'rect' | 'ellipse' =>
+  kind === 'ring' ? 'ellipse' : kind;
+
+/** The hole of an area as the cell loop tests it: 0 for anything but a ring. */
+const holeOf = (area: MeasureArea): number =>
+  area.kind === 'ring' ? ringInner(area.inner) : 0;
 
 /** The default (classic) single-point measuring area. */
 export const POINT_AREA: MeasureArea = {kind: 'point', w: 0, h: 0};
@@ -47,6 +78,8 @@ export const AREA_SEED_NORM = 0.15;
  * - `rect`: every cell whose center lies within the box (±w/2, ±h/2).
  * - `ellipse`: every cell whose center lies inside the ellipse inscribed in that
  *   box, i.e. (dx/rx)^2 + (dy/ry)^2 <= 1.
+ * - `ring`: the cells of that ellipse whose center is not in its hole, i.e.
+ *   inner^2 <= (dx/rx)^2 + (dy/ry)^2 <= 1.
  *
  * Cells returning a non-finite temperature (off-image / bad read) are skipped.
  * Returns NaN when the area covers no valid cell (e.g. fully off-grid). Always
@@ -76,15 +109,19 @@ export function regionAverageCelsius(
   // Guard the ellipse test against a zero half-extent (a line/point drag).
   const rx = halfW > 0 ? halfW : 0.5;
   const ry = halfH > 0 ? halfH : 0.5;
+  const round = area.kind === 'ellipse' || area.kind === 'ring';
+  const hole = holeOf(area);
+  const hole2 = hole * hole;
 
   let sum = 0;
   let n = 0;
   for (let py = y0; py <= y1; py++) {
     for (let px = x0; px <= x1; px++) {
-      if (area.kind === 'ellipse') {
+      if (round) {
         const dx = (px + 0.5 - ccx) / rx;
         const dy = (py + 0.5 - ccy) / ry;
-        if (dx * dx + dy * dy > 1) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 > 1 || d2 < hole2) {
           continue;
         }
       }
@@ -175,6 +212,9 @@ function clampIndex(v: number, size: number): number {
  * centre cell read when no cell qualifies. A point or a degenerate area has no
  * spec — it reads one pixel, which the pixel read covers.
  *
+ * A ring's spec says its hole (`inner`), which the flat form a native reader
+ * takes does not carry: a ring is not handed to one ({@link flattenRegionSpecs}).
+ *
  * Over the same frame a native reader walking this spec in the same order
  * (rows outward, cells along a row, each value through the one centi-kelvin
  * formula as a 32-bit float, summed as a double) gives the same bits as
@@ -193,6 +233,8 @@ export interface RegionSpec {
   /** The centre cell (clamped), read when the box keeps no cell. */
   cx: number;
   cy: number;
+  /** A ring's hole, as a part of each radius; 0 (or absent) for no hole. */
+  inner?: number;
 }
 
 /** Numbers per region in the flat form a bridge call carries ({@link flattenRegionSpecs}). */
@@ -214,24 +256,28 @@ export function regionSpec(
     return null;
   }
   const {halfW, halfH, x0, x1, y0, y1} = regionBox(ccx, ccy, area, gridW, gridH);
+  const hole = holeOf(area);
   return {
     x0,
     y0,
     x1,
     y1,
-    ellipse: area.kind === 'ellipse',
+    ellipse: area.kind === 'ellipse' || area.kind === 'ring',
     ccx,
     ccy,
     rx: halfW > 0 ? halfW : 0.5,
     ry: halfH > 0 ? halfH : 0.5,
     cx: clampIndex(Math.round(ccx), gridW),
     cy: clampIndex(Math.round(ccy), gridH),
+    ...(hole > 0 ? {inner: hole} : {}),
   };
 }
 
 /**
  * The specs as one flat number list, {@link REGION_SPEC_NUMBERS} a region, in
- * field order (ellipse as 1 / 0) — what the native call takes.
+ * field order (ellipse as 1 / 0) — what the native call takes. It has no place
+ * for a ring's hole: whoever calls a native reader leaves the rings out
+ * (playbackSeries.ts sweepRegions) and reads them where the frame is in JS.
  */
 export function flattenRegionSpecs(specs: ReadonlyArray<RegionSpec>): number[] {
   const out: number[] = [];

@@ -13,6 +13,7 @@
 
 import { MeasuringAreaType, TemperatureUnit, Thermometer } from '../types';
 import { ThermometerSpot, retiredSensors, thermometerAsSensor } from '../measure/core/instruments';
+import { MeasureArea, RING_INNER, ringInner } from '../measure/core/regionSample';
 import { RETIRED_SENSOR_KINDS } from '../measure/core/virtualSensors';
 import type { VirtualSensor } from '../measure/core/virtualSensors';
 import { validColorIndex } from './constants';
@@ -22,24 +23,91 @@ const AREA_OF: Record<string, ThermometerSpot['area']> = {
   [MeasuringAreaType.Rectangle]: 'rect',
   [MeasuringAreaType.Ellipse]: 'ellipse',
 };
+// (A ring is kept as the ellipse it is the rim of, with its hole beside it: isRing.)
 const AREA_TYPE: Record<ThermometerSpot['area'], MeasuringAreaType> = {
   point: MeasuringAreaType.Point,
   rect: MeasuringAreaType.Rectangle,
   ellipse: MeasuringAreaType.Ellipse,
+  ring: MeasuringAreaType.Ellipse,
 };
 // (A measuring area with no size written is 0.15 of the frame each way: temperatureReader.ts.)
 const DEFAULT_AREA = 0.15;
 
-type Placed = Pick<Thermometer, 'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight'>;
+export type Placed = Pick<
+  Thermometer,
+  'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight' | 'measuringAreaInner'
+>;
+
+type Shaped = Pick<Thermometer, 'measuringAreaType' | 'measuringAreaInner'>;
+
+/**
+ * Whether a thermometer's measuring area is a ring: an ellipse with a hole in its middle, of which the
+ * band between the two is read. It is kept as that — `measuringAreaType: 'ellipse'` and the hole,
+ * `measuringAreaInner` — so that a reader that knows no ring still has the ellipse it is the rim of.
+ */
+export const isRing = (t: Shaped): boolean =>
+  t.measuringAreaType === MeasuringAreaType.Ellipse &&
+  typeof t.measuringAreaInner === 'number' &&
+  Number.isFinite(t.measuringAreaInner);
+
+/** A measuring area as a thermometer's menu offers it: one of the kept types, or a ring. */
+export type MeasuringAreaPick = MeasuringAreaType | 'ring';
+
+/** Which of them a thermometer's measuring area is. */
+export const measuringAreaPick = (t: Shaped): MeasuringAreaPick =>
+  isRing(t) ? 'ring' : (t.measuringAreaType ?? MeasuringAreaType.Point);
+
+/**
+ * A thermometer's area fields once `pick` is its measuring area: the size it had (the usual one where it
+ * had none), and a hole — the usual one, the core's RING_INNER — on a ring alone.
+ */
+export const measuringAreaFields = (
+  pick: MeasuringAreaPick,
+  t: Pick<Thermometer, 'measuringAreaWidth' | 'measuringAreaHeight'>,
+): Required<Pick<Thermometer, 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight'>> &
+  Pick<Thermometer, 'measuringAreaInner'> => ({
+  measuringAreaType: pick === 'ring' ? MeasuringAreaType.Ellipse : pick,
+  measuringAreaWidth: t.measuringAreaWidth ?? DEFAULT_AREA,
+  measuringAreaHeight: t.measuringAreaHeight ?? DEFAULT_AREA,
+  measuringAreaInner: pick === 'ring' ? RING_INNER : undefined,
+});
+
+/**
+ * The measuring area a name stands for, from whoever names one in words — the Lab Assistant's
+ * add_thermometer, whose model answers with a string: an area, or null for a point and for a word that is
+ * no area (which is then never written to a thermometer as its type).
+ */
+export const areaPickNamed = (name: string | undefined): Exclude<MeasuringAreaPick, MeasuringAreaType.Point> | null =>
+  name === MeasuringAreaType.Rectangle || name === MeasuringAreaType.Ellipse || name === 'ring' ? name : null;
 
 /** A thermometer's place and measuring area, as the core reads them. */
-export const spotOfThermometer = (t: Placed): ThermometerSpot => ({
-  x: t.x,
-  y: t.y,
-  area: (t.measuringAreaType && AREA_OF[t.measuringAreaType]) || 'point',
-  width: t.measuringAreaWidth ?? DEFAULT_AREA,
-  height: t.measuringAreaHeight ?? DEFAULT_AREA,
-});
+export const spotOfThermometer = (t: Placed): ThermometerSpot => {
+  const ring = isRing(t);
+  return {
+    x: t.x,
+    y: t.y,
+    area: ring ? 'ring' : (t.measuringAreaType && AREA_OF[t.measuringAreaType]) || 'point',
+    width: t.measuringAreaWidth ?? DEFAULT_AREA,
+    height: t.measuringAreaHeight ?? DEFAULT_AREA,
+    ...(ring ? { inner: ringInner(t.measuringAreaInner) } : {}),
+  };
+};
+
+/**
+ * A thermometer's measuring area as the thermometer's own sampler takes it (the core's regionSample.ts):
+ * its rectangle, its ellipse or its ring. Undefined at a point.
+ */
+export const measureAreaOf = (t: Placed): MeasureArea | undefined => {
+  const spot = spotOfThermometer(t);
+  return spot.area === 'point'
+    ? undefined
+    : {
+        kind: spot.area,
+        w: spot.width,
+        h: spot.height,
+        ...(spot.inner != null ? { inner: spot.inner } : {}),
+      };
+};
 
 /** The core's place and measuring area as a thermometer's own fields (a point carries no area fields). */
 export const thermometerOfSpot = (spot: ThermometerSpot): Placed =>
@@ -51,6 +119,7 @@ export const thermometerOfSpot = (spot: ThermometerSpot): Placed =>
         measuringAreaType: AREA_TYPE[spot.area],
         measuringAreaWidth: spot.width,
         measuringAreaHeight: spot.height,
+        ...(spot.area === 'ring' ? { measuringAreaInner: ringInner(spot.inner) } : {}),
       };
 
 /** What a thermometer is read as a sensor from: its place, its measuring area and its two picks. */

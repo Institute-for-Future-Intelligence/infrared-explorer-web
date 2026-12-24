@@ -23,6 +23,7 @@ import {
 } from '../../../types';
 import { useMappingIndex } from '../hooks';
 import { getThermometerValue } from '../../../utils/temperatureReader';
+import { MeasuringAreaPick, areaPickNamed, measuringAreaFields } from '../../../utils/thermometerSpot';
 import { cleanRotation, nextRotation, type PictureRotation } from '../../../measure/core/pictureRotation';
 import { useFrameRotation } from '../../../measure/frameRotation';
 import { FRAME_TURN_ATTR } from '../../../measure/framePointer';
@@ -981,16 +982,13 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
     return id;
   };
 
-  // Set the selected thermometer's measuring-area type, then refresh its reading from the current
-  // frame (the player holds the thermal buffer that updateThermoemterByPosition reads).
-  const onPickMeasuringArea = (type: MeasuringAreaType) => {
+  // Set the selected thermometer's measuring area — a point, a rectangle, an ellipse or a ring — then
+  // refresh its reading from the current frame (the player holds the thermal buffer that
+  // updateThermoemterByPosition reads).
+  const onPickMeasuringArea = (area: MeasuringAreaPick) => {
     if (!menuTarget) return;
-    const { id: tId, x, y, measuringAreaWidth, measuringAreaHeight } = menuTarget;
-    useCommonStore.getState().updateThermometer(tId, {
-      measuringAreaType: type,
-      measuringAreaWidth: measuringAreaWidth ?? 0.15,
-      measuringAreaHeight: measuringAreaHeight ?? 0.15,
-    });
+    const { id: tId, x, y } = menuTarget;
+    useCommonStore.getState().updateThermometer(tId, measuringAreaFields(area, menuTarget));
     updateThermoemterByPosition(tId, x, y);
   };
 
@@ -2705,12 +2703,9 @@ const ImagePlayer = ({ experiment, onReset }: Props) => {
         // so the probe is marked AI-placed.
         const id = await playerOpsRef.current.addThermometerAt(x, y, true);
         const store = useCommonStore.getState();
-        if (id && areaType && areaType !== 'point') {
-          store.updateThermometer(id, {
-            measuringAreaType: areaType as MeasuringAreaType,
-            measuringAreaWidth: 0.15,
-            measuringAreaHeight: 0.15,
-          });
+        const area = areaPickNamed(areaType);
+        if (id && area) {
+          store.updateThermometer(id, measuringAreaFields(area, {}));
           playerOpsRef.current.updateThermoemterByPosition(id, x, y);
         }
         return id;

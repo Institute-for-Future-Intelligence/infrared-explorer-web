@@ -1,7 +1,20 @@
 import { conductivityOf, lineReading, lineReadingText, lineValues } from '../../../utils/lineReadings';
 import { calibrationOf } from '../sensors/sensorReadings';
 import { useSensors } from '../sensors/sensorStore';
-import { CSSProperties, PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useState } from 'react';
+import {
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import HungLabel from './hungLabel';
+import { LineLabelOf, settleLineLabels } from './lineLabels';
+import { boxPoly } from '../instruments/labelGeometry';
+import { usePillBoxes } from '../thermometers/thermometerLabels';
+import { useFrameRotation } from '../../../measure/frameRotation';
 import {
   BAND_FILL,
   BLOCK_CLEARANCE,
@@ -256,6 +269,17 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
     return () => ro.disconnect();
   }, [mounted]);
 
+  // The lines' labels keep clear of the thermometers' and of one another
+  // (lineLabels.ts). They are read off the layer after every render — whatever a label says, and so how
+  // large it is, changes with the frame — and each is told how far from its own place it stands.
+  const frameTurn = useFrameRotation((s) => s.rotation);
+  const thermometerLabels = usePillBoxes(frameTurn);
+  const inTheWay = useMemo(() => thermometerLabels.map(boxPoly), [thermometerLabels]);
+  useLayoutEffect(() => {
+    settleLineLabels(svgRef.current, inTheWay, size.w, size.h);
+  });
+  useEffect(() => () => settleLineLabels(null, [], 0, 0), []);
+
   // While arming a hand-draw, Escape cancels the gesture and disarms (drops the in-progress preview).
   useLayoutEffect(() => {
     if (!drawMode) return;
@@ -483,39 +507,37 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
               onEnter: () => hoverProfileLine(line.id),
               onLeave: () => hoverProfileLine(null),
             };
+            // (Its label says which line it is the label of to the layer: lineLabels.ts.)
             if (path) {
               // (T(r) plots it with the straight thermorulers, so the chart's hover has a dot on it too.)
               const at = hoveredPos != null ? linePointAt(line, hoveredPos) : null;
               return (
-                <PathMarker
-                  key={line.id}
-                  path={path}
-                  {...marker}
-                  stats={lineStats(frame, line, unit)}
-                  probe={at ? { x: at.fx * w, y: at.fy * h } : null}
-                />
+                <LineLabelOf.Provider key={line.id} value={line.id}>
+                  <PathMarker
+                    path={path}
+                    {...marker}
+                    stats={lineStats(frame, line, unit)}
+                    probe={at ? { x: at.fx * w, y: at.fy * h } : null}
+                  />
+                </LineLabelOf.Provider>
               );
             }
-            return arc ? (
-              <ArcMarker
-                key={line.id}
-                arc={arc}
-                {...marker}
-                reading={lineReading(line)}
-                hoveredRing={hovered ? hoveredRing : null}
-                onRing={(ring) => hoverProfileLine(line.id, ring)}
-                probeAngle={hoveredAngle}
-                probeRadius={hoveredRadius}
-              />
-            ) : (
-              <FlowMarker
-                key={line.id}
-                flow={flow!}
-                {...marker}
-                reading={lineReading(line)}
-                cal={cal}
-                k={conductivityOf(line)}
-              />
+            return (
+              <LineLabelOf.Provider key={line.id} value={line.id}>
+                {arc ? (
+                  <ArcMarker
+                    arc={arc}
+                    {...marker}
+                    reading={lineReading(line)}
+                    hoveredRing={hovered ? hoveredRing : null}
+                    onRing={(ring) => hoverProfileLine(line.id, ring)}
+                    probeAngle={hoveredAngle}
+                    probeRadius={hoveredRadius}
+                  />
+                ) : (
+                  <FlowMarker flow={flow!} {...marker} reading={lineReading(line)} cal={cal} k={conductivityOf(line)} />
+                )}
+              </LineLabelOf.Provider>
             );
           }
           const x1 = line.x1 * w;
@@ -582,57 +604,59 @@ const ProfileLineOverlay = ({ expId, buffer }: Props) => {
                   The series colour names the ruler, as in the app; the selected pill turns amber with dark
                   text like a selected thermometer's. */}
               <g transform={`translate(${f(cx)},${f(cy)}) rotate(${f(angle)})`}>
-                <rect
-                  // The pill is part of the ruler to the pointer, as the protractor's and the arrow's is: it
-                  // moves the ruler, and a right-click on it opens the ruler's menu.
-                  className="profile-line-hit"
-                  x={-nameW / 2 - PILL_PAD_X}
-                  y={labelCy - PILL_H / 2}
-                  width={nameW + 2 * PILL_PAD_X}
-                  height={PILL_H}
-                  rx={PILL_R}
-                  fill={selected ? SELECTED : LABEL_BG}
-                  style={{ pointerEvents: 'all', cursor: 'move' }}
-                  onPointerDown={(e) => startDrag(e, line, 'line')}
-                  onContextMenu={() => selectFrameItem('profileLines', line.id, 'ensure')}
-                />
-                <text
-                  // (It reads along the ruler, whichever way up the frame is shown: its turn is its
-                  // group's — App.css `.frame-turn svg text`.)
-                  className="frame-turn-own"
-                  x={0}
-                  y={labelCy}
-                  dominantBaseline="central"
-                  textAnchor="middle"
-                  fontSize={LABEL_FONT}
-                  fill={selected ? '#1f1600' : color}
-                  style={labelTextStyle}
-                >
-                  {name}
-                </text>
-                {stats && (
-                  <>
-                    <rect
-                      x={-statsW / 2 - STATS_PAD}
-                      y={statsCy - statsH / 2}
-                      width={statsW + 2 * STATS_PAD}
-                      height={statsH}
-                      fill={LABEL_BG}
-                    />
-                    <text
-                      className="frame-turn-own"
-                      x={0}
-                      y={statsCy}
-                      dominantBaseline="central"
-                      textAnchor="middle"
-                      fontSize={LABEL_FONT}
-                      fill={color}
-                      style={statsTextStyle}
-                    >
-                      {stats}
-                    </text>
-                  </>
-                )}
+                <HungLabel id={line.id} ax={0} ay={0} slide={length / 2}>
+                  <rect
+                    // The pill is part of the ruler to the pointer, as the protractor's and the arrow's is: it
+                    // moves the ruler, and a right-click on it opens the ruler's menu.
+                    className="profile-line-hit"
+                    x={-nameW / 2 - PILL_PAD_X}
+                    y={labelCy - PILL_H / 2}
+                    width={nameW + 2 * PILL_PAD_X}
+                    height={PILL_H}
+                    rx={PILL_R}
+                    fill={selected ? SELECTED : LABEL_BG}
+                    style={{ pointerEvents: 'all', cursor: 'move' }}
+                    onPointerDown={(e) => startDrag(e, line, 'line')}
+                    onContextMenu={() => selectFrameItem('profileLines', line.id, 'ensure')}
+                  />
+                  <text
+                    // (It reads along the ruler, whichever way up the frame is shown: its turn is its
+                    // group's — App.css `.frame-turn svg text`.)
+                    className="frame-turn-own"
+                    x={0}
+                    y={labelCy}
+                    dominantBaseline="central"
+                    textAnchor="middle"
+                    fontSize={LABEL_FONT}
+                    fill={selected ? '#1f1600' : color}
+                    style={labelTextStyle}
+                  >
+                    {name}
+                  </text>
+                  {stats && (
+                    <>
+                      <rect
+                        x={-statsW / 2 - STATS_PAD}
+                        y={statsCy - statsH / 2}
+                        width={statsW + 2 * STATS_PAD}
+                        height={statsH}
+                        fill={LABEL_BG}
+                      />
+                      <text
+                        className="frame-turn-own"
+                        x={0}
+                        y={statsCy}
+                        dominantBaseline="central"
+                        textAnchor="middle"
+                        fontSize={LABEL_FONT}
+                        fill={color}
+                        style={statsTextStyle}
+                      >
+                        {stats}
+                      </text>
+                    </>
+                  )}
+                </HungLabel>
               </g>
 
               {/* Endpoints: the A/B letters just beyond each end, always, so the ruler reads as directed

@@ -26,8 +26,10 @@ import { MENU_ICONS, MENU_ICON_SIZE } from '../../../components/menuIcons';
 import RenameInput from '../../../components/renameInput';
 import { INSTRUMENT_SPECS, InstrumentKind } from '../../../measure/core/instruments';
 import { isSensorKind, listedKind } from '../../../measure/core/virtualSensors';
+import useCommonStore from '../../../stores/common';
 import { Instrument, instrumentName, instrumentNoun, renameInstrument } from './instruments';
 import { instrumentTypes } from './instrumentType';
+import { RATE_PERS, RatePer, ratePerOf, rateUnitText } from './rateUnit';
 import './instruments.css';
 
 export type MenuItem = NonNullable<MenuProps['items']>[number];
@@ -230,6 +232,22 @@ export const radioSubmenu = <T extends string | number>(spec: {
     ],
   };
 };
+
+/**
+ * "Time Unit": what the recording's readings counted per unit of time — a thermometer's dT/dt, a front's
+ * or a tracked spot's speed — are written per, on every label and every chart of one. One pick for the
+ * recording, kept with its chart setup (rateUnit.ts); an instrument's menu offers it while its label shows
+ * such a reading. `perSecondUnit`: that reading's unit as the core writes it ("°C/s", "cm/s").
+ */
+export const timeUnitItem = (expId: string, perSecondUnit: string): MenuItem =>
+  radioSubmenu<RatePer>({
+    key: 'rate-unit',
+    label: 'Time Unit',
+    icon: MENU_ICONS.reading,
+    value: ratePerOf(expId),
+    options: RATE_PERS.map(({ per, name }) => ({ value: per, label: name, note: rateUnitText(perSecondUnit, per) })),
+    onPick: (per) => useCommonStore.getState().setRatePer(expId, per),
+  });
 
 // What a type reads, by symbol, as its row in the Type submenu says it; the same symbol twice (an area as
 // a share and as cm²) once.

@@ -42,6 +42,7 @@ import {
   type RegionSpec,
   regionAverageCelsius,
   regionSpec,
+  ringInner,
 } from './regionSample';
 
 // ---- What a sensor is ---------------------------------------------------------------------------------
@@ -76,14 +77,19 @@ export type SensorKind =
 export type SensorGeometry = 'point' | 'pair' | 'line' | 'ring' | 'box';
 
 /**
- * A probe's measuring area, as a thermometer's: a rectangle or an ellipse about its point, read as the
- * mean of the pixels in it. Without one a probe reads the point it stands on.
+ * A probe's measuring area, as a thermometer's: a rectangle, an ellipse or a ring about its point, read
+ * as the mean of the pixels in it. Without one a probe reads the point it stands on.
  */
 export interface ProbeArea {
-  shape: 'rect' | 'ellipse';
+  shape: 'rect' | 'ellipse' | 'ring';
   /** Its width and height, as parts of the picture's. */
   w: number;
   h: number;
+  /**
+   * A ring's hole, as a part of its outline each way (regionSample.ts ringInner: absent = half of it).
+   * Only a ring carries one.
+   */
+  inner?: number;
 }
 
 /** One probe of a sensor that reads several places (SensorSpec.probes): where it is, and over what. */
@@ -431,7 +437,7 @@ export const SENSOR_SPECS: Record<SensorKind, SensorSpec> = {
     geometry: 'point',
     group: 'region',
     reading: 'thermometer',
-    what: 'The temperature at a point, or over a rectangle or an ellipse: the mean, how uneven it is (σ), its hottest and coldest points, how its temperatures are spread (their median, the range of the middle 90%) — and how fast it changes, dT/dt.',
+    what: 'The temperature at a point, or over a rectangle, an ellipse or a ring: the mean, how uneven it is (σ), its hottest and coldest points, how its temperatures are spread (their median, the range of the middle 90%) — and how fast it changes, dT/dt.',
     use: 'How one place warms or cools: its curve against time is the first thing a recording shows. Its rate against a temperature difference is Newton’s law of cooling as a straight line.',
     channels: [
       {
@@ -1249,9 +1255,16 @@ const OPTIONAL_NUMBERS: SensorParam['key'][] = [
 
 function cleanArea(raw: unknown): ProbeArea | null {
   const a = raw as Partial<ProbeArea> | null | undefined;
-  if (!a || (a.shape !== 'rect' && a.shape !== 'ellipse')) return null;
+  if (!a || (a.shape !== 'rect' && a.shape !== 'ellipse' && a.shape !== 'ring'))
+    return null;
   if (!num(a.w) || !num(a.h) || a.w <= 0 || a.h <= 0) return null;
-  return { shape: a.shape, w: Math.min(1, a.w), h: Math.min(1, a.h) };
+  const out: ProbeArea = {
+    shape: a.shape,
+    w: Math.min(1, a.w),
+    h: Math.min(1, a.h),
+  };
+  if (a.shape === 'ring' && num(a.inner)) out.inner = ringInner(a.inner);
+  return out;
 }
 
 /**
@@ -1891,7 +1904,7 @@ export function removeSensorProbe<T extends VirtualSensor>(
   return out;
 }
 
-/** The sensor with one probe read over a rectangle or an ellipse — or, 'point', over none. */
+/** The sensor with one probe read over a rectangle, an ellipse or a ring — or, 'point', over none. */
 export function shapeSensorProbe<T extends VirtualSensor>(
   sensor: T,
   index: number,
@@ -1910,6 +1923,10 @@ export function shapeSensorProbe<T extends VirtualSensor>(
         shape,
         w: probe.area?.w ?? DEFAULT_PROBE_AREA,
         h: probe.area?.h ?? DEFAULT_PROBE_AREA,
+        // (A ring keeps the hole it had; any other shape has none.)
+        ...(shape === 'ring' && probe.area?.inner != null
+          ? { inner: probe.area.inner }
+          : {}),
       },
     };
   return withSensorProbes(sensor, next);
@@ -1997,6 +2014,35 @@ export function resizeSensorProbe<T extends VirtualSensor>(
   }
   const next = probes.slice();
   next[index] = { x, y, area };
+  return withSensorProbes(sensor, next);
+}
+
+/**
+ * The hole of a probe that reads a ring, dragged: its edge goes to (fx, fy) of the picture — measured
+ * from the probe in the outline's own radii, so the handle may be pulled any way — and never closes or
+ * meets the outline (regionSample.ts ringInner). The sensor itself where the probe reads no ring.
+ */
+export function holeSensorProbe<T extends VirtualSensor>(
+  sensor: T,
+  index: number,
+  fx: number,
+  fy: number,
+): T {
+  const probes = sensorProbes(sensor);
+  const probe = probes[index];
+  const area = probe?.area;
+  if (!area || area.shape !== 'ring' || !(area.w > 0) || !(area.h > 0))
+    return sensor;
+  const reach = Math.hypot(
+    (fx - probe.x) / (area.w / 2),
+    (fy - probe.y) / (area.h / 2),
+  );
+  const next = probes.slice();
+  next[index] = {
+    x: probe.x,
+    y: probe.y,
+    area: { ...area, inner: Math.round(ringInner(reach) * 1000) / 1000 },
+  };
   return withSensorProbes(sensor, next);
 }
 
@@ -2263,11 +2309,15 @@ function slopeOf(
  */
 type SpotPixels = (visit: (x: number, y: number, t: number) => void) => void;
 
-/** The pixels of a box sensor's region (its rectangle, or the ellipse that fills it), each once. */
+/**
+ * The pixels of a box sensor's region (its rectangle, or the ellipse that fills it), each once. `hole`:
+ * the part of that ellipse, each way, that is left out of its middle — a probe's ring.
+ */
 function eachRegionPixel(
   f: SensorFrame,
   s: Pick<VirtualSensor, 'x1' | 'y1' | 'x2' | 'y2' | 'ellipse'>,
   visit: (x: number, y: number, t: number) => void,
+  hole = 0,
 ): void {
   const xa = Math.min(s.x1, s.x2) * f.width;
   const xb = Math.max(s.x1, s.x2) * f.width;
@@ -2287,7 +2337,9 @@ function eachRegionPixel(
       if (s.ellipse) {
         const u = (x + 0.5 - cx) / rx;
         const v = (y + 0.5 - cy) / ry;
-        if (u * u + v * v > 1 && !(x0 === x1 && y0 === y1)) continue;
+        const d2 = u * u + v * v;
+        if (d2 > 1 && !(x0 === x1 && y0 === y1)) continue;
+        if (d2 < hole * hole) continue;
       }
       visit(x, y, f.temps[y * f.width + x]);
     }
@@ -2306,13 +2358,14 @@ function readProbe(f: SensorFrame, p: SensorProbe): number {
       y1: p.y - p.area.h / 2,
       x2: p.x + p.area.w / 2,
       y2: p.y + p.area.h / 2,
-      ellipse: p.area.shape === 'ellipse',
+      ellipse: p.area.shape !== 'rect',
     },
     (_x, _y, t) => {
       if (!valid(t)) return;
       sum += t;
       n++;
     },
+    p.area.shape === 'ring' ? ringInner(p.area.inner) : 0,
   );
   return n ? sum / n : NaN;
 }
@@ -2795,7 +2848,8 @@ const taken = (): Taken => ({ values: {}, marks: {} });
 /**
  * The cells of a thermometer's measuring area, as the app's thermometer takes them (regionSample.ts
  * regionAverageCelsius, cell for cell and in its order): every cell of the box whose centre is in the
- * rectangle, or in the ellipse — and, where not one of them has a reading, the cell under the centre.
+ * rectangle, or in the ellipse, or in the ring (the ellipse without its hole) — and, where not one of
+ * them has a reading, the cell under the centre.
  */
 function eachAreaCell(
   f: SensorFrame,
@@ -2803,12 +2857,14 @@ function eachAreaCell(
   visit: (x: number, y: number, t: number) => void,
 ): void {
   let read = false;
+  const hole2 = (r.inner ?? 0) * (r.inner ?? 0);
   for (let py = r.y0; py <= r.y1; py++) {
     for (let px = r.x0; px <= r.x1; px++) {
       if (r.ellipse) {
         const dx = (px + 0.5 - r.ccx) / r.rx;
         const dy = (py + 0.5 - r.ccy) / r.ry;
-        if (dx * dx + dy * dy > 1) continue;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > 1 || d2 < hole2) continue;
       }
       const t = f.temps[py * f.width + px];
       if (valid(t)) read = true;
@@ -2834,6 +2890,9 @@ interface Place {
  * The middle of the patch about one pixel of a spot: every pixel within `band` of that pixel's
  * temperature that is joined to it, the eight neighbors of each. (`smoothed` is NaN outside the spot,
  * and NaN is not within the band.)
+ *
+ * A place is always on the spot: where the middle of the patch is not — a patch that runs round the
+ * hole of a ring has its middle in the hole — it is the pixel of the patch nearest that middle.
  */
 function patchMiddle(
   smoothed: Float64Array,
@@ -2845,6 +2904,7 @@ function patchMiddle(
   const best = smoothed[from];
   const seen = new Uint8Array(W * H);
   const stack = [from];
+  const patch: number[] = [];
   seen[from] = 1;
   let sumX = 0;
   let sumY = 0;
@@ -2853,6 +2913,7 @@ function patchMiddle(
     const i = stack.pop() as number;
     const x = i % W;
     const y = (i - x) / W;
+    patch.push(i);
     sumX += x;
     sumY += y;
     count++;
@@ -2866,7 +2927,22 @@ function patchMiddle(
       }
     }
   }
-  return { x: sumX / count + 0.5, y: sumY / count + 0.5 };
+  const middle = { x: sumX / count + 0.5, y: sumY / count + 0.5 };
+  const under = Math.floor(middle.y) * W + Math.floor(middle.x);
+  if (Number.isFinite(smoothed[under])) return middle;
+  let nearest = from;
+  let least = Infinity;
+  for (const i of patch) {
+    const x = i % W;
+    const y = (i - x) / W;
+    const d = (x + 0.5 - middle.x) ** 2 + (y + 0.5 - middle.y) ** 2;
+    if (d < least) {
+      least = d;
+      nearest = i;
+    }
+  }
+  const nx = nearest % W;
+  return { x: nx + 0.5, y: (nearest - nx) / W + 0.5 };
 }
 
 /**
@@ -2922,6 +2998,14 @@ function extremesOf(
   };
 }
 
+/** A probe's measuring area as the thermometer's own sampler takes it (regionSample.ts). */
+const measureAreaOf = (a: ProbeArea): MeasureArea => ({
+  kind: a.shape,
+  w: a.w,
+  h: a.h,
+  ...(a.shape === 'ring' ? { inner: ringInner(a.inner) } : {}),
+});
+
 /** The cells of a thermometer's measuring area as a spot; null for one at a point, or of no size. */
 function thermometerArea(
   sensor: Pick<VirtualSensor, 'x1' | 'y1' | 'areaA'>,
@@ -2931,7 +3015,7 @@ function thermometerArea(
   const spec = regionSpec(
     sensor.x1,
     sensor.y1,
-    { kind: sensor.areaA.shape, w: sensor.areaA.w, h: sensor.areaA.h },
+    measureAreaOf(sensor.areaA),
     f.width,
     f.height,
   );
@@ -2954,7 +3038,7 @@ const readThermometer: Reader = (sensor, f) => {
     return valid(t) ? t : NaN;
   };
   const area: MeasureArea = sensor.areaA
-    ? { kind: sensor.areaA.shape, w: sensor.areaA.w, h: sensor.areaA.h }
+    ? measureAreaOf(sensor.areaA)
     : POINT_AREA;
   values.T = regionAverageCelsius(sensor.x1, sensor.y1, area, cell, W, H);
   if (!sensor.areaA) return out;

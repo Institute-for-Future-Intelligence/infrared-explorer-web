@@ -30,12 +30,14 @@ import {
   shownValue,
   probeLetter,
   ringRadii,
+  type ProbeArea,
   type SensorCalibration,
   type SensorChannel,
   type SensorFrame,
   type SensorReading,
   type VirtualSensor,
 } from '../measure/core/virtualSensors';
+import { ringInner } from '../measure/core/regionSample';
 import { IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from '../utils/constants';
 import { getDecodedFrame } from '../utils/thermalFrame';
 import type { Mark } from './render';
@@ -53,7 +55,7 @@ const fig = (x: number): number | null => (Number.isFinite(x) ? Number(x.toPreci
  * itself, as a set of photos' `note` does.
  */
 export const VIRTUAL_SENSORS_NOTE =
-  "virtualSensors are the other instruments the user put on the picture in the website's analyzer, beside the thermometers and temperature lines in `sensors`: each with its label, what the instrument measures, where it stands (fractions of the picture), what it was set up with and its readings. A thermometer of `sensors` that the user has reading more than its temperature — how fast it changes, or how uneven its area is, its hottest and coldest points and how its temperatures are spread (their median, and the range of the middle 90%) — is listed here again under the same label, with those readings. A reading has its symbol, what it reads and its unit; its numbers are the ones the user sees on the instrument's label and on its chart, so cite a reading by the instrument's label. A length is in pixels of the thermal image unless a length scale is among them. A reading that is null could not be taken there; its note says what it waits for.";
+  "virtualSensors are the other instruments the user put on the picture in the website's analyzer, beside the thermometers and temperature lines in `sensors`: each with its label, what the instrument measures, where it stands (fractions of the picture), what it was set up with and its readings. A thermometer of `sensors` that the user has reading more than its temperature — how fast it changes, or how uneven its area is, its hottest and coldest points and how its temperatures are spread (their median, and the range of the middle 90%) — is listed here again under the same label, with those readings. A reading has its symbol, what it reads and its unit; its numbers are the ones the user sees on the instrument's label and on its chart, so cite a reading by the instrument's label. An `area` with a `hole` is a ring: that ellipse without its middle, `hole` being the part of its width and of its height the hole takes, and only the band between the two is read. A length is in pixels of the thermal image unless a length scale is among them. A reading that is null could not be taken there; its note says what it waits for.";
 
 /** The most points of a reading's curve the overview carries. */
 const CURVE_POINTS = 30;
@@ -78,6 +80,11 @@ const point = (x: number, y: number, rotation: PictureRotation) => {
   return [r3(p.x), r3(p.y)];
 };
 
+// A measuring area that is a ring is told as the ellipse it is the rim of (the core's outlineKind) with its
+// `hole`: how much of that ellipse each way is the middle that is not read (the note above says so).
+const outlineKind = (shape: 'rect' | 'ellipse' | 'ring'): 'rect' | 'ellipse' => (shape === 'rect' ? 'rect' : 'ellipse');
+const holeOf = (area: ProbeArea | undefined) => (area?.shape === 'ring' ? { hole: r3(ringInner(area.inner)) } : {});
+
 // A region about a centre, on the upright picture (a turned take swaps its width and height).
 const spot = (
   x: number,
@@ -92,21 +99,29 @@ export function virtualSensorPlace(s: VirtualSensor, rotation: PictureRotation):
   switch (spec.geometry) {
     case 'point': {
       // (A thermometer read as a sensor may measure over an area about its point.)
-      const placed = s.areaA ? spot(s.x1, s.y1, { kind: s.areaA.shape, w: s.areaA.w, h: s.areaA.h }, rotation) : null;
+      const placed = s.areaA
+        ? spot(s.x1, s.y1, { kind: outlineKind(s.areaA.shape), w: s.areaA.w, h: s.areaA.h }, rotation)
+        : null;
       return {
         at: point(s.x1, s.y1, rotation),
-        ...(placed?.area ? { area: { kind: placed.area.kind, w: r3(placed.area.w), h: r3(placed.area.h) } } : {}),
+        ...(placed?.area
+          ? { area: { kind: placed.area.kind, w: r3(placed.area.w), h: r3(placed.area.h), ...holeOf(s.areaA) } }
+          : {}),
       };
     }
     case 'pair':
       // Each probe, A first: A is the one the others are read against.
       return {
         probes: sensorProbes(s).map((p, i) => {
-          const placed = p.area ? spot(p.x, p.y, { kind: p.area.shape, w: p.area.w, h: p.area.h }, rotation) : null;
+          const placed = p.area
+            ? spot(p.x, p.y, { kind: outlineKind(p.area.shape), w: p.area.w, h: p.area.h }, rotation)
+            : null;
           return {
             name: probeLetter(i),
             at: point(p.x, p.y, rotation),
-            ...(placed?.area ? { area: { kind: placed.area.kind, w: r3(placed.area.w), h: r3(placed.area.h) } } : {}),
+            ...(placed?.area
+              ? { area: { kind: placed.area.kind, w: r3(placed.area.w), h: r3(placed.area.h), ...holeOf(p.area) } }
+              : {}),
           };
         }),
       };

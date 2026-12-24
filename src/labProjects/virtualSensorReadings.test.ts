@@ -186,6 +186,16 @@ describe('what the AI is told of the virtual sensors', () => {
       probes.map((p) => p.name),
       ['A', 'B'],
     );
+    // A measuring area that is a ring: the ellipse of its outline, and the hole in it.
+    const ringed = { ...delta, areaB: { shape: 'ring' as const, w: 0.3, h: 0.2 } };
+    const told = (virtualSensorPlace(ringed, 0) as { probes: { area?: unknown }[] }).probes;
+    assert.equal('area' in told[0], false);
+    assert.deepEqual(told[1].area, { kind: 'ellipse', w: 0.3, h: 0.2, hole: 0.5 });
+    assert.deepEqual(
+      (virtualSensorPlace({ ...over, areaA: { shape: 'ring', w: 0.4, h: 0.2, inner: 0.7 } }, 0) as { area: unknown })
+        .area,
+      { kind: 'ellipse', w: 0.4, h: 0.2, hole: 0.7 },
+    );
   });
 
   test('its marks on the pictures carry its label', () => {

@@ -12,7 +12,7 @@ import { MENU_ICONS } from '../../../components/menuIcons';
 import { formatSensorValue, primaryChannel, sensorChannels } from '../../../measure/core/virtualSensors';
 import { calibrationOf, frameOf, isFahrenheit, liveReading, noClock as hasNoClock } from '../sensors/sensorReadings';
 import { sensorsOf } from '../sensors/sensorStore';
-import { MenuItem, radioSubmenu } from './instrumentMenu';
+import { MenuItem, radioSubmenu, timeUnitItem } from './instrumentMenu';
 import {
   FrameOnScreen,
   RATE,
@@ -24,24 +24,17 @@ import {
   rangeText,
   thermometerSensor,
 } from './thermometerReadings';
-import { RATE_PERS, RatePer, formatRate, ratePerOf, rateUnitText } from './rateUnit';
+import { formatRate, ratePerOf } from './rateUnit';
 
 /**
  * "Time Unit": what the recording's dT/dt is written per — on every thermometer's label and on the dT/dt
  * chart. Offered while this thermometer's label shows dT/dt. One pick for the recording, kept with its
- * chart setup (rateUnit.ts).
+ * chart setup (rateUnit.ts), and the same pick a sensor's speed is written by (instrumentMenu.tsx
+ * timeUnitItem).
  */
 export function thermometerRateUnitItem(t: Thermometer, place: number, expId: string): MenuItem | null {
   if (primaryChannel(thermometerSensor(t, place))?.key !== RATE) return null;
-  const degree = isFahrenheit(useCommonStore.getState().temperatureUnit) ? '°F/s' : '°C/s';
-  return radioSubmenu<RatePer>({
-    key: 'rate-unit',
-    label: 'Time Unit',
-    icon: MENU_ICONS.reading,
-    value: ratePerOf(expId),
-    options: RATE_PERS.map(({ per, name }) => ({ value: per, label: name, note: rateUnitText(degree, per) })),
-    onPick: (per) => useCommonStore.getState().setRatePer(expId, per),
-  });
+  return timeUnitItem(expId, isFahrenheit(useCommonStore.getState().temperatureUnit) ? '°F/s' : '°C/s');
 }
 
 // The entries, in the menu's order, each under the reading it is kept as.

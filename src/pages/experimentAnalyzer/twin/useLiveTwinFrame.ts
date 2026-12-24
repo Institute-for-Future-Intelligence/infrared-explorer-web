@@ -60,7 +60,10 @@ const PREFETCH_RENDERS_AHEAD = 5;
 export interface LiveThermometer {
   id: string;
   name: string; // what the label says: the probe's own name or its positional default
-  thermometer: Pick<Thermometer, 'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight'>;
+  thermometer: Pick<
+    Thermometer,
+    'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight' | 'measuringAreaInner'
+  >;
 }
 
 export interface LiveTwinFrameOptions {

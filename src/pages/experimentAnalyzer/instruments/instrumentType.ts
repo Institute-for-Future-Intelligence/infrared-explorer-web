@@ -27,6 +27,7 @@ import {
   InstrumentKind,
   InstrumentStore,
   becomesThermometer,
+  isWholeRegion,
   heatFlowOfSpot,
   regionTypes,
   sensorOfThermometer,
@@ -54,7 +55,8 @@ export { spotOfThermometer };
  */
 export function instrumentTypes(instrument: Instrument): InstrumentKind[] {
   if (instrument.store === 'thermometers')
-    return spotOfThermometer(instrument.source).area === 'point' ? ['thermometer'] : regionTypes();
+    // (A thermometer at a point has no Type; neither has one over a ring, which nothing else reads.)
+    return isWholeRegion(spotOfThermometer(instrument.source).area) ? regionTypes() : ['thermometer'];
   if (instrument.store === 'profileLines') return flowOf(instrument.source) ? regionTypes() : [];
   const kind = instrument.source.kind;
   return becomesThermometer(kind) ? regionTypes(kind) : offeredTypesOf(instrument.source);

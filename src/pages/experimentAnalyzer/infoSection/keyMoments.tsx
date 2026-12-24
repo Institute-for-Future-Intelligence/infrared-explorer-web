@@ -458,6 +458,7 @@ const KeyMoments = ({ experiment }: { experiment: Experiment }) => {
           t.measuringAreaType ?? '',
           t.measuringAreaWidth?.toFixed(3) ?? '',
           t.measuringAreaHeight?.toFixed(3) ?? '',
+          t.measuringAreaInner?.toFixed(3) ?? '',
         ].join('|');
       })
       .join(';'),

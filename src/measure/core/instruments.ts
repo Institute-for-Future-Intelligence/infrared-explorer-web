@@ -65,11 +65,16 @@ export type InstrumentStore = 'thermometers' | 'profileLines' | 'sensors';
  */
 export type ShapeClass = 'spot' | 'path';
 
-/** The shapes an instrument is drawn as. A kind lists the ones it may be: nothing is implied by its class. */
+/**
+ * The shapes an instrument is drawn as. A kind lists the ones it may be: nothing is implied by its class.
+ * (`annulus` is the band between an ellipse and the hole in its middle — the measuring area a
+ * thermometer calls its Ring; `ring` is the line round a circle, a path.)
+ */
 export type ShapeForm =
   | 'point'
   | 'rect'
   | 'ellipse'
+  | 'annulus'
   | 'segment'
   | 'polyline'
   | 'arc'
@@ -114,7 +119,7 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
     typeName: 'Thermometer',
     group: 'points',
     shapeClass: 'spot',
-    forms: ['point', 'rect', 'ellipse'],
+    forms: ['point', 'rect', 'ellipse', 'annulus'],
     // (What it reads is the sensors' arithmetic's too: virtualSensors.ts reads a thermometer as a kind of
     // its own, and says its readings there.)
     reading: SENSOR_SPECS.thermometer.reading,
@@ -177,10 +182,19 @@ const BASIC: Record<BasicInstrumentKind, InstrumentSpec> = {
         name: 'Hottest − coldest along the arc',
         quantity: 'dtemp',
       },
+      // (The two angles are named after the temperature each is the place of: θ alone was the hottest
+      // point's until 2026-12-23, when the coldest point's — which the arc already marked and read the
+      // temperature of — became a reading too. The keys are the ones a line's `primary` keeps.)
       {
         key: 'hot',
-        label: 'θ',
+        label: 'θ(Tmax)',
         name: 'Angle of the hottest point, from A',
+        quantity: 'angle',
+      },
+      {
+        key: 'cold',
+        label: 'θ(Tmin)',
+        name: 'Angle of the coldest point, from A',
         quantity: 'angle',
       },
       {
@@ -440,18 +454,29 @@ export const usesLengthScale = (kind: InstrumentKind) =>
 export interface ThermometerSpot {
   x: number;
   y: number;
-  /** A point, or a rectangle or an ellipse `width` × `height` about it. */
-  area: 'point' | 'rect' | 'ellipse';
+  /**
+   * A point, or a rectangle or an ellipse `width` × `height` about it — or a ring: that ellipse with a
+   * hole of its own shape in its middle.
+   */
+  area: 'point' | 'rect' | 'ellipse' | 'ring';
   width: number;
   height: number;
+  /** A ring's hole, as a part of its outline each way (regionSample.ts ringInner: absent = half). */
+  inner?: number;
 }
+
+/** Whether a measuring area is one a region sensor or a heat flow arrow reads too: a whole region. */
+export const isWholeRegion = (
+  area: ThermometerSpot['area'],
+): area is 'rect' | 'ellipse' => area === 'rect' || area === 'ellipse';
 
 /**
  * The sensors a thermometer with this measuring area can be turned into, in the library's order: the
- * region sensors that are kinds to pick.
+ * region sensors that are kinds to pick. None for a point, and none for a ring — only a thermometer
+ * reads one.
  */
 export const thermometerTypes = (area: ThermometerSpot['area']): SensorKind[] =>
-  area === 'point' ? [] : REGION_KINDS.filter(isOfferedKind);
+  isWholeRegion(area) ? REGION_KINDS.filter(isOfferedKind) : [];
 
 // A heat flow arrow reads a rectangle or an ellipse too, so it is one more instrument a region is read
 // by (2026-12-20): a thermometer over an area, a sensor of a region and a heat flow arrow are turned
@@ -482,10 +507,11 @@ export const spotOfHeatFlow = (
 /**
  * A thermometer's measuring area, or a region sensor's region (thermometerOfSensor), as a heat flow
  * arrow's region: the same rectangle or ellipse. Its lattice of measure points is whoever puts it on the
- * picture's to fit (probeShapes.ts fitFlowGrid). Null for a point: an arrow needs a region.
+ * picture's to fit (probeShapes.ts fitFlowGrid). Null for a point: an arrow needs a region — and for a
+ * ring, which an arrow does not read.
  */
 export function heatFlowOfSpot(spot: ThermometerSpot): FlowShape | null {
-  if (spot.area === 'point' || !(spot.width > 0) || !(spot.height > 0))
+  if (!isWholeRegion(spot.area) || !(spot.width > 0) || !(spot.height > 0))
     return null;
   return {
     cx: spot.x,
@@ -605,7 +631,14 @@ export function thermometerAsSensor(
     y2: spot.y,
   };
   if (spot.area !== 'point')
-    out.areaA = { shape: spot.area, w: spot.width, h: spot.height };
+    out.areaA = {
+      shape: spot.area,
+      w: spot.width,
+      h: spot.height,
+      ...(spot.area === 'ring' && spot.inner != null
+        ? { inner: spot.inner }
+        : {}),
+    };
   const keys = sensorChannels(out).map(c => c.key);
   const logged = Array.isArray(picks?.log) ? picks.log : [];
   out.log = keys.filter(

@@ -65,13 +65,22 @@ export interface ReadingChart {
   quantity: Quantity;
   /** "Standard deviation (unevenness)". */
   name: string;
-  /** Which of two readings of one symbol it is — an angle is the way heat flows, or where the hottest point is. */
+  /**
+   * Which of two readings of one symbol it is, as its chip and its axis say it — an angle is the way heat
+   * flows, or where the hottest point is (and, of a thermoprotractor, the coldest: HOT_AND_COLD).
+   */
   sub?: string;
   members: ReadingMember[];
 }
 
 const FLOW_ANGLE = 'heat flow';
 const HOT_ANGLE = 'hottest point';
+/**
+ * What the chart of the hottest point's angle is called while it also draws the coldest point's — a
+ * thermoprotractor's θ(Tmax) and θ(Tmin), one chart (user, 2026-12-23: "画在同一张图里"). Only the words:
+ * the chart's key stays the one made of HOT_ANGLE, which experiments keep the chart by.
+ */
+const HOT_AND_COLD = { sub: 'hottest, coldest', name: 'Hottest and coldest directions' };
 
 /** A chart's key: its reading's symbol and quantity (and which of two, where one symbol is two readings). */
 export const readingChartKey = (label: string, quantity: Quantity, sub?: string) =>
@@ -194,7 +203,9 @@ export function readingCharts(frame: FrameInstruments, hasScale: boolean): Readi
     const DIFFERENCE = { label: 'ΔT', name: 'Temperature difference' };
     if (arc) {
       of('range', DIFFERENCE);
+      // Its two angles are one chart, θ: the hottest point's curve and — dashed — the coldest point's.
       of('hot', { label: 'θ', name: 'Direction of the hottest point' }, HOT_ANGLE);
+      of('cold', { label: 'θ', name: 'Direction of the hottest point' }, HOT_ANGLE);
     } else if (flow) {
       of('drop', DIFFERENCE);
       of('dir', undefined, FLOW_ANGLE);
@@ -204,6 +215,10 @@ export function readingCharts(frame: FrameInstruments, hasScale: boolean): Readi
       of('grad');
     }
   });
+
+  const angles = charts.get(readingChartKey('θ', 'angle', HOT_ANGLE));
+  if (angles?.members.some((m) => m.source.of === 'line' && m.source.channel.key === 'cold'))
+    Object.assign(angles, HOT_AND_COLD);
 
   // A chart has one value axis, so one unit: the one its curves' labels show where they agree, and the
   // first — a share, which every sensor has whatever the picture's scale — where they do not.

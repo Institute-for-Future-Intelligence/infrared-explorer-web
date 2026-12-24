@@ -2,11 +2,12 @@
  * @Copyright 2021. Institute for Future Intelligence, Inc.
  */
 
-import { MeasuringAreaType, TemperatureUnit, Thermometer } from '../types';
+import { TemperatureUnit } from '../types';
 import { INTSIZE, IR_ARRAY_HEIGHT, IR_ARRAY_WIDTH } from './constants';
 import { celsiusToFahrenheit, kelvinToCelsius } from './helpers';
 import { getDecodedFrame } from './thermalFrame';
-import { regionAverageCelsius } from '../measure/core/regionSample';
+import { MeasureArea, regionAverageCelsius } from '../measure/core/regionSample';
+import { Placed, measureAreaOf } from './thermometerSpot';
 
 // These readers are thin shells over getDecodedFrame (utils/thermalFrame.ts): the frame is inflated and
 // walked ONCE and cached, so reading many probes off one frame — or a probe and the isotherm grid off the
@@ -28,24 +29,17 @@ const rawPointCelsius = (raw: Uint16Array, x: number, y: number) => {
   return kelvinToCelsius((raw[idx] ?? 0) / 100);
 };
 
-// The mean over a measuring area (a rectangle or an ellipse centred on x,y): every pixel whose centre is
-// in it, as the app's thermometer takes them (measure/core/regionSample.ts — the same cells, so the app
+// The mean over a measuring area (a rectangle, an ellipse or a ring centred on x,y): every pixel whose
+// centre is in it, as the app's thermometer takes them (measure/core/regionSample.ts — the same cells, so the app
 // and this page read the same thermometer the same, and so does everything else a thermometer reads over
 // its area: virtualSensors.ts readThermometer). Until 2026-12-18 this was a 7 × 7 grid of sample points
 // across the area, whatever its size. A pixel with no reading (a frame cut short) is left out; an area
 // with none at all reads the pixel under its centre, never -273.15.
-const rawAreaAverageCelsius = (
-  raw: Uint16Array,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  shape: MeasuringAreaType,
-) => {
+const rawAreaAverageCelsius = (raw: Uint16Array, x: number, y: number, area: MeasureArea) => {
   const mean = regionAverageCelsius(
     x,
     y,
-    { kind: shape === MeasuringAreaType.Ellipse ? 'ellipse' : 'rect', w: width, h: height },
+    area,
     (px, py) => {
       const celsius = kelvinToCelsius(raw[py * IR_ARRAY_WIDTH + px] / 100);
       return celsius > -273 ? celsius : NaN;
@@ -63,31 +57,12 @@ export const getTemperatureAtPosition = (
   unit: TemperatureUnit = TemperatureUnit.celsius,
 ) => toDisplay(rawPointCelsius(getDecodedFrame(arryBuffer).raw, x, y), unit);
 
-/** Average temperature over a measuring area (rectangle or ellipse) centred on (x,y). */
-export const getAreaAverageTemperature = (
-  arryBuffer: ArrayBufferLike,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  shape: MeasuringAreaType,
-  unit: TemperatureUnit = TemperatureUnit.celsius,
-) => toDisplay(rawAreaAverageCelsius(getDecodedFrame(arryBuffer).raw, x, y, width, height, shape), unit);
-
 /** Read a thermometer's value: a single point, or the average over its measuring area. Celsius. */
-export const getThermometerValue = (
-  arryBuffer: ArrayBufferLike,
-  thermometer: Pick<Thermometer, 'x' | 'y' | 'measuringAreaType' | 'measuringAreaWidth' | 'measuringAreaHeight'>,
-) => {
-  const { x, y, measuringAreaType, measuringAreaWidth = 0.15, measuringAreaHeight = 0.15 } = thermometer;
+export const getThermometerValue = (arryBuffer: ArrayBufferLike, thermometer: Placed) => {
+  const { x, y } = thermometer;
   const { raw } = getDecodedFrame(arryBuffer);
-  if (measuringAreaType === MeasuringAreaType.Rectangle || measuringAreaType === MeasuringAreaType.Ellipse) {
-    return toDisplay(
-      rawAreaAverageCelsius(raw, x, y, measuringAreaWidth, measuringAreaHeight, measuringAreaType),
-      TemperatureUnit.celsius,
-    );
-  }
-  return toDisplay(rawPointCelsius(raw, x, y), TemperatureUnit.celsius);
+  const area = measureAreaOf(thermometer);
+  return toDisplay(area ? rawAreaAverageCelsius(raw, x, y, area) : rawPointCelsius(raw, x, y), TemperatureUnit.celsius);
 };
 
 // Reads consecutive big-endian uint16s (at offset +2 of each 4-byte record) out of an ALREADY-inflated

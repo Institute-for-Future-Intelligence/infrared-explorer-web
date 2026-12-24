@@ -1,6 +1,7 @@
 import type { MenuProps } from 'antd';
 import { Radio } from 'antd';
 import { MeasuringAreaType, Thermometer } from '../../../types';
+import { MeasuringAreaPick, measuringAreaPick } from '../../../utils/thermometerSpot';
 import { MENU_ICONS } from '../../../components/menuIcons';
 import { radioSubmenu as radioSubmenuItem } from '../instruments/instrumentMenu';
 import {
@@ -24,13 +25,14 @@ import {
 const radioStyle = { display: 'flex', alignItems: 'center', height: 32, margin: 0 };
 
 /**
- * "Measuring Area" submenu (Point / Rectangle / Ellipse) for the player right-click menu.
- * Pre-selects the thermometer's current type and calls `onPick` with the chosen one.
+ * "Measuring Area" submenu (Point / Rectangle / Ellipse / Ring) for the player right-click menu.
+ * Pre-selects the thermometer's current area and calls `onPick` with the chosen one — a ring is an
+ * ellipse with a hole in its middle, of which the band between the two is read (thermometerSpot.ts).
  * Returns null when no thermometer is selected so the caller can omit it.
  */
 export const measuringAreaSubmenuItem = (
   thermometer: Thermometer | undefined,
-  onPick: (type: MeasuringAreaType) => void,
+  onPick: (area: MeasuringAreaPick) => void,
 ): NonNullable<MenuProps['items']>[number] | null => {
   if (!thermometer) return null;
   return {
@@ -40,7 +42,7 @@ export const measuringAreaSubmenuItem = (
     children: [
       {
         key: 'measuringArea-radios',
-        // Take the row's layout over from antd: transparent (no hover), auto height for the three
+        // Take the row's layout over from antd: transparent (no hover), auto height for the
         // stacked radios, no inherited margin, and symmetric padding so the list is evenly spaced.
         style: {
           backgroundColor: 'transparent',
@@ -57,7 +59,7 @@ export const measuringAreaSubmenuItem = (
           <div style={{ display: 'flex', justifyContent: 'center' }} onClick={(e) => e.stopPropagation()}>
             <Radio.Group
               style={{ display: 'flex', flexDirection: 'column' }}
-              value={thermometer.measuringAreaType ?? MeasuringAreaType.Point}
+              value={measuringAreaPick(thermometer)}
               onChange={(e) => onPick(e.target.value)}
             >
               <Radio style={radioStyle} value={MeasuringAreaType.Point}>
@@ -68,6 +70,9 @@ export const measuringAreaSubmenuItem = (
               </Radio>
               <Radio style={radioStyle} value={MeasuringAreaType.Ellipse}>
                 Ellipse
+              </Radio>
+              <Radio style={radioStyle} value={'ring' satisfies MeasuringAreaPick}>
+                Ring
               </Radio>
             </Radio.Group>
           </div>

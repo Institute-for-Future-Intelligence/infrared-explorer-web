@@ -655,7 +655,10 @@ const LinePlot = React.memo(
     // which is what lets it follow a thermometer being dragged. (A playback frame changes none of these, so
     // it no longer rebuilds the rows.)
     const positionsKey = thermometers
-      .map((t) => `${t.id}:${t.x},${t.y},${t.measuringAreaType},${t.measuringAreaWidth},${t.measuringAreaHeight}`)
+      .map(
+        (t) =>
+          `${t.id}:${t.x},${t.y},${t.measuringAreaType},${t.measuringAreaWidth},${t.measuringAreaHeight},${t.measuringAreaInner}`,
+      )
       .join('|');
     const rawData = useMemo(() => {
       const data: any = [];
@@ -1536,7 +1539,8 @@ const LinePlot = React.memo(
       if (
         pt.measuringAreaType !== nt.measuringAreaType ||
         pt.measuringAreaWidth !== nt.measuringAreaWidth ||
-        pt.measuringAreaHeight !== nt.measuringAreaHeight
+        pt.measuringAreaHeight !== nt.measuringAreaHeight ||
+        pt.measuringAreaInner !== nt.measuringAreaInner
       )
         return false;
     }

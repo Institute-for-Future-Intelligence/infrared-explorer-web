@@ -475,6 +475,23 @@ Type 的规则：同一个 `typeGroup` 里的仪器可以原地互换。位置�
   - **可选的虚拟传感器现在是 9 种**（Charles 2026-12-15 说的是 10 种以上；被并掉的 5 种的读数都还在，只是算在基础仪器头上）。
   - 验收：`npm test` 1249 项全过（新增 `utils/lineReadings.test.ts`、`utils/readingCharts.test.ts`，改写 `thermometerReadings.test.ts`、`chartsBrought.test.ts` 等）；`tsc -b`、lint 仍是原有基线（lint 24 条都是旧文件的）；`vite build` 通过；app 侧 `tsc --noEmit`、`jest` 2349 项通过，两边核心文件逐字相同。无头 Chrome 在录像和照片集上实测（`instrument-shots.local/final.mjs`、`final2.mjs`、`final3.mjs`）：chip 的出现和消失、四格上限和闲置图让位、Show 菜单、各仪器的菜单和 Reading、Type 互转、目录、标签文字、华氏度、dT/dt 的时间单位、Readings 表。**没有实测的**：视频播放器、手机宽度、time-lapse 时钟下的读数图表、真实旧文档。
 
+- **又一期：测温区多了圆环、画面上的标签互相避让（2026-12-23 定稿；草稿 12-22）**。
+  - **圆环**（用户："温度计的读数区域应该再添加一个ring，可以测量圆环面积内的数据"、"差分温度计也补充环形测量区域"）：椭圆中间挖掉一个同形状的洞，只读环带里的像素；温度计的全部读数（T、σ、Tmin–Tmax 和两个点、分布、dT/dt）和差分温度计探头的温度都在环带上算。
+    - 核心（app 仓库改、再同步）：`regionSample.ts` 的 `MeasureArea` 多一种 `kind: 'ring'` 和 `inner`（洞占外圈的比例，0.1–0.9，缺省 0.5，一律经 `ringInner` 读）；`virtualSensors.ts` 的 `ProbeArea.shape: 'ring'`、`holeSensorProbe`；`instruments.ts` 的 `ThermometerSpot.area: 'ring'`（没有 Type）。红蓝点永远落在环带上。
+    - **存储**：温度计存成"椭圆 + 洞"——`measuringAreaType: 'ellipse'` 加一个只有圆环才写的 `measuringAreaInner`。这样已经发出去的 app 和旧网页读到的是外圈椭圆；如果另起一个 `'ring'` 类型，它们会把它当成洞中心的一个点。代码里一律问 `utils/thermometerSpot.ts` 的 `isRing` / `measuringAreaPick` / `measuringAreaFields`，不直接看这两个字段。差分温度计的探头存在 `sensors` 里，`area.shape: 'ring'`。firestore.rules 不用改。
+    - 界面：温度计和探头的 Measuring Area 都是 Point / Rectangle / Ellipse / Ring；只有环带着色；洞的边上有一个自己的手柄；换成别的形状洞就没了，再选 Ring 是默认的一半。
+    - app：能读、能画网站做的圆环，录像和照片的 Measuring Area 菜单里也能选 Ring（拍摄界面不能，原生读数不认洞；`sweepRegions` 对圆环走 JS）；**还没有调洞的手柄，也没上真机**。
+    - AI：告诉 AI 的是外圈椭圆加 `hole` 和一句说明；overview 里的读数是环带的（和标签一致），`run_code` 里同名的 sensor 是整个椭圆。
+    - 基准新增 3 项（两支圆环温度计、一个两个探头都是圆环的差分温度计），已有的数字一个没动。
+  - **标签避让**（用户："两个sensor标签重叠了怎么解决？"、"温度计标签和传感器标签之间也要避让"、"线的标签也要参与避让"）：温度计的标签先定位，线的标签让开温度计（标签和图标），传感器的标签让开前两者；同一种之间也互相让。共同的规则：没人挡就不动；一步一步挪；先放下的仪器不动；找不到位置就留在原处；前一种标签不为后一种让。
+    - `instruments/labelGeometry.ts`（分离轴判断，尺子的标签是斜的）、`thermometers/thermometerLabels.ts`（温度计上报自己的标签大小，`spreadPills` 往下挪、到底了就翻到图标上方）、`profileLine/lineLabels.ts` + `hungLabel.tsx`（线的标签画在 `HungLabel` 里，图层每次渲染后量一遍再挪：尺子的标签先沿尺子滑，再离开，再换边）、传感器的 `spreadLabels` 多一个 `inTheWay`。
+    - 不避让的：温度计的标签和别的温度计的图标；任何标签和 Note。
+  - 验收：`npm test` 全过（新增 `labelGeometry.test.ts`、`thermometerLabels.test.ts`、`lineLabels.test.ts`，`thermometerSpot.test.ts`、`virtualSensors.test.ts` 里圆环的几项）；`tsc -b`、lint 仍是原有基线；`vite build` 通过；app `tsc --noEmit`、`jest` 通过。无头 Chrome 实测：圆环温度计和圆环探头的菜单、拖洞、撤销、截图；四个朝向（0 / 90 / 180 / 270）下三种标签互不重叠。
+  - Lab Assistant 的 `add_thermometer` 传来的测温区是一个词：认得的（rectangle / ellipse / ring）经 `utils/thermometerSpot.ts` 的 `areaPickNamed` 和 `measuringAreaFields` 落成温度计的字段，不认得的当成点——不会把一个温度计没有的类型写进文档。工具的 schema 没改（仍是 point / rectangle / ellipse），所以不用部署 functions。
+- **同一批提交里另外两件小事（都只动网站显示层和那张表，没有走草稿）**。
+  - **速度也按录像的时间单位写（2026-12-22；用户："把app的单位改成可以选择的"）**：原来只有温度计的 dT/dt 可以按秒 / 分 / 时写，现在前沿、边缘、热点追踪器的速度 v（`quantity === 'speed'`）也跟同一个选择（`chartSettings.ratePer`，一段录像一个）：传感器的标签、Reading 菜单、速度的读数图表。在哪里选：标签显示速度的传感器菜单里的 "Time Unit"（`instrumentMenu.tsx` `timeUnitItem`，和温度计那一行是同一个），或者 dT/dt 图和速度图的 ☰ 菜单（`ChartControls.timeUnit`）。算法没动：核心仍按秒读，写的时候乘（`instruments/rateUnit.ts` 的 `isPerTime`、`formatReading`、`shownPer`）；给 AI 的 overview 和 T(t) 的 CSV 仍按秒。长度单位没有做成可选。
+  - **量角器多了最冷点的角度（2026-12-23；用户："温度尺是否也应该添加最冷点的角度？"、"画在同一张图里，符号用 θ(Tmax) 和 θ(Tmin)"）**：`INSTRUMENT_SPECS.protractor` 第六个读数 `cold`（核心，app 仓库改）；原来的 θ 改写成 θ(Tmax)，key 仍是 `hot`。两个角度是同一张读数图表（key 仍是 `θ|angle|hottest point`，开着的图照旧开着），最冷点画虚线，图的名字改成 "Hottest and coldest directions"。基准新增 27 个数（三个量角器 × 九帧的 `cold`），已有的数字一个没动。已经不能新建的环形传感器仍只有一个 θ。
+
 部署：P1–P6、合并这一期和 2026-12-20 这一期都只动前端，只需 hosting（AI 读取那一项最后没有改提示词，也只需 hosting；P6 的核心文件网站的 functions 不用；温度计文档和 `profileLines`、`chartSettings` 的新字段现有的 firestore.rules 允许，不用部署 rules）。
 
 ## 7. 扩展预留（现在不做）

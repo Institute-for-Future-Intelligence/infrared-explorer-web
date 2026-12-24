@@ -27,6 +27,7 @@ import { ReadingChart, ReadingMember, kindsOn, shownMembers } from '../../../uti
 import { INSTRUMENT_SPECS } from '../../../measure/core/instruments';
 import { sensorDecimals, shownValue } from '../../../measure/core/virtualSensors';
 import type { SensorCalibration } from '../../../measure/core/virtualSensors';
+import { isPerTime, shownPer, useRatePer } from '../instruments/rateUnit';
 import { hoverChartSensor } from '../instruments/thermometerReadings';
 import { calibrationOf, frameOf, isFahrenheit, readingDash, shownSeries } from '../sensors/sensorReadings';
 import { useBoxHeight } from '../sensors/useBoxHeight';
@@ -39,17 +40,14 @@ import { rowAtTime, useChartHoverTime } from './chartHover';
 import { ReadoutLabels, SeriesPoint } from './linePlot';
 import { sampleInstants, useTimeAxis } from './timeAxis';
 
-// A chart's unit as it is written now: by the picture's length scale and the page's temperature unit.
-const readingUnit = (chart: Pick<ReadingChart, 'quantity'>, cal: SensorCalibration, fahrenheit: boolean) =>
-  shownValue(chart.quantity, 0, cal, fahrenheit).unit;
-
 // A chart's heading: "ΔT (°C)", "θ, heat flow (°)".
 const readingTitle = (chart: Pick<ReadingChart, 'label' | 'sub'>, unit: string) => {
   const symbol = chart.sub ? `${chart.label}, ${chart.sub}` : chart.label;
   return unit ? `${symbol} (${unit})` : symbol;
 };
 
-// One curve's readings at the sampled frames, in the unit they are shown in; null where there is none.
+// One curve's readings at the sampled frames, in the unit the core shows them in (a speed per second: the
+// chart multiplies by its time unit); null where there is none.
 const seriesOf = (
   member: ReadingMember,
   data: LineplotData,
@@ -110,7 +108,11 @@ const ReadingPlot = ({ expId, chart, thermalData, currFrameIndex, updateFrame, a
   // (Two readings of one instrument under one symbol — a differential thermometer's probes — are told apart.)
   const several = members.some((m) => m.nth > 0);
   const curveName = (m: ReadingMember) => (several ? `${m.name} ${m.symbol}` : m.name);
-  const unit = readingUnit(chart, cal, fahrenheit);
+  // Its unit: by the picture's length scale and the page's temperature unit — and, a speed's, by the
+  // recording's time unit (instruments/rateUnit.ts), which its ☰ menu sets.
+  const per = useRatePer(expId);
+  const setRatePer = useCommonStore((state) => state.setRatePer);
+  const { unit, factor } = shownPer(chart.quantity, cal, fahrenheit, per);
   const title = readingTitle(chart, unit);
 
   const { rows, min, max } = useMemo(() => {
@@ -118,8 +120,9 @@ const ReadingPlot = ({ expId, chart, thermalData, currFrameIndex, updateFrame, a
     let min = Infinity;
     let max = -Infinity;
     for (const member of members) {
-      seriesOf(member, thermalData, cal, fahrenheit).forEach((v, i) => {
+      seriesOf(member, thermalData, cal, fahrenheit).forEach((shown, i) => {
         if (!rows[i]) return;
+        const v = shown == null ? shown : shown * factor;
         rows[i][member.id] = v;
         if (v == null) return;
         if (v < min) min = v;
@@ -127,7 +130,7 @@ const ReadingPlot = ({ expId, chart, thermalData, currFrameIndex, updateFrame, a
       });
     }
     return { rows, min, max };
-  }, [members, thermalData, cal, fahrenheit]);
+  }, [members, thermalData, cal, fahrenheit, factor]);
 
   const maxTime = rows.length ? rows[rows.length - 1].time : 0;
   const timeAxis = useTimeAxis(expId, thermalData, maxTime);
@@ -203,6 +206,7 @@ const ReadingPlot = ({ expId, chart, thermalData, currFrameIndex, updateFrame, a
           )
         }
         controls={{
+          ...(isPerTime(chart.quantity) ? { timeUnit: per, onTimeUnit: (v) => setRatePer(expId, v) } : {}),
           horizontalGrid,
           onHorizontalGrid: (v: boolean) => patch({ horizontalGrid: v }),
           verticalGrid,

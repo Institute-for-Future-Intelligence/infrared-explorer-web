@@ -58,6 +58,7 @@ import { TemperatureUnit } from '../../../types';
 import { turnedCursor } from '../../../measure/framePointer';
 import type { PictureRotation } from '../../../measure/core/pictureRotation';
 import { useFrameRotation } from '../../../measure/frameRotation';
+import HungLabel from './hungLabel';
 
 // The line probes whose measure points are not on one segment — the thermoprotractor, the heat flow arrow
 // and a thermoruler that has been folded — drawn over the frame in the thermoruler's
@@ -186,9 +187,12 @@ const LabelBlock = ({
   onGrab,
   onMenu,
   turn = 0,
+  of,
 }: {
   x: number;
   y: number;
+  /** What it is the label of, in the coordinates it is drawn in (HungLabel): absent, the point it hangs off. */
+  of?: { x: number; y: number };
   label: string;
   stats: string | null;
   color: string;
@@ -214,56 +218,58 @@ const LabelBlock = ({
           ? `rotate(90 ${f(x)} ${f(y)}) translate(${f(blockW / 2)} ${f(-blockH / 2)})`
           : undefined;
   return (
-    <g style={{ pointerEvents: 'none' }} transform={stood}>
-      <rect
-        className="profile-line-hit"
-        x={x - labelW / 2 - PILL_PAD_X}
-        y={y}
-        width={labelW + 2 * PILL_PAD_X}
-        height={PILL_H}
-        rx={PILL_R}
-        fill={selected ? SELECTED : LABEL_BG}
-        style={{ pointerEvents: 'all', cursor: 'move' }}
-        onPointerDown={(e) => onGrab(e, 'line')}
-        onContextMenu={onMenu}
-      />
-      <text
-        // (Its turn is its block's — App.css `.frame-turn svg text`.)
-        className="frame-turn-own"
-        x={x}
-        y={labelCy}
-        dominantBaseline="central"
-        textAnchor="middle"
-        fontSize={LABEL_FONT}
-        fill={selected ? '#1f1600' : color}
-        style={statsTextStyle}
-      >
-        {label}
-      </text>
-      {stats && (
-        <>
-          <rect
-            x={x - statsW / 2 - STATS_PAD}
-            y={statsCy - statsH / 2}
-            width={statsW + 2 * STATS_PAD}
-            height={statsH}
-            fill={LABEL_BG}
-          />
-          <text
-            className="frame-turn-own"
-            x={x}
-            y={statsCy}
-            dominantBaseline="central"
-            textAnchor="middle"
-            fontSize={LABEL_FONT}
-            fill={color}
-            style={statsTextStyle}
-          >
-            {stats}
-          </text>
-        </>
-      )}
-    </g>
+    <HungLabel ax={of?.x ?? x} ay={of?.y ?? y}>
+      <g style={{ pointerEvents: 'none' }} transform={stood}>
+        <rect
+          className="profile-line-hit"
+          x={x - labelW / 2 - PILL_PAD_X}
+          y={y}
+          width={labelW + 2 * PILL_PAD_X}
+          height={PILL_H}
+          rx={PILL_R}
+          fill={selected ? SELECTED : LABEL_BG}
+          style={{ pointerEvents: 'all', cursor: 'move' }}
+          onPointerDown={(e) => onGrab(e, 'line')}
+          onContextMenu={onMenu}
+        />
+        <text
+          // (Its turn is its block's — App.css `.frame-turn svg text`.)
+          className="frame-turn-own"
+          x={x}
+          y={labelCy}
+          dominantBaseline="central"
+          textAnchor="middle"
+          fontSize={LABEL_FONT}
+          fill={selected ? '#1f1600' : color}
+          style={statsTextStyle}
+        >
+          {label}
+        </text>
+        {stats && (
+          <>
+            <rect
+              x={x - statsW / 2 - STATS_PAD}
+              y={statsCy - statsH / 2}
+              width={statsW + 2 * STATS_PAD}
+              height={statsH}
+              fill={LABEL_BG}
+            />
+            <text
+              className="frame-turn-own"
+              x={x}
+              y={statsCy}
+              dominantBaseline="central"
+              textAnchor="middle"
+              fontSize={LABEL_FONT}
+              fill={color}
+              style={statsTextStyle}
+            >
+              {stats}
+            </text>
+          </>
+        )}
+      </g>
+    </HungLabel>
   );
 };
 
@@ -484,7 +490,7 @@ export const ArcMarker = ({
       ? lineReadingText(
           { arc },
           picked,
-          { range: arcRead.range, hot: arcRead.hot, max: arcRead.max, min: arcRead.min },
+          { range: arcRead.range, hot: arcRead.hot, cold: arcRead.cold, max: arcRead.max, min: arcRead.min },
           NO_SCALE,
           unit,
         )
@@ -642,6 +648,7 @@ export const ArcMarker = ({
       <LabelBlock
         x={cx}
         y={labelTop}
+        of={{ x: cx, y: cy }}
         label={label}
         stats={stats}
         color={color}
@@ -952,6 +959,7 @@ export const FlowMarker = ({
         x={cx}
         // (clear of the handle in the middle of the bottom side, while there is one)
         y={cy + ry + LABEL_GAP + (selected ? AREA_HANDLE_R + 2 : 0)}
+        of={{ x: cx, y: cy }}
         label={label}
         stats={null}
         color={color}
@@ -1090,6 +1098,7 @@ export const PathMarker = ({
           <LabelBlock
             x={0}
             y={labelTop}
+            of={{ x: 0, y: 0 }}
             label={name}
             stats={stats}
             color={color}
